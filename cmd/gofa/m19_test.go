@@ -15,7 +15,7 @@ import (
 
 func buildCLI(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "gofa")
+	bin := testExe(filepath.Join(t.TempDir(), "gofa"))
 	cmd := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build cli: %v: %s", err, out)
@@ -215,7 +215,7 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 	script := filepath.Join("..", "..", "scripts", "local_toolchain.py")
 	// Build a synthetic second development binary solely to exercise upgrade
 	// and rollback; 0.0.1 is test input, not a release version decision.
-	next := filepath.Join(root, "gofa-next")
+	next := testExe(filepath.Join(root, "gofa-next"))
 	buildNext := exec.Command("go", "build", "-ldflags",
 		"-X gofa/internal/version.Compiler=0.0.1 -X gofa/internal/version.StandardLibrary=0.0.1 -X gofa/internal/version.LSP=0.0.1 -X gofa/internal/version.VSCodeExtension=0.0.1",
 		"-o", next, ".")
@@ -254,7 +254,7 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 		return string(out)
 	}
 	run("install", pkg1, "--prefix", prefix)
-	installedBin := filepath.Join(prefix, "bin", "gofa")
+	installedBin := testExe(filepath.Join(prefix, "bin", "gofa"))
 	versionAt := func() string {
 		t.Helper()
 		out, err := exec.Command(installedBin, "version", "--json").Output()
@@ -277,7 +277,7 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 	if got := versionAt(); got != "0.0.1/0.0.1" {
 		t.Fatalf("upgraded version = %s", got)
 	}
-	if _, err := os.Stat(filepath.Join(prefix, "versions", "0.0.0-dev", "bin", "gofa")); err != nil {
+	if _, err := os.Stat(testExe(filepath.Join(prefix, "versions", "0.0.0-dev", "bin", "gofa"))); err != nil {
 		t.Fatalf("upgrade did not keep previous version: %v", err)
 	}
 	run("rollback", "--prefix", prefix)
@@ -330,7 +330,7 @@ func makeCorruptPackage(t *testing.T, src, dst string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.HasSuffix(f.Name, "/bin/gofa") {
+		if strings.HasSuffix(f.Name, "/bin/gofa") || strings.HasSuffix(f.Name, "/bin/gofa.exe") {
 			content = append(content, []byte("corrupt")...)
 		}
 		if _, err := w.Write(content); err != nil {
@@ -358,7 +358,7 @@ fn main() { println(text.Value()) }
 `)
 	buildAndRun := func(name string, extra ...string) string {
 		t.Helper()
-		out := filepath.Join(root, name)
+		out := testExe(filepath.Join(root, name))
 		args := append([]string{"build"}, extra...)
 		args = append(args, "-o", out, ".")
 		if output, err := runCLI(t, bin, app, nil, args...); err != nil {

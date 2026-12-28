@@ -182,8 +182,8 @@ func parseWorkspaceFile(ctx context.Context, workPath, content string) (*workspa
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "work", "edit", "-json")
 	cmd.WaitDelay = queryWaitDelay
-	cmd.Dir = filepath.Dir(workPath)
-	cmd.Env = withEnv(os.Environ(), "GOWORK="+workPath, "GOFLAGS=")
+	cmd.Dir = canonicalPath(filepath.Dir(workPath))
+	cmd.Env = withEnv(os.Environ(), "GOWORK="+canonicalPath(workPath), "GOFLAGS=")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

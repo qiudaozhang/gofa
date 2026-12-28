@@ -388,6 +388,10 @@ func detectGoWork(root string) string {
 }
 
 func toolCommand(dir, work string, args ...string) *exec.Cmd {
+	dir = resolvePath(dir)
+	if work != "off" {
+		work = resolvePath(work)
+	}
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
 	cmd.Env = withEnv(os.Environ(), "GOWORK="+work, "GOFLAGS=")

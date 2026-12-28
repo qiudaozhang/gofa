@@ -23,7 +23,7 @@ func TestWorkspaceIndirectReplacementCache(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, "ext", "go.mod"), "module example.org/ext\ngo 1.23\n")
 	for i, want := range []string{"1", "2", "2"} {
 		writeTestFile(t, filepath.Join(root, "ext", "ext.go"), "package ext\nfunc Value() int { return "+want+" }")
-		out := filepath.Join(root, []string{"one", "two", "bypass"}[i])
+		out := testExe(filepath.Join(root, []string{"one", "two", "bypass"}[i]))
 		hits, misses := binaryCacheHits.Load(), binaryCacheMisses.Load()
 		args := []string{"build", "-o", out}
 		if i == 2 {
@@ -46,7 +46,7 @@ func TestWorkspaceIndirectReplacementCache(t *testing.T) {
 
 func TestCLIExitAndDiagnostics(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "gofa")
+	bin := testExe(filepath.Join(dir, "gofa"))
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v", out, err)
 	}

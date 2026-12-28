@@ -355,7 +355,7 @@ fn main() throws {
 	if err := p.Write(gen); err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(t.TempDir(), "app")
+	bin := testExe(t.TempDir(), "app")
 	cmd := exec.Command("go", "build", "-o", bin, ".")
 	cmd.Dir = gen
 	cmd.Env = withEnv(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOWORK=off")

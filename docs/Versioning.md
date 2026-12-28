@@ -29,7 +29,7 @@
 | 本机已实测 | macOS arm64、Go 1.27.1 | M19 本地全量回归 |
 | 跨平台路径/链接/replace | Linux、macOS、Windows 进入 CI | `cross-platform` 矩阵执行 `-short` 测试；Windows 额外运行路径、符号链接与 replace 专项；符号链接不可用的环境会明确跳过该用例 |
 
-本阶段本地实测仍为 macOS arm64；Linux/Windows 由新增 CI 任务验证。在 Windows CI 实际通过前，不把 Windows 列为已验收支持平台；如果 CI 失败，应先修复路径、权限或链接行为再扩大支持声明。
+本阶段本地实测仍为 macOS arm64；Linux/Windows 由新增 CI 任务验证。在 Windows CI 实际通过前，不把 Windows 列为已验收支持平台；如果 CI 失败，应先修复路径、权限或链接行为再扩大支持声明。Windows 上 `gofa run` 使用 `.exe` 临时产物；`gofa build -o <路径>` 在缺少扩展名时也会补 `.exe`，与 Windows 可执行文件约定一致。
 
 ## 本地生成与安装
 

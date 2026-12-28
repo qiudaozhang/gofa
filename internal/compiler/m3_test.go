@@ -51,7 +51,7 @@ func runGenerated(t *testing.T, p *Project, extra map[string]string) string {
 		}
 	}
 	cmd := exec.Command("go", args...)
-	cmd.Dir = dir
+	cmd.Dir = canonicalPath(dir)
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -36,7 +36,7 @@ func newResolverChecked(ctx context.Context, root string) (*resolver, error) {
 
 func resolverFor(root string, env goEnvironment) *resolver {
 	r := &resolver{
-		root: root, moduleRoot: env.ModuleRoot, workspace: env.Workspace,
+		root: canonicalPath(root), moduleRoot: env.ModuleRoot, workspace: env.Workspace,
 		vendorDir: env.VendorDir, modFlagValue: env.ModFlag,
 		compiled: map[string]*compiledPackage{}, cache: map[string]*cacheEntry{}, exports: map[string]string{},
 	}
@@ -146,7 +146,7 @@ func (p *Project) writeModule(dir string) error {
 
 func (p *Project) rewriteModuleReplaces(dir string) error {
 	cmd := exec.Command("go", "mod", "edit", "-json")
-	cmd.Dir = p.Root
+	cmd.Dir = canonicalPath(p.Root)
 	cmd.Env = withEnv(os.Environ(), "GOWORK=off")
 	raw, err := cmd.Output()
 	if err != nil {
@@ -172,7 +172,7 @@ func (p *Project) rewriteModuleReplaces(dir string) error {
 		return nil
 	}
 	cmd = exec.Command("go", args...)
-	cmd.Dir = dir
+	cmd.Dir = canonicalPath(dir)
 	cmd.Env = withEnv(os.Environ(), "GOWORK=off")
 	return cmd.Run()
 }

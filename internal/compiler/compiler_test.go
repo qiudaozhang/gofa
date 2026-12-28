@@ -25,7 +25,7 @@ func TestPropagation(t *testing.T) {
 			}
 			dir := t.TempDir()
 			path := filepath.Join(dir, "main.go")
-			bin := filepath.Join(dir, "app")
+			bin := testExe(dir, "app")
 			if err = os.WriteFile(path, code, 0600); err != nil {
 				t.Fatal(err)
 			}

@@ -26,7 +26,7 @@ func compileBinary(t *testing.T, src string) string {
 	}
 	dir := t.TempDir()
 	file := filepath.Join(dir, "main.go")
-	bin := filepath.Join(dir, "app")
+	bin := testExe(dir, "app")
 	if err = os.WriteFile(file, code, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func compileStandaloneBinary(t *testing.T, src string) string {
 	if err = p.Write(dir); err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(t.TempDir(), "app")
+	bin := testExe(t.TempDir(), "app")
 	cmd := exec.Command("go", "build", "-o", bin, ".")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {

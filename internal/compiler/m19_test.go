@@ -182,9 +182,9 @@ func compileProjectBinary(t *testing.T, dir string) string {
 	if err := p.Write(gen); err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(t.TempDir(), "app")
+	bin := testExe(t.TempDir(), "app")
 	cmd := exec.Command("go", "build", "-o", bin, ".")
-	cmd.Dir = gen
+	cmd.Dir = canonicalPath(gen)
 	cmd.Env = withEnv(os.Environ(), "GOWORK=off")
 	if _, err := os.Stat(filepath.Join(gen, "go.work")); err == nil {
 		cmd.Env = withEnv(os.Environ(), "GOWORK="+canonicalPath(filepath.Join(gen, "go.work")))

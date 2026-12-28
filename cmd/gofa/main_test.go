@@ -26,11 +26,11 @@ func TestBuildBinaryCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	hits, misses := binaryCacheHits.Load(), binaryCacheMisses.Load()
-	out1 := filepath.Join(root, "one")
+	out1 := testExe(filepath.Join(root, "one"))
 	if err := execute([]string{"build", "-o", out1, src}); err != nil {
 		t.Fatal(err)
 	}
-	out2 := filepath.Join(root, "two")
+	out2 := testExe(filepath.Join(root, "two"))
 	if err := execute([]string{"build", "-o", out2, src}); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestBuildBinaryCache(t *testing.T) {
 	if err := os.WriteFile(src, []byte("fn main() {\n    println(\"changed\")\n}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	out3 := filepath.Join(root, "three")
+	out3 := testExe(filepath.Join(root, "three"))
 	if err := execute([]string{"build", "-o", out3, src}); err != nil {
 		t.Fatal(err)
 	}
@@ -79,11 +79,11 @@ func TestBuildBinaryCacheWorkspace(t *testing.T) {
 	writeTestFile(t, filepath.Join(app, "main.gofa"), "import \"example.org/cachelib/util\"\nfn main() { println(util.Value()) }\n")
 
 	hits, misses := binaryCacheHits.Load(), binaryCacheMisses.Load()
-	out1 := filepath.Join(root, "one")
+	out1 := testExe(filepath.Join(root, "one"))
 	if err := execute([]string{"build", "-o", out1, app}); err != nil {
 		t.Fatal(err)
 	}
-	out2 := filepath.Join(root, "two")
+	out2 := testExe(filepath.Join(root, "two"))
 	if err := execute([]string{"build", "-o", out2, app}); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestBuildBinaryCacheWorkspace(t *testing.T) {
 		t.Fatalf("workspace cache hit: %v %q", err, got)
 	}
 	writeTestFile(t, filepath.Join(root, "lib", "util", "util.go"), "package util\nfunc Value() int { return 43 }\n")
-	out3 := filepath.Join(root, "three")
+	out3 := testExe(filepath.Join(root, "three"))
 	if err := execute([]string{"build", "-o", out3, app}); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ replace example.org/vcache => ../lib
 		t.Fatal(err)
 	}
 	hits, misses := binaryCacheHits.Load(), binaryCacheMisses.Load()
-	out1 := filepath.Join(root, "one")
+	out1 := testExe(filepath.Join(root, "one"))
 	if err := execute([]string{"build", "-o", out1, app}); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ replace example.org/vcache => ../lib
 		t.Fatalf("vendor first build counters: hits %d->%d misses %d->%d", hits, binaryCacheHits.Load(), misses, binaryCacheMisses.Load())
 	}
 	writeTestFile(t, filepath.Join(app, "vendor", "example.org", "vcache", "u", "u.go"), "package u\nfunc Value() int { return 11 }\n")
-	out2 := filepath.Join(root, "two")
+	out2 := testExe(filepath.Join(root, "two"))
 	if err := execute([]string{"build", "-o", out2, app}); err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"gofa/internal/compiler"
@@ -248,7 +249,7 @@ func execute(args []string) error {
 			return err
 		}
 		defer os.RemoveAll(outDir)
-		binary = filepath.Join(outDir, "app")
+		binary = executablePath(filepath.Join(outDir, "app"))
 	}
 	if action == "build" {
 		if output == "" {
@@ -258,6 +259,7 @@ func execute(args []string) error {
 		if err != nil {
 			return err
 		}
+		binary = executablePath(binary)
 		if _, err = os.Lstat(binary); err == nil {
 			return fmt.Errorf("output %s already exists", output)
 		} else if !os.IsNotExist(err) {
@@ -300,7 +302,15 @@ func execute(args []string) error {
 	}
 	return runBinary()
 }
+func executablePath(path string) string {
+	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
+		return path + ".exe"
+	}
+	return path
+}
+
 func goCommand(dir string, args ...string) *exec.Cmd {
+	dir = resolvePath(dir)
 	if len(args) > 0 && args[0] != "env" {
 		mod := ""
 		if info, err := os.Stat(filepath.Join(dir, "vendor", "modules.txt")); err == nil && !info.IsDir() {

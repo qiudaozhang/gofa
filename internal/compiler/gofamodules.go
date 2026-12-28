@@ -146,7 +146,7 @@ func (p *Project) ensureGofaModules() error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-m", "-json", "all")
 	cmd.WaitDelay = queryWaitDelay
-	cmd.Dir = p.Root
+	cmd.Dir = canonicalPath(p.Root)
 	cmd.Env = p.imp.goEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

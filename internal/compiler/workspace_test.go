@@ -112,7 +112,7 @@ fn main() { println(u.Value()) }
 `)
 	put(t, filepath.Join(app, "deps.go"), "package main\nimport _ \"example.org/vlib/u\"\n")
 	vendor := exec.Command("go", "mod", "vendor")
-	vendor.Dir = app
+	vendor.Dir = canonicalPath(app)
 	vendor.Env = withEnv(os.Environ(), "GOWORK=off", "GOFLAGS=")
 	if out, err := vendor.CombinedOutput(); err != nil {
 		t.Fatalf("go mod vendor: %v %s", err, out)
@@ -158,7 +158,7 @@ func TestGoWorkspaceVendorRuntime(t *testing.T) {
 	put(t, filepath.Join(app, "main.gofa"), "import \"example.org/wsvendor/p\"\nfn main() { println(p.Value()) }\n")
 	put(t, filepath.Join(app, "deps.go"), "package main\nimport _ \"example.org/wsvendor/p\"\n")
 	vendor := exec.Command("go", "work", "vendor")
-	vendor.Dir = root
+	vendor.Dir = canonicalPath(root)
 	vendor.Env = withEnv(os.Environ(), "GOWORK="+canonicalPath(work), "GOFLAGS=")
 	if out, err := vendor.CombinedOutput(); err != nil {
 		t.Fatalf("go work vendor: %v %s", err, out)
