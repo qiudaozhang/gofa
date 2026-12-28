@@ -329,6 +329,120 @@ func (s *server) compilerWorkspaceSymbols(all map[string]*source, query string) 
 	return list
 }
 
+func symbolDetail(all map[string]*source, u compiler.SymbolUse) string {
+	src := all[u.Declaration.File]
+	if src == nil || u.Declaration.Offset < 0 || u.Declaration.Offset > len(src.text) {
+		return ""
+	}
+	lineStart := strings.LastIndexByte(src.text[:u.Declaration.Offset], '\n') + 1
+	lineEnd := strings.IndexByte(src.text[u.Declaration.Offset:], '\n')
+	if lineEnd < 0 {
+		lineEnd = len(src.text)
+	} else {
+		lineEnd += u.Declaration.Offset
+	}
+	detail := strings.TrimSpace(src.text[lineStart:lineEnd])
+	if before, _, ok := strings.Cut(detail, "{"); ok {
+		detail = strings.TrimSpace(before)
+	}
+	return detail
+}
+
+func completionKeywords(list []object) []object {
+	for _, word := range strings.Fields("fn pub let var if else for return try throws catch throw struct enum match interface go select case defer test assert") {
+		list = append(list, object{"label": word, "kind": 14})
+	}
+	return list
+}
+
+func (s *server) bindingCompletion(file string, src *source, all map[string]*source, overlay map[string][]byte, offset, last int, qualified bool) ([]object, bool) {
+	uses, err := s.checker.Bindings(file, overlay)
+	if err != nil {
+		return nil, false
+	}
+	list := []object{}
+	if qualified {
+		if last <= 0 || last >= len(src.words) {
+			return nil, false
+		}
+		alias := src.words[last-1].text
+		if goPath := src.goImports[alias]; goPath != "" {
+			for name, detail := range s.checker.GoMembers(file, goPath) {
+				kind := 6
+				if strings.HasPrefix(detail, "func ") {
+					kind = 3
+				}
+				list = append(list, object{"label": name, "detail": detail, "kind": kind})
+			}
+			sort.Slice(list, func(i, j int) bool { return list[i]["label"].(string) < list[j]["label"].(string) })
+			return list, true
+		}
+		dir := src.imports[alias]
+		if dir == "" {
+			return nil, false
+		}
+		target := ""
+		for path := range all {
+			if filepath.Dir(path) == dir && (target == "" || path < target) {
+				target = path
+			}
+		}
+		if target == "" {
+			return nil, false
+		}
+		depUses, err := s.checker.Bindings(target, overlay)
+		if err != nil {
+			return nil, false
+		}
+		seen := map[string]bool{}
+		for _, u := range depUses {
+			if u.Site != u.Declaration || !u.Public || seen[u.Name] {
+				continue
+			}
+			if u.Kind != compiler.FunctionSymbol && u.Kind != compiler.TypeSymbol {
+				continue
+			}
+			seen[u.Name] = true
+			list = append(list, object{"label": u.Name, "detail": symbolDetail(all, u), "kind": 3})
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i]["label"].(string) < list[j]["label"].(string) })
+		return list, true
+	}
+
+	candidates := map[string]object{}
+	local := map[string]bool{}
+	for _, u := range uses {
+		if u.Site != u.Declaration || u.Kind == compiler.TypeParameterSymbol {
+			continue
+		}
+		switch u.Kind {
+		case compiler.LocalSymbol:
+			if u.Declaration.File != file || u.Declaration.Offset >= offset {
+				continue
+			}
+			if u.ScopeStart == 0 && u.ScopeEnd == 0 {
+				continue
+			}
+			if offset < u.ScopeStart || offset >= u.ScopeEnd {
+				continue
+			}
+			candidates[u.Name] = object{"label": u.Name, "detail": symbolDetail(all, u), "kind": 6}
+			local[u.Name] = true
+		case compiler.FunctionSymbol, compiler.TypeSymbol, compiler.ImportSymbol:
+			if _, exists := candidates[u.Name]; exists && local[u.Name] {
+				continue
+			}
+			candidates[u.Name] = object{"label": u.Name, "detail": symbolDetail(all, u), "kind": 3}
+		}
+	}
+	for _, item := range candidates {
+		list = append(list, item)
+	}
+	list = completionKeywords(list)
+	sort.Slice(list, func(i, j int) bool { return list[i]["label"].(string) < list[j]["label"].(string) })
+	return list, true
+}
+
 func (s *server) symbolRequest(method, file string, p params) (any, error) {
 	all, indexErr := s.index(file)
 	if indexErr != nil && (method == "textDocument/rename" || method == "textDocument/prepareRename" || method == "textDocument/references") {
@@ -370,28 +484,30 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 		}
 	}
 	if method == "textDocument/completion" {
-		if doc, ok := s.docs[file]; ok {
-			overlay := map[string][]byte{}
-			for path, d := range s.docs {
-				overlay[path] = []byte(d.Text)
-			}
-			if members := s.checker.CompleteAt(file, overlay, offsetAt(doc.Text, p.Position)); len(members) > 0 {
-				for _, m := range members {
-					kind := 5
-					if m.Kind == "method" {
-						kind = 2
-					}
-					list = append(list, object{"label": m.Name, "detail": m.Detail, "kind": kind})
+		overlay := s.overlay()
+		if _, ok := overlay[file]; !ok {
+			overlay[file] = []byte(src.text)
+		}
+		offset := offsetAt(src.text, p.Position)
+		if members := s.checker.CompleteAt(file, overlay, offset); len(members) > 0 {
+			for _, m := range members {
+				kind := 5
+				if m.Kind == "method" {
+					kind = 2
 				}
-				sort.Slice(list, func(i, j int) bool { return list[i]["label"].(string) < list[j]["label"].(string) })
-				return list, nil
+				list = append(list, object{"label": m.Name, "detail": m.Detail, "kind": kind})
 			}
+			sort.Slice(list, func(i, j int) bool { return list[i]["label"].(string) < list[j]["label"].(string) })
+			return list, nil
 		}
 		if idx > 0 && src.words[idx-1].text == "." {
 			last = idx - 1
 		}
+		qualified := last > 0 && last < len(src.words) && src.words[last].text == "."
+		if list, ok := s.bindingCompletion(file, src, all, overlay, offset, last, qualified); ok {
+			return list, nil
+		}
 		dir := filepath.Dir(file)
-		qualified := last > 0 && src.words[last].text == "."
 		if qualified {
 			alias := src.words[last-1].text
 			dir = src.imports[alias]
@@ -426,9 +542,7 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 			}
 		}
 		if !qualified {
-			for _, w := range strings.Fields("fn pub let var if else for return try throws catch throw struct enum match interface go select case defer test assert") {
-				list = append(list, object{"label": w, "kind": 14})
-			}
+			list = completionKeywords(list)
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i]["label"].(string) < list[j]["label"].(string) })
 		return list, nil

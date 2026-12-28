@@ -44,6 +44,7 @@ type param struct {
 	pos     scanner.Position
 }
 type function struct {
+	bodyStart, bodyEnd       int
 	namePos                  scanner.Position
 	generic                  []param
 	test                     string
@@ -58,19 +59,22 @@ type function struct {
 	pos                      scanner.Position
 }
 type statement struct {
-	bindingPos  []scanner.Position
-	names       []string
-	typ         Type
-	op          string
-	mutable     bool
-	target      *expr
-	kind, name  string
-	value       *expr
-	body, other []statement
-	pos         scanner.Position
-	namePos     scanner.Position
+	bodyStart, bodyEnd, otherStart, otherEnd int
+	valueEnd                                 int
+	bindingPos                               []scanner.Position
+	names                                    []string
+	typ                                      Type
+	op                                       string
+	mutable                                  bool
+	target                                   *expr
+	kind, name                               string
+	value                                    *expr
+	body, other                              []statement
+	pos                                      scanner.Position
+	namePos                                  scanner.Position
 }
 type expr struct {
+	scopeStart, scopeEnd, recoveryStart, recoveryEnd int
 	// Free calls and function references are resolved by the type checker
 	// before lowering.
 	target              *function
@@ -114,8 +118,11 @@ func (p *parser) enter() {
 }
 func (p *parser) leave() { p.depth-- }
 
+type sourceRange struct{ start, end int }
+
 type parser struct {
 	mapPos    func(scanner.Position) scanner.Position
+	lastEnd   int
 	depth     int
 	stopArrow bool
 	source    string
@@ -189,7 +196,8 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 			}
 			label := p.word
 			p.next()
-			out.funcs = append(out.funcs, &function{pos: pos, test: label, throws: true, explicit: true, body: p.block()})
+			body, span := p.blockRange()
+			out.funcs = append(out.funcs, &function{pos: pos, test: label, throws: true, explicit: true, body: body, bodyStart: span.start, bodyEnd: span.end})
 			continue
 		}
 		public := p.take("pub")
@@ -258,6 +266,9 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 }
 
 func (p *parser) next() {
+	if p.word != "" {
+		p.lastEnd = p.pos.Offset + len(p.word)
+	}
 	p.tok = p.s.Scan()
 	p.word = p.s.TokenText()
 	p.pos = p.s.Position
@@ -412,19 +423,35 @@ func (p *parser) signature(public bool, owner string) *function {
 func (p *parser) function(public bool, owner string) *function {
 	f := p.signature(public, owner)
 	if p.take("=>") {
+		start := p.pos.Offset
 		f.body = []statement{{kind: "arrow", pos: p.pos, value: p.expression(0)}}
+		f.bodyStart, f.bodyEnd = start, p.pos.Offset
 	} else {
-		f.body = p.block()
+		body, span := p.blockRange()
+		f.body = body
+		f.bodyStart, f.bodyEnd = span.start, span.end
 	}
 	return f
 }
 func (p *parser) block() []statement {
+	body, _ := p.blockRange()
+	return body
+}
+
+func (p *parser) blockRange() ([]statement, sourceRange) {
+	start := p.pos.Offset
 	p.enter()
 	defer p.leave()
 	p.need("{")
 	var body []statement
-	for !p.take("}") {
+	for {
+		if p.word == "}" {
+			end := p.pos.Offset + 1
+			p.next()
+			return body, sourceRange{start, end}
+		}
 		st := statement{pos: p.pos}
+		var span sourceRange
 		switch {
 		case p.word == "break" || p.word == "continue":
 			st.kind = p.word
@@ -436,7 +463,8 @@ func (p *parser) block() []statement {
 			st.kind = "go"
 		case p.take("loop"):
 			st.kind = "loop"
-			st.body = p.block()
+			st.body, span = p.blockRange()
+			st.bodyStart, st.bodyEnd = span.start, span.end
 			body = append(body, st)
 			continue
 		case p.take("select"):
@@ -458,7 +486,8 @@ func (p *parser) block() []statement {
 				}
 				st.target = p.expression(0)
 			}
-			st.body = p.block()
+			st.body, span = p.blockRange()
+			st.bodyStart, st.bodyEnd = span.start, span.end
 			body = append(body, st)
 			continue
 		case p.take("if"):
@@ -469,9 +498,11 @@ func (p *parser) block() []statement {
 				p.need("=")
 			}
 			st.value = p.expression(0)
-			st.body = p.block()
+			st.body, span = p.blockRange()
+			st.bodyStart, st.bodyEnd = span.start, span.end
 			if p.take("else") {
-				st.other = p.block()
+				st.other, span = p.blockRange()
+				st.otherStart, st.otherEnd = span.start, span.end
 			}
 			body = append(body, st)
 			continue
@@ -512,6 +543,7 @@ func (p *parser) block() []statement {
 		raw := st.kind == "let" && p.take("raw")
 		start := p.s.Position.Offset
 		st.value = p.expression(0)
+		st.valueEnd = p.lastEnd
 		if raw {
 			if len(st.names) < 2 {
 				fail(st.pos, "raw requires destructuring")
@@ -539,7 +571,6 @@ func (p *parser) block() []statement {
 		p.take(";")
 		body = append(body, st)
 	}
-	return body
 }
 
 var precedence = map[string]int{"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 3, "<=": 3, ">": 3, ">=": 3, "+": 4, "-": 4, "*": 5, "/": 5, "%": 5}
@@ -603,6 +634,7 @@ func (p *parser) expression(min int) *expr {
 			e.kind = "lambda"
 			e.bindingPos = []scanner.Position{e.atomPos}
 			e.right = p.expression(0)
+			e.scopeStart, e.scopeEnd = e.pos.Offset, p.pos.Offset
 			return e
 		}
 		if p.take("(") {
@@ -641,7 +673,9 @@ func (p *parser) expression(min int) *expr {
 		}
 		p.need(")")
 		if !p.stopArrow && p.take("=>") {
-			return &expr{pos: pos, kind: "lambda", names: names, bindingPos: positions, atom: names[0], right: p.expression(0)}
+			lambda := &expr{pos: pos, kind: "lambda", names: names, bindingPos: positions, atom: names[0], right: p.expression(0)}
+			lambda.scopeStart, lambda.scopeEnd = pos.Offset, p.pos.Offset
+			return lambda
 		}
 		if len(names) > 1 {
 			fail(pos, "expected lambda")
@@ -724,7 +758,9 @@ func (p *parser) expression(min int) *expr {
 		if p.take("catch") {
 			e.handlerPos = p.pos
 			e.handler = p.ident()
-			e.recovery = p.block()
+			recovery, span := p.blockRange()
+			e.recovery = recovery
+			e.recoveryStart, e.recoveryEnd = span.start, span.end
 		}
 	}
 	for precedence[p.word] > min {

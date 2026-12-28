@@ -33,7 +33,7 @@ func (v *validator) declarations(prog program) {
 				fields[f.name] = f.pos
 			}
 			v.typeReferences(f.typ)
-			v.expr(f.initial, newScope(nil))
+			v.expr(f.initial, newScope(nil, 0, 0))
 			v.checkType(f.typ, f.pos, generics)
 		}
 	}

@@ -7,12 +7,13 @@ import (
 )
 
 type localScope struct {
-	parent *localScope
-	names  map[string]scanner.Position
+	parent     *localScope
+	names      map[string]scanner.Position
+	start, end int
 }
 
-func newScope(parent *localScope) *localScope {
-	return &localScope{parent: parent, names: map[string]scanner.Position{}}
+func newScope(parent *localScope, start, end int) *localScope {
+	return &localScope{parent: parent, names: map[string]scanner.Position{}, start: start, end: end}
 }
 
 func (s *localScope) lookup(name string) (scanner.Position, bool) {
@@ -51,6 +52,10 @@ func validateProgram(prog program, c *compiler) error {
 }
 
 func (v *validator) declare(scope *localScope, name string, pos scanner.Position) {
+	v.declareFrom(scope, name, pos, scope.start)
+}
+
+func (v *validator) declareFrom(scope *localScope, name string, pos scanner.Position, from int) {
 	if name == "" || name == "_" {
 		return
 	}
@@ -58,12 +63,15 @@ func (v *validator) declare(scope *localScope, name string, pos scanner.Position
 		v.diags.reportCode(pos, "E0104", "duplicate declaration of %s", name)
 		return
 	}
+	if from < scope.start {
+		from = scope.start
+	}
 	scope.names[name] = pos
-	v.c.use(name, LocalSymbol, pos, pos, false, false)
+	v.c.useLocal(name, pos, from, scope.end)
 }
 
 func (v *validator) function(f *function) {
-	scope := newScope(nil)
+	scope := newScope(nil, f.bodyStart, f.bodyEnd)
 	v.signatureBindings(f)
 	if f.owner != "" {
 		scope.names["self"] = scanner.Position{} // implicit receiver has no source token
@@ -98,7 +106,7 @@ func (v *validator) block(body []statement, scope *localScope) {
 			}
 			v.expr(s.value, scope)
 			for i, name := range s.names {
-				v.declare(scope, name, s.bindingPos[i])
+				v.declareFrom(scope, name, s.bindingPos[i], s.valueEnd)
 			}
 		case "receive":
 			v.expr(s.value, scope)
@@ -113,7 +121,7 @@ func (v *validator) block(body []statement, scope *localScope) {
 			v.expr(s.value, scope)
 		case "select":
 			for _, arm := range s.body {
-				child := newScope(scope)
+				child := newScope(scope, arm.bodyStart, arm.bodyEnd)
 				switch arm.kind {
 				case "receive":
 					v.expr(arm.value, scope)
@@ -131,23 +139,23 @@ func (v *validator) block(body []statement, scope *localScope) {
 			if s.target != nil {
 				v.expr(s.target, scope)
 			}
-			child := newScope(scope)
+			child := newScope(scope, s.bodyStart, s.bodyEnd)
 			for i, name := range s.names {
 				v.declare(child, name, s.bindingPos[i])
 			}
 			v.block(s.body, child)
 		case "if":
 			v.expr(s.value, scope)
-			yes := newScope(scope)
+			yes := newScope(scope, s.bodyStart, s.bodyEnd)
 			if s.name != "" {
 				v.declare(yes, s.name, s.namePos)
 			}
 			v.block(s.body, yes)
 			if s.other != nil {
-				v.block(s.other, newScope(scope))
+				v.block(s.other, newScope(scope, s.otherStart, s.otherEnd))
 			}
 		case "loop":
-			v.block(s.body, newScope(scope))
+			v.block(s.body, newScope(scope, s.bodyStart, s.bodyEnd))
 		case "return", "arrow", "throw", "assert", "defer", "go", "discard", "expr":
 			if s.value != nil {
 				v.expr(s.value, scope)
@@ -197,7 +205,7 @@ func (v *validator) expr(e *expr, scope *localScope) {
 				v.expr(a, scope)
 			}
 		case "lambda":
-			child := newScope(scope)
+			child := newScope(scope, e.scopeStart, e.scopeEnd)
 			names := e.names
 			if len(names) == 0 && e.atom != "" {
 				names = []string{e.atom}
@@ -266,7 +274,7 @@ func (v *validator) matchExpr(e *expr, scope *localScope) {
 				continue
 			}
 		}
-		child := newScope(scope)
+		child := newScope(scope, arm.scopeStart, arm.scopeEnd)
 		for i, name := range arm.names {
 			v.declare(child, name, arm.bindingPos[i])
 		}
@@ -305,7 +313,7 @@ func (v *validator) call(e *expr, scope *localScope) {
 		v.expr(a, scope)
 	}
 	if e.handler != "" {
-		child := newScope(scope)
+		child := newScope(scope, e.recoveryStart, e.recoveryEnd)
 		v.declare(child, e.handler, e.handlerPos)
 		v.block(e.recovery, child)
 	}

@@ -34,21 +34,32 @@ type SymbolUse struct {
 	Detail            string
 	Declaration, Site SourceSite
 	Public, Shorthand bool
+	// ScopeStart and ScopeEnd bound the byte offsets where a local declaration
+	// is visible. Package-level declarations leave both zero.
+	ScopeStart, ScopeEnd int
 }
 
 func (c *compiler) use(name string, kind SymbolKind, decl, site scanner.Position, public, short bool) {
-	c.useDetail(name, kind, "", decl, site, public, short)
+	c.useDetail(name, kind, "", decl, site, public, short, 0, 0)
 }
 
 func (c *compiler) useType(name, detail string, decl, site scanner.Position, public bool) {
-	c.useDetail(name, TypeSymbol, detail, decl, site, public, false)
+	c.useDetail(name, TypeSymbol, detail, decl, site, public, false, 0, 0)
 }
 
-func (c *compiler) useDetail(name string, kind SymbolKind, detail string, decl, site scanner.Position, public, short bool) {
+func (c *compiler) useLocal(name string, decl scanner.Position, start, end int) {
+	c.useDetail(name, LocalSymbol, "", decl, decl, false, false, start, end)
+}
+
+func (c *compiler) useDetail(name string, kind SymbolKind, detail string, decl, site scanner.Position, public, short bool, scopeStart, scopeEnd int) {
 	if !decl.IsValid() || !site.IsValid() {
 		return
 	}
-	c.uses = append(c.uses, SymbolUse{Name: name, Kind: kind, Detail: detail, Declaration: SourceSite{decl.Filename, decl.Offset}, Site: SourceSite{site.Filename, site.Offset}, Public: public, Shorthand: short})
+	c.uses = append(c.uses, SymbolUse{
+		Name: name, Kind: kind, Detail: detail,
+		Declaration: SourceSite{decl.Filename, decl.Offset}, Site: SourceSite{site.Filename, site.Offset},
+		Public: public, Shorthand: short, ScopeStart: scopeStart, ScopeEnd: scopeEnd,
+	})
 }
 
 func (v *validator) typeBindings(params []param) {

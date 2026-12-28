@@ -17,6 +17,7 @@ type variant struct {
 	tag    int
 }
 type matchArm struct {
+	scopeStart, scopeEnd    int
 	bindingPos              []scanner.Position
 	pos, ownerPos           scanner.Position
 	owner, variant, binding string
@@ -105,7 +106,7 @@ func (p *parser) match(pos scanner.Position) *expr {
 	e := &expr{kind: "match", pos: pos, base: p.expression(0)}
 	p.need("{")
 	for !p.take("}") {
-		a := matchArm{pos: p.pos}
+		a := matchArm{pos: p.pos, scopeStart: p.pos.Offset}
 		switch {
 		case p.take("_"):
 			a.binding = "_"
@@ -157,6 +158,7 @@ func (p *parser) match(pos scanner.Position) *expr {
 		}
 		p.need("=>")
 		a.result = p.expression(0)
+		a.scopeEnd = p.pos.Offset
 		e.arms = append(e.arms, a)
 		if !p.take(",") {
 			p.need("}")
@@ -198,7 +200,9 @@ func (p *parser) selectCases() []statement {
 			}
 		}
 		p.need("=>")
-		s.body = p.block()
+		body, span := p.blockRange()
+		s.body = body
+		s.bodyStart, s.bodyEnd = span.start, span.end
 		cases = append(cases, s)
 	}
 	return cases

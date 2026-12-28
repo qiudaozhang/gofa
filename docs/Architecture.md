@@ -148,7 +148,7 @@ lowering 负责的语义展开：
 | `internal/compiler/completion.go` | 成员补全：接收者类型推导、探测成员 `_gofaProbe`、类型驱动候选（Gofa 记录/接口/集合/Go 类型） |
 | `internal/compiler/hover.go` | `typedSpan` 类型记录、`DisplayType` 格式化、位置 hover 查询 |
 | `internal/lsp/server.go` | JSON-RPC stdio 服务、全文同步、诊断发布、补全/格式化/符号等请求分发 |
-| `internal/lsp/symbols.go` | 模块索引、消费绑定的文档与工作区符号（残缺源回退词法索引）、hover 集成和类型导航 |
+| `internal/lsp/symbols.go` | 模块索引、消费绑定的文档/工作区符号与作用域补全（残缺源回退词法索引）、hover 集成和类型导航 |
 | `internal/compiler/bindings.go`、`internal/lsp/bindings.go` | 编译器记录函数、方法、字段、类型和局部声明与引用，LSP 按声明定位、收集引用并复查重命名后的绑定 |
 
 缓存层次：
@@ -166,7 +166,7 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 - 诊断：`Checker.Check` 返回结构化 `Diagnostic`/`DiagnosticList`，LSP 逐条发布并映射回打开文档；
 - 补全：对不完整成员表达式注入 `_gofaProbe`，复用同一语义检查得到字段/方法候选；
 - hover：优先保留顶层声明源码签名，对值、字段、方法与表达式返回 `type: <Gofa 类型>`；
-- 符号导航：[M13](Engineering-M13.md) 用编译器绑定处理函数、局部名称、方法、字段和类型的定义、引用与重命名，文档和工作区符号在检查通过时消费同一份绑定、残缺源回退词法索引，Go 包成员提供导出名称补全和签名悬停；
+- 符号导航：[M13](Engineering-M13.md) 用编译器绑定处理函数、局部名称、方法、字段和类型的定义、引用与重命名，文档/工作区符号与可检查源码的补全在检查通过时消费同一份绑定、残缺源回退词法索引，Go 包成员提供导出名称补全和签名悬停；
 - 扩展：VS Code 扩展通过 `gofa.compilerPath` 或 `PATH` 启动 `gofa lsp`，静态高亮/片段无需编译器，诊断/格式化在受信任工作区启用。
 
 ## 4. 错误模型
