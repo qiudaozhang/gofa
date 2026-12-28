@@ -21,6 +21,8 @@ type compiledPackage struct {
 	// interfaceMethods carries the public interface method signatures of a
 	// compiled package so importers can type-check calls and constraints.
 	interfaceMethods map[string][]*function
+	// typeInfo records inferred expression types for editor hover queries.
+	typeInfo map[string][]typedSpan
 }
 
 // packageSymbols is the declaration table for one package. All top-level

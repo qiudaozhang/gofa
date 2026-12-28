@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"go/token"
 	"go/types"
@@ -12,10 +13,20 @@ import (
 	"text/scanner"
 )
 
+type cacheEntry struct {
+	pkg        *compiledPackage
+	main       bool
+	testSource []byte
+}
+
 type resolver struct {
 	root     string
 	exports  map[string]string
 	compiled map[string]*compiledPackage
+	// cache keeps completed local Gofa packages across incremental checks.
+	// Keys include the package's own source bytes, overlay, dependency
+	// fingerprints, module manifest and test mode.
+	cache map[string]*cacheEntry
 	types.Importer
 }
 
@@ -41,6 +52,8 @@ type Project struct {
 	Files                map[string][]byte
 	main                 map[string]bool
 	visiting             map[string]bool
+	fingerprints         map[string]string
+	cacheSeed            string
 	imp                  *resolver
 	tests                bool
 	probe                *probeState
@@ -80,7 +93,7 @@ func NewProject(dir string, tests bool) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Project{Root: root, Module: module, Target: target, tests: tests, Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{}, imp: newResolver(root)}, nil
+	return &Project{Root: root, Module: module, Target: target, tests: tests, Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{}, fingerprints: map[string]string{}, imp: newResolver(root)}, nil
 }
 func (p *Project) path(rel string) string {
 	if rel == "." {
@@ -99,6 +112,9 @@ func (p *Project) Load(rel string) error {
 	if _, ok := p.main[rel]; ok {
 		return nil
 	}
+	if _, ok := p.fingerprints[rel]; ok {
+		return nil
+	}
 	p.visiting[rel] = true
 	defer delete(p.visiting, rel)
 	dir := filepath.Join(p.Root, rel)
@@ -106,8 +122,12 @@ func (p *Project) Load(rel string) error {
 	if err != nil {
 		return err
 	}
+	h := sha256.New()
+	fmt.Fprintf(h, "gofa-package-cache-v1\x00%s\x00%s\x00%t\x00", p.cacheSeed, p.Module, p.tests)
+	fmt.Fprintf(h, "%s\x00", rel)
 	all := program{interfaces: map[string][]*function{}, interfacePos: map[string]scanner.Position{}, publicInterfaces: map[string]bool{}}
 	files := 0
+	var deps []string
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".gofa") {
@@ -126,6 +146,9 @@ func (p *Project) Load(rel string) error {
 		if err != nil {
 			return err
 		}
+		fmt.Fprintf(h, "%s\x00", name)
+		h.Write(data)
+		h.Write([]byte{0})
 		unit, err := parseUnit(file, bytes.NewReader(data))
 		if err != nil {
 			return err
@@ -152,6 +175,7 @@ func (p *Project) Load(rel string) error {
 				if p.main[dep] {
 					return fmt.Errorf("cannot import executable %s", dep)
 				}
+				deps = append(deps, dep)
 				spec.path = strconv.Quote(p.path(dep))
 			}
 			all.imports = append(all.imports, spec)
@@ -189,9 +213,25 @@ func (p *Project) Load(rel string) error {
 	if !token.IsIdentifier(all.name) || all.name == "_" || all.name == "main" && !all.hasMain() {
 		return fmt.Errorf("invalid package or missing main in %s", dir)
 	}
+	for _, dep := range deps {
+		fmt.Fprintf(h, "dep\x00%s\x00%s\x00", dep, p.fingerprints[dep])
+	}
+	key := fmt.Sprintf("%x", h.Sum(nil))
+	p.fingerprints[rel] = key
 	probe := p.probe
 	if rel != p.Target {
 		probe = nil
+	}
+	if probe == nil {
+		if entry := p.imp.cache[key]; entry != nil && entry.pkg != nil {
+			p.Files[filepath.Join(rel, "gofa.go")] = entry.pkg.source
+			if len(entry.testSource) > 0 {
+				p.Files[filepath.Join(rel, "gofa_test.go")] = entry.testSource
+			}
+			p.imp.register(entry.pkg)
+			p.main[rel] = entry.main
+			return nil
+		}
 	}
 	compiled, err := compileUnitProbe(dir, all, p.path(rel), p.imp, probe)
 	if err != nil {
@@ -210,9 +250,15 @@ func (p *Project) Load(rel string) error {
 		}
 		fmt.Fprintf(&tests, "t.Run(%s,func(t *testing.T){ if err:=%s();err!=nil{t.Fatal(err)} })\n", f.test, f.name)
 	}
+	var testSource []byte
 	if tests.Len() > 0 {
-		p.Files[filepath.Join(rel, "gofa_test.go")] = []byte("package " + all.name + "\nimport \"testing\"\nimport \"os\"\nfunc TestGofa(t *testing.T){\nif err:=os.Chdir(" + strconv.Quote(dir) + ");err!=nil{t.Fatal(err)}\n" + tests.String() + "}\n")
+		testSource = []byte("package " + all.name + "\nimport \"testing\"\nimport \"os\"\nfunc TestGofa(t *testing.T){\nif err:=os.Chdir(" + strconv.Quote(dir) + ");err!=nil{t.Fatal(err)}\n" + tests.String() + "}\n")
+		p.Files[filepath.Join(rel, "gofa_test.go")] = testSource
 	}
+	if p.imp.cache == nil {
+		p.imp.cache = map[string]*cacheEntry{}
+	}
+	p.imp.cache[key] = &cacheEntry{pkg: compiled, main: all.hasMain(), testSource: testSource}
 	return nil
 }
 func (p *Project) Write(dir string) error {

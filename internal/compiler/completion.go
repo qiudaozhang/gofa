@@ -29,23 +29,13 @@ type probeState struct {
 // incomplete buffers such as "task." by inserting a temporary probe member.
 func (c *Checker) CompleteAt(file string, overlay map[string][]byte, offset int) []Member {
 	dir := filepath.Dir(file)
-	p, err := NewProject(dir, true)
+	overlayCopy := make(map[string][]byte, len(overlay)+1)
+	for path, data := range overlay {
+		overlayCopy[path] = data
+	}
+	p, err := c.prepare(dir, true, overlayCopy)
 	if err != nil {
 		return nil
-	}
-	mod, _ := os.ReadFile(filepath.Join(p.Root, "go.mod"))
-	sum, _ := os.ReadFile(filepath.Join(p.Root, "go.sum"))
-	key := string(mod) + "\x00" + string(sum)
-	if c.root == p.Root && c.manifest == key && c.resolver != nil {
-		p.imp = c.resolver
-		p.imp.compiled = map[string]*compiledPackage{}
-	}
-	c.root = p.Root
-	c.manifest = key
-	c.resolver = p.imp
-	p.Overlay = make(map[string][]byte, len(overlay)+1)
-	for path, data := range overlay {
-		p.Overlay[path] = data
 	}
 	src, ok := p.Overlay[file]
 	if !ok {

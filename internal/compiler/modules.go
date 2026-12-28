@@ -18,7 +18,7 @@ import (
 // same importer owns all package identities for a compilation, including
 // types shared between standard library and third-party dependencies.
 func newResolver(root string) *resolver {
-	r := &resolver{root: root, compiled: map[string]*compiledPackage{}, exports: map[string]string{}}
+	r := &resolver{root: root, compiled: map[string]*compiledPackage{}, cache: map[string]*cacheEntry{}, exports: map[string]string{}}
 	r.Importer = importer.ForCompiler(token.NewFileSet(), "gc", func(path string) (io.ReadCloser, error) {
 		file := r.exports[path]
 		if file == "" {

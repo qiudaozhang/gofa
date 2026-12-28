@@ -276,6 +276,24 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 		}
 	}
 	d := resolve(all, src, idx)
+	if method == "textDocument/hover" {
+		declaration := d != nil && d.scope == "/" && (d.kind == 12 || d.kind == 10 || d.kind == 11 || d.kind == 23)
+		if !declaration {
+			if doc, ok := s.docs[file]; ok {
+				overlay := make(map[string][]byte, len(s.docs))
+				for path, d := range s.docs {
+					overlay[path] = []byte(d.Text)
+				}
+				if detail := s.checker.Hover(file, overlay, offsetAt(doc.Text, p.Position)); detail != "" {
+					loc := span{p.Position, p.Position}
+					if idx >= 0 && idx < len(src.words) {
+						loc = src.words[idx].loc
+					}
+					return object{"range": loc, "contents": object{"kind": "plaintext", "value": detail}}, nil
+				}
+			}
+		}
+	}
 	if d == nil {
 		return nil, nil
 	}

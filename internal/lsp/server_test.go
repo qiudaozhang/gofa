@@ -83,6 +83,43 @@ func TestProtocol(t *testing.T) {
 	}
 }
 
+func TestHoverInferredTypeInfo(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo.local/hover\n\ngo 1.23\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "main.gofa")
+	text := `struct Task {
+    title: string
+}
+fn maybe() -> Task? => Task { title: "x" }
+fn main() {
+    let task = Task { title: "x" }
+    if let t = maybe() {
+        println(task.title, t.title)
+    }
+}
+`
+	if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	s := server{out: &out, docs: map[string]document{file: {URI: uriOf(file), Text: text, Version: 1}}}
+	line := strings.Split(text, "\n")[7]
+	col := strings.Index(line, "task.title") + len("task.")
+	got, err := s.symbolRequest("textDocument/hover", file, params{
+		TextDocument: document{URI: uriOf(file)},
+		Position:     position{Line: 7, Character: col},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(got)
+	if !strings.Contains(string(data), "type: string") {
+		t.Fatalf("hover = %s", data)
+	}
+}
+
 func TestMultipleDiagnostics(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "main.gofa")

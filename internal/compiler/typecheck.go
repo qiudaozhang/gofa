@@ -123,6 +123,7 @@ func (tc *typeChecker) checkEnum(d *enumeration) {
 	for _, v := range d.variants {
 		for _, f := range v.fields {
 			tc.validateTypeSeen(f.typ, f.pos, validated)
+			recordTypeSpan(tc.c, f.pos, f.name, f.typ)
 		}
 	}
 	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
@@ -136,6 +137,7 @@ func (tc *typeChecker) checkInterface(name string, methods []*function) {
 	for _, m := range methods {
 		for _, p := range m.params {
 			tc.validateTypeSeen(p.typ, p.pos, validated)
+			recordTypeSpan(tc.c, p.pos, p.name, p.typ)
 		}
 		if !m.result.IsZero() {
 			tc.validateTypeSeen(m.result, m.result.pos, validated)
@@ -161,6 +163,7 @@ func (tc *typeChecker) checkRecord(rec *record) {
 	validated := map[string]bool{}
 	for _, f := range rec.fields {
 		tc.validateTypeSeen(f.typ, f.pos, validated)
+		recordTypeSpan(tc.c, f.pos, f.name, f.typ)
 		if f.initial == nil {
 			continue
 		}
@@ -380,6 +383,7 @@ func (tc *typeChecker) ensureFunction(f *function) {
 	validated := map[string]bool{}
 	for _, p := range f.params {
 		tc.validateTypeSeen(p.typ, p.pos, validated)
+		recordTypeSpan(tc.c, p.pos, p.name, p.typ)
 	}
 	if !f.result.IsZero() {
 		tc.validateTypeSeen(f.result, f.result.pos, validated)
@@ -593,6 +597,7 @@ func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
 			tc.require(s.value, actual, s.typ, " in declaration of "+name)
 		}
 		scope.declare(name, s.typ, s.mutable)
+		recordTypeSpan(tc.c, s.namePos, name, s.typ)
 		return
 	}
 	actual := tc.expr(s.value, scope, Type{})
@@ -602,6 +607,7 @@ func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
 		return
 	}
 	scope.declare(name, actual, s.mutable)
+	recordTypeSpan(tc.c, s.namePos, name, actual)
 }
 
 func (tc *typeChecker) declareInvalid(scope *typedScope, names []string, mutable bool) {
@@ -843,6 +849,7 @@ func (tc *typeChecker) checkIf(s *statement, scope *typedScope) controlFlow {
 		yesScope.declare(s.name, Type{}, false)
 		if elem, ok := cond.OptionalElem(); ok {
 			yesScope.declare(s.name, elem, false)
+			recordTypeSpan(tc.c, s.namePos, s.name, elem)
 		} else if !cond.IsZero() && !isVoidType(cond) {
 			tc.diags.reportCode(s.pos, "E0103", "if let requires optional value")
 		}
@@ -1041,6 +1048,15 @@ func (tc *typeChecker) expr(e *expr, scope *typedScope, want Type) Type {
 	if e == nil {
 		return Type{}
 	}
+	typ := tc.exprInner(e, scope, want)
+	if !typ.IsZero() && !isVoidType(typ) && tc.c != nil {
+		e.typ = typ
+		recordExprType(tc.c, e, typ)
+	}
+	return typ
+}
+
+func (tc *typeChecker) exprInner(e *expr, scope *typedScope, want Type) Type {
 	if d, ok := tc.c.enumConstructor(e); ok {
 		return tc.enumExpr(e, scope, d)
 	}

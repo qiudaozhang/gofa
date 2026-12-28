@@ -49,6 +49,7 @@ type compiler struct {
 	localOrigins map[string]*types.Named
 	localTypes   map[string]types.Type
 	localErrors  map[string]error
+	typedSpans   []typedSpan
 }
 
 func (f *function) key() string {
@@ -319,6 +320,10 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		}
 	}
 	slices.Sort(interfaces)
+	typeInfo := map[string][]typedSpan{}
+	for _, span := range c.typedSpans {
+		typeInfo[span.file] = append(typeInfo[span.file], span)
+	}
 	return &compiledPackage{
 		path:             pathName,
 		name:             prog.name,
@@ -329,6 +334,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		enums:            publicEnums,
 		interfaces:       interfaces,
 		interfaceMethods: interfaceMethods,
+		typeInfo:         typeInfo,
 	}, nil
 }
 

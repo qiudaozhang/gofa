@@ -65,6 +65,7 @@ type statement struct {
 	value       *expr
 	body, other []statement
 	pos         scanner.Position
+	namePos     scanner.Position
 }
 type expr struct {
 	arms          []matchArm
@@ -80,6 +81,8 @@ type expr struct {
 	args          []*expr
 	left, right   *expr
 	pos           scanner.Position
+	namePos       scanner.Position
+	typ           Type
 	attempt       bool
 	handler       string
 	recovery      []statement
@@ -418,6 +421,7 @@ func (p *parser) block() []statement {
 		case p.take("if"):
 			st.kind = "if"
 			if p.take("let") {
+				st.namePos = p.pos
 				st.name = p.ident()
 				p.need("=")
 			}
@@ -432,6 +436,9 @@ func (p *parser) block() []statement {
 			st.mutable = p.word == "var"
 			p.next()
 			st.kind = "let"
+			if p.word != "(" {
+				st.namePos = p.pos
+			}
 			st.names = p.bindings()
 			st.name = st.names[0]
 			if p.take(":") {
@@ -615,14 +622,15 @@ func (p *parser) expression(min int) *expr {
 		}
 		safe := p.word == "?."
 		p.next()
-		start := p.pos.Offset
+		namePos := p.pos
+		start := namePos.Offset
 		name := p.word
 		if name == "map" {
 			p.next()
 		} else {
 			name = p.ident()
 		}
-		e = &expr{pos: pos, base: e, atom: name, safe: safe}
+		e = &expr{pos: pos, base: e, atom: name, safe: safe, namePos: namePos}
 		if p.genericCall(start + len(name)) {
 			e.types = p.typeArgs()
 			if p.take("{") {

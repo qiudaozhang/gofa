@@ -94,6 +94,7 @@ func execute(args []string) error {
 	defer os.RemoveAll(tmp)
 	name := strings.TrimSuffix(filepath.Base(input), ".gofa")
 	target := "."
+	projectRoot := ""
 	var code []byte
 	if strings.HasSuffix(input, ".gofa") {
 		if action == "test" {
@@ -115,6 +116,7 @@ func execute(args []string) error {
 		if err != nil {
 			return err
 		}
+		projectRoot = p.Root
 		if err = p.Write(tmp); err != nil {
 			return err
 		}
@@ -196,6 +198,7 @@ func execute(args []string) error {
 		if action == "check" {
 			return nil
 		}
+		projectRoot = p.Root
 		if err = p.Write(tmp); err != nil {
 			return err
 		}
@@ -240,12 +243,37 @@ func execute(args []string) error {
 			return err
 		}
 	}
+	runBinary := func() error {
+		if action == "build" {
+			return nil
+		}
+		cmd := exec.Command(binary)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return cmd.Run()
+	}
+	if action == "build" || action == "run" {
+		if key, err := binaryCacheKey(projectRoot, tmp); err == nil {
+			cachePath := cachedBinaryPath(key)
+			if cachePath != "" {
+				if _, statErr := os.Stat(cachePath); statErr == nil {
+					if copyErr := copyFileAtomic(cachePath, binary); copyErr == nil {
+						binaryCacheHits.Add(1)
+						return runBinary()
+					}
+				}
+			}
+			binaryCacheMisses.Add(1)
+			if err = runGo(tmp, "build", "-o", binary, target); err != nil {
+				return err
+			}
+			_ = storeBinaryCache(cachePath, binary)
+			return runBinary()
+		}
+	}
 	if err = runGo(tmp, "build", "-o", binary, target); err != nil || action == "build" {
 		return err
 	}
-	cmd := exec.Command(binary)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	return runBinary()
 }
 func runGo(dir string, args ...string) error {
 	cmd := exec.Command("go", args...)
