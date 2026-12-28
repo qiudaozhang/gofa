@@ -276,6 +276,12 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (res
 			publicRecords[rec.name] = rec
 		}
 	}
+	publicEnums := map[string]*enumeration{}
+	for _, d := range prog.enums {
+		if d.public {
+			publicEnums[d.name] = d
+		}
+	}
 	var interfaces []string
 	interfaceMethods := map[string][]*function{}
 	for name, public := range prog.publicInterfaces {
@@ -292,6 +298,7 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (res
 		typesPkg:         checked,
 		funcs:            publicFuncs,
 		records:          publicRecords,
+		enums:            publicEnums,
 		interfaces:       interfaces,
 		interfaceMethods: interfaceMethods,
 	}, nil

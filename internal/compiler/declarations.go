@@ -1,0 +1,338 @@
+package compiler
+
+import (
+	"go/types"
+	"maps"
+	"slices"
+	"strings"
+	"text/scanner"
+	"unicode"
+	"unicode/utf8"
+)
+
+func (v *validator) declarations(prog program) {
+	for _, rec := range prog.records {
+		if rec.public && !startsUpper(rec.name) {
+			v.diags.reportCode(rec.pos, "E0103", "public struct %s must start with an uppercase letter", rec.name)
+		}
+		generics := map[string]Type{}
+		for _, gp := range rec.generic {
+			generics[gp.name] = gp.typ
+		}
+		for _, gp := range rec.generic {
+			v.constraint(gp, generics)
+		}
+		fields := map[string]scanner.Position{}
+		for _, f := range rec.fields {
+			if _, exists := fields[f.name]; exists {
+				v.diags.reportCode(f.pos, "E0104", "duplicate field %s", f.name)
+			} else {
+				fields[f.name] = f.pos
+			}
+			v.checkType(f.typ, f.pos, generics)
+		}
+	}
+	for _, d := range prog.enums {
+		if d.public && !startsUpper(d.name) {
+			v.diags.reportCode(d.pos, "E0103", "public enum %s must start with an uppercase letter", d.name)
+		}
+		for _, variant := range d.variants {
+			for _, f := range variant.fields {
+				v.checkType(f.typ, f.pos, nil)
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(prog.interfaces)) {
+		if prog.publicInterfaces[name] && !startsUpper(name) {
+			v.diags.reportCode(prog.interfacePos[name], "E0103", "public interface %s must start with an uppercase letter", name)
+		}
+		for _, m := range prog.interfaces[name] {
+			for _, p := range m.params {
+				v.checkType(p.typ, p.pos, nil)
+			}
+			if !m.result.IsZero() {
+				v.checkType(m.result, m.result.pos, nil)
+			}
+		}
+	}
+	for _, f := range prog.funcs {
+		generics := map[string]Type{}
+		for _, gp := range f.generic {
+			generics[gp.name] = gp.typ
+		}
+		if f.owner != "" {
+			if rec := v.c.syms.lookupRecord(f.owner); rec != nil {
+				for _, gp := range rec.generic {
+					generics[gp.name] = gp.typ
+				}
+				for _, field := range rec.fields {
+					if field.goName() == f.goName() {
+						v.diags.reportCode(f.pos, "E0104", "duplicate field or method name %s on %s", f.name, rec.name)
+						break
+					}
+				}
+			}
+		}
+		for _, gp := range f.generic {
+			v.constraint(gp, generics)
+		}
+		for _, p := range f.params {
+			v.checkType(p.typ, p.pos, generics)
+		}
+		if !f.result.IsZero() {
+			v.checkType(f.result, f.result.pos, generics)
+		}
+	}
+}
+
+func startsUpper(name string) bool {
+	r, _ := utf8.DecodeRuneInString(name)
+	return unicode.IsUpper(r)
+}
+
+func (v *validator) constraint(gp param, generics map[string]Type) {
+	t := gp.typ
+	if t.IsZero() || t.IsNamed("any") || t.IsNamed("comparable") {
+		return
+	}
+	pos := t.pos
+	if pos.Line == 0 {
+		pos = gp.pos
+	}
+	before := len(v.diags.items)
+	v.checkType(t, pos, generics)
+	if len(v.diags.items) != before {
+		return
+	}
+	if !v.isInterfaceType(t) {
+		v.diags.reportCode(pos, "E0103", "invalid constraint %s for type parameter %s: expected any, comparable, or an interface", t, gp.name)
+	}
+}
+
+func (v *validator) isInterfaceType(t Type) bool {
+	name, args, ok := t.Instance()
+	if !ok || len(args) != 0 {
+		return false
+	}
+	if _, exists := v.c.syms.interfaces[name]; exists {
+		return true
+	}
+	if gt := v.c.lookupType(t); gt != nil {
+		_, ok := gt.Underlying().(*types.Interface)
+		return ok
+	}
+	return false
+}
+
+func (v *validator) checkType(t Type, fallback scanner.Position, generics map[string]Type) {
+	if t.IsZero() {
+		return
+	}
+	pos := t.pos
+	if pos.Line == 0 {
+		pos = fallback
+	}
+	switch t.kind {
+	case kindNamed:
+		for _, arg := range t.args {
+			v.checkType(arg, pos, generics)
+		}
+		name := t.name
+		if _, exists := generics[name]; exists {
+			if len(t.args) > 0 {
+				v.diags.reportCode(pos, "E0103", "type parameter %s cannot take type arguments", name)
+			}
+			return
+		}
+		if name == "any" || name == "error" {
+			if len(t.args) > 0 {
+				v.diags.reportCode(pos, "E0103", "%s is not a generic type", name)
+			}
+			return
+		}
+		if _, ok := goBasicKinds[name]; ok {
+			if len(t.args) > 0 {
+				v.diags.reportCode(pos, "E0103", "%s is not a generic type", name)
+			}
+			return
+		}
+		if name == "comparable" {
+			v.diags.reportCode(pos, "E0103", "comparable is only valid as a type constraint")
+			return
+		}
+		if rec := v.c.syms.lookupRecord(name); rec != nil {
+			if len(t.args) != len(rec.generic) {
+				v.diags.reportCode(pos, "E0103", "wrong number of type arguments for %s: got %d, want %d", name, len(t.args), len(rec.generic))
+			}
+			return
+		}
+		if v.c.syms.lookupEnum(name) != nil {
+			if len(t.args) > 0 {
+				v.diags.reportCode(pos, "E0103", "%s is not a generic type", name)
+			}
+			return
+		}
+		if _, exists := v.c.syms.interfaces[name]; exists {
+			if len(t.args) > 0 {
+				v.diags.reportCode(pos, "E0103", "%s is not a generic type", name)
+			}
+			return
+		}
+		pkg, member, qualified := strings.Cut(name, ".")
+		if !qualified {
+			v.diags.reportCode(pos, "E0102", "unknown type %s", name)
+			return
+		}
+		if v.c.local[pkg] {
+			v.diags.reportCode(pos, "E0102", "unknown type %s", name)
+			return
+		}
+		p := v.c.packages[pkg]
+		if p == nil {
+			v.diags.reportCode(pos, "E0102", "unknown type %s", name)
+			return
+		}
+		obj := p.Scope().Lookup(member)
+		tn, ok := obj.(*types.TypeName)
+		if !ok || !tn.Exported() {
+			v.diags.reportCode(pos, "E0102", "unknown type %s", name)
+			return
+		}
+		if want := goTypeParamCount(tn.Type()); len(t.args) != want {
+			v.diags.reportCode(pos, "E0103", "wrong number of type arguments for %s: got %d, want %d", name, len(t.args), want)
+		}
+	case kindOptional, kindList, kindPointer:
+		if t.elem != nil {
+			v.checkType(*t.elem, pos, generics)
+		}
+	case kindMap:
+		if t.key != nil {
+			v.checkType(*t.key, pos, generics)
+		}
+		if t.val != nil {
+			v.checkType(*t.val, pos, generics)
+		}
+		if t.key != nil && !v.comparableType(*t.key, generics) {
+			keyPos := t.key.pos
+			if keyPos.Line == 0 {
+				keyPos = pos
+			}
+			v.diags.reportCode(keyPos, "E0103", "map key type %s is not comparable", t.key)
+		}
+	case kindChan:
+		if t.elem != nil {
+			v.checkType(*t.elem, pos, generics)
+		}
+	case kindFunc:
+		for _, p := range t.params {
+			v.checkType(p, pos, generics)
+		}
+		if t.result != nil {
+			v.checkType(*t.result, pos, generics)
+		}
+	case kindTuple:
+		for _, elem := range t.args {
+			v.checkType(elem, pos, generics)
+		}
+	}
+}
+
+func goTypeParamCount(t types.Type) int {
+	switch u := t.(type) {
+	case *types.Named:
+		return u.TypeParams().Len()
+	case *types.Alias:
+		return u.TypeParams().Len()
+	}
+	return 0
+}
+
+func (v *validator) comparableType(t Type, generics map[string]Type) bool {
+	return v.comparableTypeSeen(t, generics, map[string]bool{})
+}
+
+func (v *validator) comparableTypeSeen(t Type, generics map[string]Type, seen map[string]bool) bool {
+	if t.IsZero() {
+		return true
+	}
+	switch t.kind {
+	case kindOptional:
+		return t.elem == nil || v.comparableTypeSeen(*t.elem, generics, seen)
+	case kindList, kindMap, kindFunc:
+		return false
+	case kindChan, kindPointer:
+		return true
+	case kindTuple:
+		for _, elem := range t.args {
+			if !v.comparableTypeSeen(elem, generics, seen) {
+				return false
+			}
+		}
+		return true
+	case kindNamed:
+		if constraint, exists := generics[t.name]; exists {
+			if constraint.IsNamed("comparable") {
+				return true
+			}
+			if constraint.IsNamed("any") || constraint.IsZero() {
+				return false
+			}
+			if _, ok := v.c.syms.interfaces[constraint.String()]; ok {
+				return true
+			}
+			return v.comparableTypeSeen(constraint, generics, seen)
+		}
+		if t.name == "error" || t.name == "any" {
+			return true
+		}
+		if _, ok := goBasicKinds[t.name]; ok {
+			return len(t.args) == 0
+		}
+		key := t.String()
+		if seen[key] {
+			return true
+		}
+		if rec := v.c.syms.lookupRecord(t.name); rec != nil {
+			if len(t.args) != len(rec.generic) {
+				return false
+			}
+			seen[key] = true
+			b := bindings{}
+			for i, gp := range rec.generic {
+				b[gp.name] = t.args[i]
+			}
+			for _, f := range rec.fields {
+				if !v.comparableTypeSeen(b.apply(f.typ), generics, seen) {
+					return false
+				}
+			}
+			return true
+		}
+		if enum := v.c.syms.lookupEnum(t.name); enum != nil {
+			if len(t.args) > 0 {
+				return false
+			}
+			seen[key] = true
+			for _, variant := range enum.variants {
+				for _, f := range variant.fields {
+					if !v.comparableTypeSeen(f.typ, generics, seen) {
+						return false
+					}
+				}
+			}
+			return true
+		}
+		if _, exists := v.c.syms.interfaces[t.name]; exists {
+			return len(t.args) == 0
+		}
+		if strings.Contains(t.name, ".") && v.c.local[strings.SplitN(t.name, ".", 2)[0]] {
+			return false
+		}
+		if gt := v.c.lookupType(t); gt != nil {
+			return types.Comparable(gt)
+		}
+		// Unknown or unsupported types are diagnosed by checkType.
+		return true
+	}
+	return true
+}

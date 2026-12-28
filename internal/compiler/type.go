@@ -1,6 +1,9 @@
 package compiler
 
-import "strings"
+import (
+	"strings"
+	"text/scanner"
+)
 
 type typeKind uint8
 
@@ -37,6 +40,9 @@ type Type struct {
 	params []Type
 	result *Type
 	dir    chanDir
+	// pos points at the source token where a parsed type was written. It is
+	// only used for diagnostics and is intentionally ignored by String/Equal.
+	pos scanner.Position
 }
 
 func typeNamed(name string, args []Type) Type {

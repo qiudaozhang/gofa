@@ -804,9 +804,8 @@ func (tc *typeChecker) expr(e *expr, scope *typedScope, want Type) Type {
 	if e == nil {
 		return Type{}
 	}
-	if e.base != nil && e.base.base == nil && e.base.args == nil && e.base.kind == "" &&
-		e.base.left == nil && e.base.right == nil && tc.c.syms.lookupEnum(e.base.atom) != nil {
-		return tc.enumExpr(e, scope)
+	if d, ok := tc.c.enumConstructor(e); ok {
+		return tc.enumExpr(e, scope, d)
 	}
 	if e.kind != "" {
 		switch e.kind {
@@ -948,8 +947,7 @@ func parseEmbeddedExpr(code string, pos scanner.Position) (out *expr) {
 	return x
 }
 
-func (tc *typeChecker) enumExpr(e *expr, scope *typedScope) Type {
-	d := tc.c.syms.lookupEnum(e.base.atom)
+func (tc *typeChecker) enumExpr(e *expr, scope *typedScope, d *enumeration) Type {
 	if d == nil {
 		return Type{}
 	}
@@ -1074,6 +1072,9 @@ func (tc *typeChecker) mapExpr(e *expr, scope *typedScope, want Type) Type {
 				tc.require(e.args[i+1], v, val, " in map value")
 			}
 		}
+		if !key.IsZero() && !tc.isComparable(key) {
+			tc.diags.reportCode(e.pos, "E0103", "map key type %s is not comparable", key)
+		}
 		return typeMap(key, val)
 	}
 	if len(e.args) == 0 {
@@ -1115,6 +1116,9 @@ func (tc *typeChecker) mapExpr(e *expr, scope *typedScope, want Type) Type {
 			tc.diags.reportCode(e.pos, "E0103", "empty map needs a type")
 		}
 		return Type{}
+	}
+	if !tc.isComparable(key) {
+		tc.diags.reportCode(e.pos, "E0103", "map key type %s is not comparable", key)
 	}
 	return typeMap(key, val)
 }

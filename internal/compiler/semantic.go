@@ -36,8 +36,9 @@ func (s *localScope) declare(name string) bool {
 // generation. It recovers after each problem to report as many errors as
 // possible in one pass.
 type validator struct {
-	c     *compiler
-	diags collector
+	c        *compiler
+	diags    collector
+	generics map[string]Type
 }
 
 var builtinFunctions = map[string]bool{
@@ -48,6 +49,7 @@ var builtinFunctions = map[string]bool{
 
 func validateProgram(prog program, c *compiler) error {
 	v := &validator{c: c}
+	v.declarations(prog)
 	for _, f := range prog.funcs {
 		v.function(f)
 	}
@@ -71,7 +73,20 @@ func (v *validator) function(f *function) {
 	for _, p := range f.params {
 		v.declare(scope, p.name, p.pos)
 	}
+	prevGenerics := v.generics
+	v.generics = map[string]Type{}
+	for _, gp := range f.generic {
+		v.generics[gp.name] = gp.typ
+	}
+	if f.owner != "" {
+		if rec := v.c.syms.lookupRecord(f.owner); rec != nil {
+			for _, gp := range rec.generic {
+				v.generics[gp.name] = gp.typ
+			}
+		}
+	}
 	v.block(f.body, scope)
+	v.generics = prevGenerics
 }
 
 func (v *validator) block(body []statement, scope *localScope) {
@@ -79,6 +94,9 @@ func (v *validator) block(body []statement, scope *localScope) {
 		s := &body[i]
 		switch s.kind {
 		case "let":
+			if !s.typ.IsZero() {
+				v.checkType(s.typ, s.pos, v.generics)
+			}
 			v.expr(s.value, scope)
 			for _, name := range s.names {
 				v.declare(scope, name, s.pos)
@@ -143,9 +161,9 @@ func (v *validator) expr(e *expr, scope *localScope) {
 	if e == nil {
 		return
 	}
-	// Enum constructors use the same shape as qualified selectors/calls.
-	if e.base != nil && e.base.base == nil && e.base.args == nil && e.base.kind == "" &&
-		v.c.syms.lookupEnum(e.base.atom) != nil {
+	// Enum constants and constructors share the shape of qualified selectors
+	// and calls, including imported pkg.Enum.Variant forms.
+	if _, ok := v.c.enumConstructor(e); ok {
 		for _, a := range e.args {
 			v.expr(a, scope)
 		}

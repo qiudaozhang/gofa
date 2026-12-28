@@ -253,6 +253,11 @@ func TestControlFlowDiagnostics(t *testing.T) {
 			"empty match", "E0103",
 		},
 		{
+			"map literal key must be comparable",
+			`fn main() { let m = { [1]: 2 } }`,
+			"map key type []int is not comparable", "E0103",
+		},
+		{
 			"push during mutable iteration",
 			`fn main() { var xs = [1] for mut x in xs { xs.push(x) } }`,
 			"cannot push during mutable iteration", "E0103",

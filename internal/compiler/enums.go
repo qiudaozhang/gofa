@@ -14,6 +14,52 @@ func (d *enumeration) find(name string) variant {
 	return variant{}
 }
 func (v variant) slot(i int) string { return fmt.Sprintf("v%d_%d", v.tag, i) }
+
+func enumPackage(d *enumeration) string {
+	if i := strings.LastIndexByte(d.name, '.'); i >= 0 {
+		return d.name[:i]
+	}
+	return ""
+}
+func enumTypeName(d *enumeration) string {
+	if i := strings.LastIndexByte(d.name, '.'); i >= 0 {
+		return d.name[i+1:]
+	}
+	return d.name
+}
+func enumConstructorName(d *enumeration, v variant) string {
+	return "New" + exported(enumTypeName(d)) + exported(v.name)
+}
+func enumGetterName(v variant, i int) string {
+	return fmt.Sprintf("GoraVariant%s%d", exported(v.name), i)
+}
+
+// enumConstructor recognizes variant construction/constant expressions for
+// both local enums (E.A) and imported enums (pkg.E.A).
+func (c *compiler) enumConstructor(e *expr) (*enumeration, bool) {
+	if e == nil || e.kind != "" || e.left != nil || e.right != nil || e.base == nil {
+		return nil, false
+	}
+	b := e.base
+	if b.kind != "" || b.left != nil || b.right != nil || b.args != nil {
+		return nil, false
+	}
+	if b.base == nil {
+		if d := c.syms.lookupEnum(b.atom); d != nil {
+			return d, true
+		}
+		return nil, false
+	}
+	pkg := b.base
+	if pkg.base != nil || pkg.args != nil || pkg.kind != "" || pkg.left != nil || pkg.right != nil || !c.local[pkg.atom] {
+		return nil, false
+	}
+	if d := c.syms.lookupEnum(pkg.atom + "." + b.atom); d != nil {
+		return d, true
+	}
+	return nil, false
+}
+
 func (c *compiler) declareEnums(src *strings.Builder, p program) {
 	for _, d := range p.enums {
 		fmt.Fprintf(src, "type %s struct {\n tag int\n", d.name)
@@ -24,6 +70,7 @@ func (c *compiler) declareEnums(src *strings.Builder, p program) {
 		}
 		fmt.Fprintln(src, "}")
 		if d.public {
+			fmt.Fprintf(src, "func (v %s) GoraTag() int { return v.tag }\n", d.name)
 			for _, v := range d.variants {
 				var params, init []string
 				for i, p := range v.fields {
@@ -31,8 +78,11 @@ func (c *compiler) declareEnums(src *strings.Builder, p program) {
 					params = append(params, slot+" "+p.typ.String())
 					init = append(init, slot+":"+slot)
 				}
-				fmt.Fprintf(src, "func New%s%s(%s) %s { return %s{tag:%d,%s} }\n", d.name, v.name, strings.Join(params, ","), d.name, d.name, v.tag, strings.Join(init, ","))
-				fmt.Fprintf(src, "func (v %s) Is%s() bool { return v.tag==%d }\n", d.name, v.name, v.tag)
+				fmt.Fprintf(src, "func %s(%s) %s { return %s{tag:%d,%s} }\n", enumConstructorName(d, v), strings.Join(params, ","), d.name, d.name, v.tag, strings.Join(init, ","))
+				fmt.Fprintf(src, "func (v %s) Is%s() bool { return v.tag==%d }\n", d.name, exported(v.name), v.tag)
+				for i, p := range v.fields {
+					fmt.Fprintf(src, "func (v %s) %s() %s { return v.%s }\n", d.name, enumGetterName(v, i), p.typ.String(), v.slot(i))
+				}
 			}
 		}
 	}
@@ -48,6 +98,13 @@ func (g *generator) enumValue(e *expr, d *enumeration) value {
 	if e.attempt {
 		fail(e.pos, "enum construction does not throw")
 	}
+	if pkg := enumPackage(d); pkg != "" {
+		var args []string
+		for i, a := range e.args {
+			args = append(args, g.expected(a, v.fields[i].typ).code)
+		}
+		return value{pkg + "." + enumConstructorName(d, v) + "(" + strings.Join(args, ",") + ")", typeNamed(d.name, nil)}
+	}
 	parts := []string{fmt.Sprintf("tag:%d", v.tag)}
 	for i, a := range e.args {
 		parts = append(parts, v.slot(i)+":"+g.expected(a, v.fields[i].typ).code)
@@ -62,8 +119,13 @@ func (g *generator) matchValue(e *expr, expected Type) value {
 	}
 	subject, result := g.temp(), g.temp()
 	g.line("%s := %s\n_ = %s", subject, input.code, subject)
+	tag := subject + ".tag"
+	importedEnum := d != nil && enumPackage(d) != ""
+	if importedEnum {
+		tag = subject + ".GoraTag()"
+	}
 	if d != nil {
-		g.line("if %s.tag<1 || %s.tag>%d { panic(%q) }", subject, subject, len(d.variants), "invalid "+d.name+" tag")
+		g.line("if %s<1 || %s>%d { panic(%q) }", tag, tag, len(d.variants), "invalid "+d.name+" tag")
 	}
 	// Use an ordinary switch so break leaves the match while try can still
 	// return from the enclosing Gora function.
@@ -92,12 +154,16 @@ func (g *generator) matchValue(e *expr, expected Type) value {
 			if arm.guard == nil {
 				seen[arm.variant] = true
 			}
-			sub.line("if %s.tag==%d {", subject, v.tag)
+			sub.line("if %s==%d {", tag, v.tag)
 			for i, name := range arm.names {
 				if name == "_" {
 					continue
 				}
-				sub.line("%s := %s.%s\n_ = %s", name, subject, v.slot(i), name)
+				field := subject + "." + v.slot(i)
+				if importedEnum {
+					field = subject + "." + enumGetterName(v, i) + "()"
+				}
+				sub.line("%s := %s\n_ = %s", name, field, name)
 				sub.bind(name, v.fields[i].typ, false)
 			}
 		case len(arm.literals) > 0:

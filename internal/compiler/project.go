@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"text/scanner"
 )
 
 type resolver struct {
@@ -104,7 +105,7 @@ func (p *Project) Load(rel string) error {
 	if err != nil {
 		return err
 	}
-	all := program{interfaces: map[string][]*function{}, publicInterfaces: map[string]bool{}}
+	all := program{interfaces: map[string][]*function{}, interfacePos: map[string]scanner.Position{}, publicInterfaces: map[string]bool{}}
 	files := 0
 	for _, entry := range entries {
 		name := entry.Name()
@@ -159,6 +160,7 @@ func (p *Project) Load(rel string) error {
 				return fmt.Errorf("duplicate interface %s", name)
 			}
 			all.interfaces[name] = methods
+			all.interfacePos[name] = unit.interfacePos[name]
 			if unit.publicInterfaces[name] {
 				all.publicInterfaces[name] = true
 			}

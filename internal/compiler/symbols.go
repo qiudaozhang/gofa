@@ -16,6 +16,7 @@ type compiledPackage struct {
 	typesPkg   *types.Package
 	funcs      map[string]*function
 	records    map[string]*record
+	enums      map[string]*enumeration
 	interfaces []string
 	// interfaceMethods carries the public interface method signatures of a
 	// compiled package so importers can type-check calls and constraints.
@@ -48,6 +49,10 @@ func collectSymbols(prog program) (*packageSymbols, error) {
 			diags.report(d.pos, "duplicate enum %s", d.name)
 			continue
 		}
+		if _, exists := prog.interfaces[d.name]; exists {
+			diags.report(d.pos, "duplicate type %s", d.name)
+			continue
+		}
 		s.enums[d.name] = d
 	}
 	for _, rec := range prog.records {
@@ -55,11 +60,29 @@ func collectSymbols(prog program) (*packageSymbols, error) {
 			diags.report(rec.pos, "duplicate struct %s", rec.name)
 			continue
 		}
+		if s.enums[rec.name] != nil {
+			diags.report(rec.pos, "duplicate type %s", rec.name)
+			continue
+		}
+		if _, exists := prog.interfaces[rec.name]; exists {
+			diags.report(rec.pos, "duplicate type %s", rec.name)
+			continue
+		}
 		s.records[rec.name] = rec
 	}
 	ifaceNames := slices.Sorted(maps.Keys(prog.interfaces))
 	for _, name := range ifaceNames {
 		s.interfaces[name] = prog.interfaces[name]
+	}
+	packageNames := map[string]bool{}
+	for name := range s.enums {
+		packageNames[name] = true
+	}
+	for name := range s.records {
+		packageNames[name] = true
+	}
+	for name := range s.interfaces {
+		packageNames[name] = true
 	}
 	generated := map[string]bool{}
 	add := func(f *function) {
@@ -71,6 +94,9 @@ func collectSymbols(prog program) (*packageSymbols, error) {
 		generatedName := f.owner + "." + f.goName()
 		if generated[generatedName] {
 			diags.report(f.pos, "duplicate generated name %s", f.goName())
+		}
+		if f.owner == "" && packageNames[f.goName()] {
+			diags.report(f.pos, "duplicate package name %s", f.goName())
 		}
 		generated[generatedName] = true
 		s.funcs[key] = f
@@ -93,8 +119,29 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage)
 	for name := range exports.records {
 		qualify[name] = typeNamed(alias+"."+name, nil)
 	}
+	for name := range exports.enums {
+		qualify[name] = typeNamed(alias+"."+name, nil)
+	}
 	for _, name := range exports.interfaces {
 		qualify[name] = typeNamed(alias+"."+name, nil)
+	}
+	for name, d := range exports.enums {
+		aliasName := alias + "." + name
+		if s.enums[aliasName] != nil {
+			continue
+		}
+		cp := *d
+		cp.name = aliasName
+		cp.variants = make([]variant, len(d.variants))
+		for i, variant := range d.variants {
+			cv := variant
+			cv.fields = append([]param(nil), variant.fields...)
+			for j := range cv.fields {
+				cv.fields[j].typ = qualify.apply(cv.fields[j].typ)
+			}
+			cp.variants[i] = cv
+		}
+		s.enums[aliasName] = &cp
 	}
 	for name, rec := range exports.records {
 		aliasName := alias + "." + name

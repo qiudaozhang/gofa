@@ -16,6 +16,7 @@ type program struct {
 	enums            []*enumeration
 	name             string
 	interfaces       map[string][]*function
+	interfacePos     map[string]scanner.Position
 	publicInterfaces map[string]bool
 	records          []*record
 	imports          []importSpec
@@ -33,6 +34,7 @@ type field struct {
 	typ     Type
 	initial *expr
 	public  bool
+	pos     scanner.Position
 }
 type param struct {
 	name    string
@@ -117,6 +119,7 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 	p := new(parser)
 	p.source = string(data)
 	out.interfaces = map[string][]*function{}
+	out.interfacePos = map[string]scanner.Position{}
 	out.publicInterfaces = map[string]bool{}
 	p.s.Init(strings.NewReader(p.source))
 	p.s.Mode &^= scanner.ScanFloats
@@ -161,11 +164,13 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 			continue
 		}
 		if p.take("interface") {
+			ifacePos := p.pos
 			name := p.ident()
 			p.need("{")
 			if _, ok := out.interfaces[name]; ok {
 				fail(p.pos, "duplicate interface %s", name)
 			}
+			out.interfacePos[name] = ifacePos
 			out.interfaces[name] = nil
 			if public {
 				out.publicInterfaces[name] = true
@@ -194,7 +199,8 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 				if mut {
 					fail(p.pos, "mut requires a method")
 				}
-				field := field{name: p.ident(), public: pub}
+				fieldPos := p.pos
+				field := field{name: p.ident(), public: pub, pos: fieldPos}
 				p.need(":")
 				field.typ = p.typeName()
 				if p.take("=") {
@@ -267,6 +273,7 @@ func (p *parser) typeEnd() {
 	p.need(">")
 }
 func (p *parser) typeName() Type {
+	start := p.pos
 	if p.take("fn") {
 		p.need("(")
 		var args []Type
@@ -278,7 +285,9 @@ func (p *parser) typeName() Type {
 			}
 		}
 		p.need("->")
-		return typeFunc(args, p.typeName())
+		typ := typeFunc(args, p.typeName())
+		typ.pos = start
+		return typ
 	}
 	name := p.ident()
 	if p.take(".") {
@@ -309,8 +318,10 @@ func (p *parser) typeName() Type {
 			typ = typeNamed(name, args)
 		}
 	}
+	typ.pos = start
 	if p.take("?") {
 		typ = typeOptional(typ)
+		typ.pos = start
 	}
 	return typ
 }
@@ -619,6 +630,14 @@ func (p *parser) expression(min int) *expr {
 				p.recordLiteral(e)
 				continue
 			}
+		}
+		if p.word == "{" && len(name) > 0 && name[0] >= 'A' && name[0] <= 'Z' &&
+			e.base != nil && e.base.base == nil && e.base.args == nil && e.base.kind == "" && !e.safe {
+			e.atom = e.base.atom + "." + name
+			e.base = nil
+			p.take("{")
+			p.recordLiteral(e)
+			continue
 		}
 		if p.take("(") {
 			e.args = p.items(")")

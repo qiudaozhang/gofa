@@ -120,8 +120,14 @@ func (p *parser) match(pos scanner.Position) *expr {
 		default:
 			name := p.ident()
 			if p.take(".") {
-				a.owner = name
-				a.variant = p.ident()
+				second := p.ident()
+				if p.take(".") {
+					a.owner = name + "." + second
+					a.variant = p.ident()
+				} else {
+					a.owner = name
+					a.variant = second
+				}
 				if p.take("(") {
 					for !p.take(")") {
 						if p.take("_") {

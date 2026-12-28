@@ -10,7 +10,7 @@
 
 M5 接入第三方 Go 模块、跨包泛型、源码诊断和常驻语言服务器，使用 SQLite 工单服务验收。详见 [工程化记录](Engineering-M5.md)。
 
-M4 增加泛型函数和结构体、接口约束、枚举、穷尽匹配、通道、go 和 select。可运行示例见 [表达式](../examples/expressions/main.gora) 与 [并发](../examples/pipeline/main.gora)。[VS Code 扩展](../editors/vscode/README.md) 支持语法高亮、片段、保存诊断和文档格式化。M5 扩展了泛型的跨包支持，枚举仍以包内使用为主。
+M4 增加泛型函数和结构体、接口约束、枚举、穷尽匹配、通道、go 和 select。可运行示例见 [表达式](../examples/expressions/main.gora) 与 [并发](../examples/pipeline/main.gora)。[VS Code 扩展](../editors/vscode/README.md) 支持语法高亮、片段、保存诊断和文档格式化。M5 扩展了泛型与公开枚举的跨包支持。
 
 M3 增加多文件与本地多包、test / assert、基础格式化、接口、表达式闭包、Go 方法和引用适配、raw 与 defer。[任务 API](../examples/api) 直接使用第 11 节的 HTTP 处理函数。已验证 Go 调用生成的库、读取数据与 EOF 同时到达、路由成功响应与异常响应。命令和使用限制见 [README](../README.md)。
 

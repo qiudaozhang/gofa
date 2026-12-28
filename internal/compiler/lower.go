@@ -143,8 +143,8 @@ func (g *generator) block(body []statement, yield *value) bool {
 }
 
 func (g *generator) eval(e *expr) value {
-	if e.base != nil && e.base.base == nil && e.base.args == nil && g.syms.lookupEnum(e.base.atom) != nil {
-		return g.enumValue(e, g.syms.lookupEnum(e.base.atom))
+	if d, ok := g.enumConstructor(e); ok {
+		return g.enumValue(e, d)
 	}
 	if e.kind != "" {
 		return g.special(e, Type{})
@@ -225,6 +225,9 @@ func (g *generator) eval(e *expr) value {
 	return value{"(" + left.code + " " + e.atom + " " + right.code + ")", typ}
 }
 func (g *generator) call(e *expr, statement, discard bool) value {
+	if d, ok := g.enumConstructor(e); ok {
+		return g.enumValue(e, d)
+	}
 	if e.base == nil && e.atom == "channel" {
 		return g.channel(e)
 	}
