@@ -300,9 +300,16 @@ func (g *lowerer) callArgValue(e *expr, i int) value {
 	}
 }
 
-func (g *lowerer) appendCallArgs(o *operands, e *expr) {
+func (g *lowerer) appendCallArgs(o *operands, e *expr, targetPkg string) {
 	for i := range e.args {
-		o.add(g.callArgValue(e, i).code)
+		v := g.callArgValue(e, i)
+		if targetPkg != "" && e.call != nil && i < len(e.call.args) {
+			plan := e.call.args[i]
+			if plan.mode == argValue && plan.typ.HasOptional() {
+				v = g.convertToForeign(v, plan.typ, targetPkg)
+			}
+		}
+		o.add(v.code)
 	}
 }
 
@@ -324,14 +331,42 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 	var sig signature
 	var f *function
 	foreign := false
+	targetPkg := ""
 	switch c.kind {
 	case callFunctionValue:
-		sig = signature{callee: irIdent(e.atom), name: e.atom}
+		callee := irExpr(irIdent(e.atom))
+		if e.base != nil {
+			base := g.eval(e.base)
+			fieldName := e.atom
+			if e.selectorPlan != nil && e.selectorPlan.name != "" {
+				fieldName = e.selectorPlan.name
+			}
+			callee = irSel(base.code, fieldName)
+		}
+		sig = signature{callee: callee, name: e.atom}
+		if e.base != nil {
+			foreign = false
+		}
+	case callGoValue:
+		foreign = true
+		var callee irExpr = irIdent(e.atom)
+		if e.base != nil {
+			base := g.eval(e.base)
+			fieldName := e.atom
+			if e.selectorPlan != nil && e.selectorPlan.name != "" {
+				fieldName = e.selectorPlan.name
+			}
+			callee = irSel(base.code, fieldName)
+		}
+		sig = signature{callee: callee, name: e.atom}
 	case callGofaFree:
 		f = e.target
 		name := e.atom
 		if e.base != nil {
 			name = e.base.atom + "." + name
+			if g.isPackage(e) && g.local[e.base.atom] {
+				targetPkg = e.base.atom
+			}
 		}
 		copy := *e
 		copy.atom = name
@@ -348,6 +383,7 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 		}
 	case callGofaMethod:
 		receiver := g.eval(e.base)
+		targetPkg = g.foreignPackageAlias(receiver.typ)
 		f = e.target
 		if !f.explicit {
 			g.generate(f)
@@ -375,12 +411,12 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 	sig.result = c.result
 	sig.throws = c.throws
 	var args []irExpr
-	capture := c.kind == callGofaMethod || c.kind == callGoMethod || c.kind == callFunctionValue
+	capture := c.kind == callGofaMethod || c.kind == callGoMethod || c.kind == callFunctionValue || c.kind == callGoValue
 	o := operands{g: g}
 	if capture {
 		o.add(sig.callee)
 	}
-	g.appendCallArgs(&o, e)
+	g.appendCallArgs(&o, e, targetPkg)
 	if capture {
 		sig.callee, args = o.values[0], o.values[1:]
 	} else {
@@ -430,10 +466,8 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 		}
 		t := g.temp()
 		g.emit(irOne(":=", irIdent(t), call))
-		if e.base != nil && g.isPackage(e) && g.local[e.base.atom] {
-			if _, ok := sig.result.OptionalElem(); ok {
-				return g.localOptional(irIdent(t), sig.result)
-			}
+		if targetPkg != "" && sig.result.HasOptional() {
+			return g.convertFromForeign(value{irIdent(t), sig.result}, sig.result)
 		}
 		if foreign {
 			return g.foreignResult(irIdent(t), sig.result)
@@ -469,10 +503,9 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 	if statement {
 		g.emit(irOne("=", irIdent("_"), result.code))
 	}
-	if !statement && g.isPackage(e) && g.local[e.base.atom] {
-		if _, ok := result.typ.OptionalElem(); ok {
-			return g.localOptional(result.code, result.typ)
-		}
+	if !statement && targetPkg != "" && result.typ.HasOptional() {
+		converted := g.convertFromForeign(*result, result.typ)
+		return converted
 	}
 	if foreign && !statement {
 		return g.foreignResult(result.code, result.typ)

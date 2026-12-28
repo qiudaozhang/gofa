@@ -63,7 +63,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | 路径 | 职责 |
 |---|---|
 | `internal/compiler/project.go` | 查找最近 `go.mod`、目录/文件扫描、`.gofa` 解析、本地包递归加载与循环检测、测试源生成、包级缓存与失败缓存 |
-| `internal/compiler/stdlib.go`、`stdlibsrc/` | 内嵌标准库源码（`go:embed`）、`std` 导入加载/缓存、`__gofa_std/<name>` 生成路径改写与单文件 `CompileStandalone` 项目组装 |
+| `internal/compiler/stdlib.go`、`stdlibsrc/` | 内嵌标准库源码（`go:embed`）、`std` 导入加载/缓存、标准包之间传递导入的模块内路径解析、`addStdlibFiles` 收集全部标准包、`__gofa_std/<name>` 生成路径改写与单文件 `CompileStandalone` 项目组装 |
 | `internal/compiler/environment.go` | 活动 `go.work` 发现与解析缓存、模块成员校验、workspace/模块 vendor 检测、临时 `go.work`/相对 replace 镜像与 vendor 链接 |
 | `internal/compiler/modules.go` | `resolver`、`go list -mod=readonly`/`-mod=vendor -deps -export` 批量加载 Go 导出、统一 `GOWORK`/模块模式、`go/importer` 包身份、临时 `go.mod`/`go.sum` 与相对 `replace` 写入 |
 
@@ -76,7 +76,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 - 临时模块在工作区模式生成 `go.work`（当前模块为 `.`，其他 `use` 模块使用绝对路径，保留 `replace`），在 vendor 模式链接或复制原始 vendor，并保持 `go.mod` 与 `vendor/modules.txt` 的 replace 路径一致；
 - `Project.Write` 要求空的私有目录，先写生成源码再建立依赖链接。路径冲突直接失败。测试模式先用独立的本地包表检查生产依赖图，再加入测试文件。详见 [M11](Engineering-M11.md)。
 - `import gofa` 仍以当前模块根为边界，不跨工作区模块搜索 Gofa 包；
-- `import std "<name>"` 在 resolver 中编译内嵌标准包并注册为本地 Gofa 包，生成模块写入保留目录 `__gofa_std/<name>`；用户本地导入禁止占用 `__gofa_std`，标准包与普通 Go 导入、本地 `std/...` 包互不冲突。单文件命令通过 `CompileStandalone` 把标准包源码与其根 `main.go` 一并写入生成模块。
+- `import std "<name>"` 在 resolver 中编译内嵌标准包并注册为本地 Gofa 包，生成模块写入保留目录 `__gofa_std/<name>`；用户本地导入禁止占用 `__gofa_std`，标准包与普通 Go 导入、本地 `std/...` 包互不冲突。标准包之间可以再次 `import std`（如 `std/fs`、`std/io` 导入 `std/context`）；resolver 统一以项目模块路径解析标准包，`Project.addStdlibFiles` 把解析期间编译的全部标准包写入生成模块。单文件命令通过 `CompileStandalone` 把标准包源码与其根 `main.go` 一并写入生成模块。
 
 包模型：
 
@@ -105,8 +105,9 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 
 | 路径 | 职责 |
 |---|---|
-| `internal/compiler/typecheck.go` | Gofa 类型检查核心、Go 调用参数检查、控制流、Lambda、模式、集合/通道、诊断收集 |
+| `internal/compiler/typecheck.go` | Gofa 类型检查核心、Go 调用参数检查、Go 函数值/字段调用、接口约束类型参数可赋值性、多方法接口显式实现签名检查、控制流、Lambda、模式、集合/通道、诊断收集 |
 | `internal/compiler/interop.go` | Go ↔ Gofa 类型转换（`convertGoType`/`goType`）、Go 调用签名、raw 多结果、Go 泛型实例化结果的渲染与 Go 回调基础处理 |
+| `internal/compiler/optionalconv.go` | 跨 Gofa 包的可选值转换：在函数参数/返回值、公开结构体字段和 `List`/`Map` 边界调用生成的 `GofaUnwrap`/`GofaMakeOption` 辅助；不改变包内 `__gofaOption[T]` 布局与 golden 输出 |
 | `internal/compiler/localtypes.go` | 将本地 Gofa 结构体、枚举、接口与 `__gofaOption[T]` 合成为布局一致的 `go/types` 视图，仅用于检查 |
 | `internal/compiler/gogeneric.go` | Go 泛型函数类型实参推导/显式实例化、约束/联合模式匹配、Lambda 回调结果类型参数推导 |
 | `internal/compiler/callbacks.go` | 单方法 Go 接口适配元数据、签名匹配与诊断、适配器声明生成、IR 包装 |
@@ -122,7 +123,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 
 | 路径 | 职责 |
 |---|---|
-| `internal/compiler/lower.go` | lowering 入口：语句/表达式求值、作用域、`??`/`?.`、`try/catch/throw`、循环/条件控制流、代码生成上下文 |
+| `internal/compiler/lower.go` | lowering 入口：语句/表达式求值、作用域、`??`/`?.`、`try/catch/throw`、循环/条件控制流、Go 函数值/字段调用计划（`callGoValue`）与跨包可选转换接入、代码生成上下文 |
 | `internal/compiler/order.go` | 在后续操作数产生语句前保存尚未读取的值，保留无类型常量和短路边界 |
 | `internal/compiler/ir.go` | 结构化 IR 节点（表达式、语句、`//line` 标记）与 Go 后端渲染器 |
 | `internal/compiler/emit.go` | 生成函数骨架、声明、`//line`、最终校验与格式化 |
@@ -136,6 +137,8 @@ lowering 负责的语义展开：
 
 - 可选值统一使用 `__gofaOption[T]{item, ok}`；`??` 右侧惰性求值；`?.` 只在有效时拆包；
 - 标准库源码本身也是 Gofa 包，随用户项目一起经过检查、lowering、IR 与 Go 最终校验；没有独立的运行时或第二套标准库类型规则；
+- 跨包可选值在调用/字段/容器边界按 `GofaUnwrap`/`GofaMakeOption` 转换，包内仍使用本地 `__gofaOption[T]`；公开接口包含可选性的包会生成这两个辅助，Go 调用方也可使用；
+- Go 函数类型变量与 Go 结构体函数字段通过 `callGoValue` 调用，保持 Go 参数转换、错误尾项和可选结果映射；
 - `try` 展开为显式错误检查、零值构造和返回/传播；`catch` 使用显式恢复块而不依赖异常；
 - `&&`/`||` 保留短路，条件中的 `try` 留在条件内；
 - 列表/Map 的 `for`、`for mut`、`enumerated`、区间循环与 `match` 展开为显式 IR 控制流；
@@ -193,7 +196,7 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 
 - **增量粒度**：包级缓存而非函数级；失败缓存不缓存跨包父级依赖失败汇总，只缓存出错包本身；
 - **编辑器 Go 导航**：Go 成员补全/悬停使用导出信息，尚未建立完整 Go 源码索引；
-- **回调适配**：单方法 Go 接口由函数/Lambda 适配；多方法接口依赖带方法的结构体，可变参数接口方法和 Lambda `throws` 尚未支持；
+- **回调适配**：单方法 Go 接口由函数/Lambda 适配；多方法接口依赖显式结构体方法实现，并在 Gofa 类型检查阶段核对参数、结果和 `throws` 错误尾项；可变参数接口方法和 Lambda `throws` 尚未支持；Go 函数值变量/结构体函数字段可直接调用；
 - **泛型约束**：复杂 Go 联合/交叉约束直接交由 `go/types` 校验，诊断尚未本地化；
 - **调试**：无 DAP/调试适配器；可通过 `gofa emit` 查看生成 Go 并使用 Go 工具链调试；
 - **模块环境**：支持当前模块所属活动 `go.work`、工作区 `replace`、模块/工作区 `vendor` 与本地 `replace`；`import gofa` 仍限定在当前模块根，未支持跨独立模块的 Gofa 包；workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 路径仍受 Go vendor 一致性规则限制，未全面覆盖任意 CGO 交叉编译环境；

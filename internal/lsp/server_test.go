@@ -268,3 +268,34 @@ func TestStdCompletionOnIncompleteBuffer(t *testing.T) {
 		t.Fatalf("std hover: %v %v", err, hover)
 	}
 }
+
+func TestStdM18PackagesCompletionAndHover(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo.local/stdm18\n\ngo 1.23\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "main.gofa")
+	code := "import std \"json\" as j\nimport std \"context\" as ctx\nfn main() {\n    let data = try j.parse(\"{}\")\n    println(j.typeName(data))\n    let cancel = try ctx.withCancel(ctx.background())\n    ctx.stop(cancel)\n    j.\n}\n"
+	if err := os.WriteFile(file, []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := server{docs: map[string]document{file: {URI: uriOf(file), Text: code, Version: 1}}}
+	result, err := s.symbolRequest("textDocument/completion", file, params{Position: position{7, 6}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprint(result)
+	for _, want := range []string{"Value", "parse", "encode", "objectValue", "fn parse(text: string) -> Value throws", "enum Value"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("m18 std completion missing %q: %s", want, got)
+		}
+	}
+	hover, err := s.symbolRequest("textDocument/hover", file, params{Position: position{4, 16}})
+	if err != nil || !strings.Contains(fmt.Sprint(hover), "fn typeName(value: Value) -> string") {
+		t.Fatalf("json hover: %v %v", err, hover)
+	}
+	hover, err = s.symbolRequest("textDocument/hover", file, params{Position: position{5, 27}})
+	if err != nil || !strings.Contains(fmt.Sprint(hover), "fn withCancel(parent: Context) -> Cancel throws") {
+		t.Fatalf("context hover: %v %v", err, hover)
+	}
+}

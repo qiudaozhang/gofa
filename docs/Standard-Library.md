@@ -1,6 +1,6 @@
 # Gofa 标准库预览
 
-[根 README](../README.md) · [语言设计草案](Gofa-Design-v0.1.md) · [路线图](Roadmap.md) · [M17 工程记录](Engineering-M17.md)
+[根 README](../README.md) · [语言设计草案](Gofa-Design-v0.1.md) · [路线图](Roadmap.md) · [M18 工程记录](Engineering-M18.md)
 
 标准库预览使用编译器保留的 `std` 导入前缀，随编译器一起发布：
 
@@ -12,7 +12,7 @@ import std "text" as strings
 
 `std` 是 `import` 后的保留词，不是 Go 模块路径的一部分。包由编译器内嵌的 Gofa 源码提供，并与用户包走同一套解析、类型检查、lowering 和 Go 校验；生成的 Go 把标准包放在模块内部保留目录 `__gofa_std/<name>`。用户代码不能通过 `import gofa "__gofa_std/..."` 导入该目录，普通本地包（包括名为 `std/text` 的包）与标准库命名空间互不冲突。当前不提供按包版本号导入：标准库 API 版本与编译器版本一致。
 
-当前首批包与边界见下表。所有示例和失败路径由 [m17_test.go](../internal/compiler/m17_test.go) 和既有 M2/M15 集合测试覆盖。
+M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17_test.go](../internal/compiler/m17_test.go)、[m18_test.go](../internal/compiler/m18_test.go) 和既有 M2/M15 集合测试覆盖；标准库包之间可以直接 `import std`（例如 `std/fs` 使用 `std/context`），生成模块会包含全部传递标准包。
 
 ## `std/text`
 
@@ -66,6 +66,10 @@ import std "text" as strings
 | `readStdin() -> List<byte> throws` | 读取标准输入直到 EOF；返回新字节切片；管道分块读取不改变结果 | 独立列表 | `io.ReadAll(os.Stdin)` |
 | `writeStdout(text) -> () throws` | 写到标准输出；写入/短写错误返回 `throws`，不静默丢弃 | 不修改字符串 | `io.WriteString(os.Stdout, text)` |
 | `writeStderr(text) -> () throws` | 写到标准错误；错误语义同 `writeStdout` | 不修改字符串 | `io.WriteString(os.Stderr, text)` |
+| `copyFileContext(ctx, srcPath, dstPath) -> i64 throws` | 同 `copyFile` 的分块复制，并在打开前与每块读写前后检查 `std/context`；取消/超时返回上下文错误（`context.isCanceled`/`errors.is` 可识别）；失败或取消仍可能留下部分目标文件 | 逐块缓冲，无输入共享 | `os.Open` + `os.Create` + 分块 `Read`/`Write` + `context.Context` |
+| `readStdinContext(ctx) -> List<byte> throws` | 读取标准输入直到 EOF，分块检查上下文；阻塞在底层读取时取消只在本次读取返回后生效 | 独立字节列表 | `os.Stdin.Read` + `context.Context` |
+| `writeStdoutContext(ctx, text) -> () throws` | 写入前检查上下文，错误/短写沿 `throws` 返回 | 不修改字符串 | `io.WriteString(os.Stdout, text)` |
+| `writeStderrContext(ctx, text) -> () throws` | 写入前检查上下文，错误/短写沿 `throws` 返回 | 不修改字符串 | `io.WriteString(os.Stderr, text)` |
 
 管道和重定向测试覆盖标准输入含 CRLF 的逐字读取、标准输出与标准错误分离，以及超过单次缓冲区大小的文件复制。
 
@@ -85,6 +89,10 @@ import std "text" as strings
 | `removeAll(path) -> () throws` | 递归删除；不存在视为成功 | 无共享 | `os.RemoveAll` |
 | `notExist(err) -> bool` | 沿包装错误链匹配 `fs.ErrNotExist` | 只读错误值 | `errors.Is(err, fs.ErrNotExist)` |
 | `permission(err) -> bool` | 沿包装错误链匹配 `fs.ErrPermission` | 只读错误值 | `errors.Is(err, fs.ErrPermission)` |
+| `readBytesContext(ctx, path) -> List<byte> throws` | 分块读取文件并在打开前、每块前后检查 `std/context`；取消/超时返回上下文错误；文件缺失/权限错误保留原始错误链 | 返回新字节列表 | `os.Open` + 分块 `Read` + `context.Context` |
+| `readTextContext(ctx, path) -> string throws` | 同 `readBytesContext`，返回字符串（不校验 UTF-8） | 返回新字符串 | 同上 + `string(...)` |
+| `writeBytesContext(ctx, path, data) -> () throws` | 创建/截断文件后分块写入；开始前检查上下文，所以已取消的调用不会创建/截断目标；写入循环支持短写，取消/失败可能留下部分目标文件（非原子覆盖） | 不保留 `data` 共享 | `os.Create` + 分块 `Write` + `context.Context` |
+| `writeTextContext(ctx, path, text) -> () throws` | 同 `writeBytesContext`，写入字符串字节 | 不修改字符串 | 同上 + `bytes(text)` |
 
 边界测试覆盖缺失文件、权限拒绝（非 root 环境）、临时目录清理，以及 `wrap` 后的错误仍被 `notExist` 识别。`tempDir` 由调用方负责删除，推荐 `defer try fs.removeAll(dir) catch err { ... }`；断言失败测试确认清理仍在失败路径执行。
 
@@ -109,6 +117,80 @@ import std "text" as strings
 
 错误包装直接使用语言内建 `wrap(err, message)`（保留 `%w` 原因链）；测试验证多层包装后 `errors.is` 仍能识别原始错误，且 `fs.notExist` 对缺失文件包装链返回 `true`。
 
+## `std/time`
+
+以不透明 `Time` 结构封装 Go `time.Time`；时间点按值复制，不暴露 Go 类型。`fromUnixSeconds`/`fromUnixMillis` 返回 UTC；`parseRFC3339` 保留输入时区偏移；`addSeconds` 通过 Unix 毫秒移位并保持原时区（毫秒精度），`addDays` 使用 `AddDate`；`now` 使用本机本地时区。需要稳定报告时推荐使用配置时间或 `formatRFC3339`。
+
+| API | 行为与失败语义 | 复制/共享 | Go 对应 |
+|---|---|---|---|
+| `Time` | 不透明时间点 | 按值复制 | `time.Time` |
+| `now() -> Time` | 当前本地时间点，无失败 | 新值 | `time.Now` |
+| `fromUnixSeconds(seconds: i64) -> Time` | 从 Unix 秒构造 UTC 时间点 | 新值 | `time.Unix(seconds, 0).UTC()` |
+| `fromUnixMillis(milliseconds: i64) -> Time` | 从 Unix 毫秒构造 UTC 时间点 | 新值 | `time.UnixMilli(...).UTC()` |
+| `parseRFC3339(value) -> Time throws` | 解析 `time.RFC3339`（接受小数秒）；非法输入返回 Go 解析错误 | 新值 | `time.Parse(time.RFC3339, value)` |
+| `formatRFC3339(value) -> string` | 使用 `time.RFC3339Nano` 格式化，保留时区偏移 | 新字符串 | `Time.Format(time.RFC3339Nano)` |
+| `format(value, layout) -> string` | 按 Go 布局字符串格式化；布局语法沿用 Go | 新字符串 | `Time.Format` |
+| `unixSeconds(value) -> i64` / `unixMillis(value) -> i64` | 返回 Unix 秒/毫秒 | 标量 | `Time.Unix` / `UnixMilli` |
+| `year`/`month`/`day`/`hour`/`minute`/`second(value) -> int` | 返回对应日期时间分量；`weekday` 按 Go 约定（周日为 0） | 标量 | `Time` 字段方法 |
+| `addSeconds(value, seconds: i64) -> Time` | 通过 Unix 毫秒移位并保留时区，结果精度为毫秒 | 新值 | `time.UnixMilli` + `In` |
+| `addDays(value, days: int) -> Time` | 日历日加减，保留时区/时刻 | 新值 | `Time.AddDate(0, 0, days)` |
+| `sleepMillis(milliseconds: i64) -> () throws` | 休眠指定毫秒；负数被拒绝，过大/不可解析时长返回错误 | 无 | `time.ParseDuration` + `time.Sleep` |
+
+## `std/env`
+
+| API | 行为与失败语义 | 复制/共享 | Go 对应 |
+|---|---|---|---|
+| `Entry { name, value }` | 环境变量记录，字段公开 | 按值复制 | 组合 `os.Environ` 条目 |
+| `get(name) -> string?` | 区分未设置与空字符串；未设置返回 `nil` | 新字符串/可选包装 | `os.LookupEnv` |
+| `getOr(name, fallback) -> string` | 未设置时返回 `fallback` | 新字符串 | `os.LookupEnv` |
+| `has(name) -> bool` | 变量存在（即使值为空）返回 `true` | 无共享 | `os.LookupEnv` |
+| `set(name, value) -> () throws` | 设置变量；非法名称返回 Go 错误 | 复制字符串值 | `os.Setenv` |
+| `unset(name) -> () throws` | 删除变量；失败返回错误 | 无共享 | `os.Unsetenv` |
+| `all() -> List<Entry>` | 返回当前环境变量副本，并按 `name` 排序，便于确定性输出 | 新列表与记录值 | `os.Environ` + 分割 `=` |
+
+## `std/os`
+
+| API | 行为与失败语义 | 复制/共享 | Go 对应 |
+|---|---|---|---|
+| `args() -> List<string>` | 包含程序名（下标 0）的启动参数列表 | 列表/字符串值 | `os.Args` |
+| `executable() -> string throws` | 当前可执行文件路径；失败返回 `os.Executable` 错误 | 新字符串 | `os.Executable` |
+| `workingDir() -> string throws` | 当前工作目录；失败返回 `os.Getwd` 错误 | 新字符串 | `os.Getwd` |
+
+## `std/json`
+
+递归枚举 `Value` 是 JSON 的统一树模型，不使用结构体反射或标签。`parse` 严格按 RFC 8259 语法解析：校验输入有效 UTF-8、转义/代理对、数字语法、尾随数据和 128 层嵌套上限；无效输入返回带字节位置的错误。重复对象键按 Go 语义后者覆盖前者。`encode` 仅在对象键上按字典序输出以保证确定性，拒绝 `NaN`/`±Inf` 和无效 UTF-8 字符串；`Number` 使用 `float64`，`intValue` 仅接受 `[-2^53, 2^53]` 内的精确整数值。
+
+| API | 行为与失败语义 | 复制/共享 | Go 对应 |
+|---|---|---|---|
+| `Value` | `Null \| Bool(boolean) \| Number(number) \| String(text) \| Array(items) \| Object(members)` | 枚举按值复制；`Array`/`Object` 持有浅共享集合 | 自定义 JSON 树 |
+| `parse(text) -> Value throws` | 解析完整 JSON 文本；错误包含字节位置；空输入/尾随数据/非法转义/超深嵌套失败 | 返回新树（对象/数组为新集合） | 手写解析器（不依赖反射） |
+| `encode(value) -> string throws` | 输出紧凑确定性 JSON；对象键按字典序；非有限数字与无效 UTF-8 失败 | 返回新字符串 | 手写编码器 |
+| `get(value, key) -> Value?` | 对象中按键读取，键缺失或非对象返回 `nil` | 返回树中值的浅拷贝 | 组合 `map` 查找 |
+| `field(value, key) -> Value throws` | 对象中按键读取，缺失或非对象返回错误 | 返回树中值的浅拷贝 | 组合 `map` 查找 |
+| `typeName(value) -> string` | 返回 `null`/`bool`/`number`/`string`/`array`/`object` | 新字符串 | 类型名称 |
+| `stringValue`/`boolValue`/`numberValue(value) -> T throws` | 仅接受对应变体，否则返回错误 | 标量或字符串值 | 类型断言辅助 |
+| `intValue(value) -> int throws` | `numberValue` 后要求有限、整数且处于精确整数范围 | 标量 | `math.Trunc` + 范围检查 |
+| `arrayValue(value) -> List<Value> throws` | 仅接受 `Array`，否则错误 | 返回底层列表的浅共享 | 类型断言辅助 |
+| `objectValue(value) -> Map<string, Value> throws` | 仅接受 `Object`，否则错误 | 返回底层映射的浅共享 | 类型断言辅助 |
+
+## `std/context`
+
+以不透明 `Context` 封装 Go `context.Context`，以 `Cancel` 同时持有子上下文和 Go `CancelFunc`；`withCancel`/`withTimeout` 失败时沿 `throws` 返回错误。取消/超时错误沿用 Go 哨兵，可由 `isCanceled` 或 `std/errors.is(err, context.canceled())` / `context.deadlineExceeded()` 识别。
+
+| API | 行为与失败语义 | 复制/共享 | Go 对应 |
+|---|---|---|---|
+| `Context` | 不透明上下文值 | 按值复制/共享底层上下文 | `context.Context` |
+| `Cancel { context }` | 可取消子上下文句柄（私有字段，经 `contextOf` 读取） | 共享底层取消状态 | `(context.Context, context.CancelFunc)` |
+| `background() -> Context` | 根上下文，永不取消 | 共享单例语义 | `context.Background` |
+| `withCancel(parent) -> Cancel throws` | 创建可取消子上下文；`contextOf` 取上下文，`stop` 取消 | 取消状态共享 | `context.WithCancel` |
+| `withTimeout(parent, milliseconds: i64) -> Cancel throws` | 指定毫秒后到期；负数或无效父上下文失败 | 取消状态共享 | `context.WithTimeout` + `time.ParseDuration` |
+| `isDone(ctx) -> bool` | 上下文已取消或超时返回 `true`；不消费错误 | 只读 | `ctx.Err() != nil` |
+| `check(ctx) -> () throws` | 已取消/超时返回底层错误，否则正常返回；用于 I/O 前后传播 | 只读 | `ctx.Err()` |
+| `isCanceled(err) -> bool` | 沿错误链判断 `context.Canceled`/`DeadlineExceeded` | 只读错误 | `errors.Is` |
+| `canceled() -> error` / `deadlineExceeded() -> error` | 返回标准哨兵错误值 | 错误值 | `context.Canceled` / `DeadlineExceeded` |
+| `contextOf(cancel) -> Context` | 读取 `Cancel` 的子上下文 | 值复制 | 取消结果的上下文部分 |
+| `stop(cancel) -> ()` | 调用底层 `CancelFunc`；重复调用安全 | 影响共享取消状态 | `CancelFunc()` |
+
 ## 测试与断言
 
 测试继续使用语言内建 `test "名称" { ... }` 与 `assert`。断言失败返回错误信息，包含原始 `.gofa` 文件和行列；`gofa test` 的失败输出可直接定位断言。临时资源用 `std/fs` 的 `tempDir` 配合 `defer` 清理；M17 用例确认失败断言执行了清理路径并移除了临时目录。
@@ -118,5 +200,9 @@ import std "text" as strings
 - 仅支持单段标准包名；尚无嵌套标准包、按包版本号导入或独立升级渠道。
 - `std/collections.groupBy` 的键类型参数如果无法从实参推导，需要显式类型实参。
 - 标准库声明只支持补全与签名 hover；定义跳转仍可返回空结果，重命名会被拒绝，因为标准库源码不位于用户工作区。
-- `std/io.copyFile` 是流式覆盖写而非原子替换；写入中断可能留下部分目标文件。
-- 时间、环境变量、进程参数、JSON、可取消 I/O 等留待 M18。
+- `std/io.copyFile` 与 `std/io.copyFileContext`、`std/fs.write*Context` 是流式/分块覆盖写而非原子替换；写入中断、失败或取消可能留下部分目标文件，已取消的写入在开始前检查上下文的路径不会创建/截断目标。
+- `std/io.readStdinContext` 与可取消文件读取在每一块前后检查上下文；阻塞在底层系统调用时不会强制中断，取消在本次读取返回后生效。
+- `std/json` 使用 `float64` 表示数字，`intValue` 仅接受精确整数范围；没有结构体反射/标签映射，也没有流式增量编码；`parse` 对重复对象键保留最后一个值。
+- `std/time` 的时间算术 `addSeconds` 以毫秒精度经 Unix 毫秒移位，`addDays` 使用日历日；没有时区数据库/本地化格式 API。
+- `std/context` 的 `Context` 不暴露 Go `context.Context` 的 `Value`/自定义 deadline 构造；需要直接使用 Go context 时继续通过 Go 互操作 API 透传。
+- 跨包可选值支持普通函数/方法调用、公开结构体可选字段和 `List`/`Map` 容器转换，但尚未覆盖以可选值作为公开接口方法签名或枚举载荷的跨包转换。

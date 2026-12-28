@@ -28,6 +28,7 @@ type cacheEntry struct {
 type resolver struct {
 	ctx          context.Context
 	root         string
+	stdlibBase   string
 	moduleRoot   string
 	workspace    *workspaceInfo
 	vendorDir    string
@@ -56,6 +57,19 @@ func (r *resolver) register(pkg *compiledPackage) {
 }
 
 func (r *resolver) exported(path string) *compiledPackage { return r.compiled[path] }
+
+// addStdlibFiles copies every compiled standard package (including transitive
+// imports between standard packages) into the generated project.
+func (p *Project) addStdlibFiles() {
+	prefix := p.path(stdlibDir) + "/"
+	for importPath, compiled := range p.imp.compiled {
+		if !strings.HasPrefix(importPath, prefix) {
+			continue
+		}
+		rel := strings.TrimPrefix(importPath, p.Module+"/")
+		p.Files[rel+"/gofa.go"] = compiled.source
+	}
+}
 
 type Project struct {
 	Overlay              map[string][]byte
@@ -120,6 +134,7 @@ func NewProjectContext(ctx context.Context, dir string, tests bool) (*Project, e
 	if err != nil {
 		return nil, err
 	}
+	imp.stdlibBase = module
 	return &Project{Root: root, Module: module, Target: target, tests: tests, Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{}, fingerprints: map[string]string{}, imp: imp}, nil
 }
 func (p *Project) path(rel string) string {
@@ -313,6 +328,7 @@ func (p *Project) Load(rel string) error {
 				}
 				p.imp.register(entry.pkg)
 				p.main[rel] = entry.main
+				p.addStdlibFiles()
 				return nil
 			}
 		}
@@ -343,6 +359,7 @@ func (p *Project) Load(rel string) error {
 		p.Files[filepath.Join(rel, "gofa_test.go")] = testSource
 	}
 	p.imp.remember(key, &cacheEntry{pkg: compiled, main: all.hasMain(), testSource: testSource})
+	p.addStdlibFiles()
 	return nil
 }
 func (p *Project) Write(dir string) error {

@@ -1,0 +1,15 @@
+package os
+
+import "os" as goos
+
+pub fn args() -> List<string> => goos.Args
+
+pub fn executable() -> string throws {
+    let path = try goos.Executable()
+    return path
+}
+
+pub fn workingDir() -> string throws {
+    let path = try goos.Getwd()
+    return path
+}

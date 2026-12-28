@@ -1,0 +1,72 @@
+package context
+
+import "context" as gocontext
+import "errors" as goerrors
+import "strconv"
+import "time" as gotime
+
+pub struct Context {
+    inner: gocontext.Context?
+}
+
+pub struct Cancel {
+    context: Context
+    stopFunc: gocontext.CancelFunc
+}
+
+pub fn background() -> Context {
+    return Context { inner: gocontext.Background() }
+}
+
+fn unwrapContext(ctx: Context) -> gocontext.Context throws {
+    if let current = ctx.inner {
+        return current
+    }
+    throw error("context has no underlying value")
+}
+
+pub fn withCancel(parent: Context) -> Cancel throws {
+    let base = try unwrapContext(parent)
+    let (rawContext, stopFunc) = gocontext.WithCancel(base)
+    return Cancel { context: Context { inner: rawContext }, stopFunc: stopFunc }
+}
+
+pub fn withTimeout(parent: Context, milliseconds: i64) -> Cancel throws {
+    if milliseconds < 0 {
+        throw error("timeout must not be negative")
+    }
+    let base = try unwrapContext(parent)
+    let durationText = strconv.FormatInt(milliseconds, 10) + "ms"
+    let span = try gotime.ParseDuration(durationText)
+    let (rawContext, stopFunc) = gocontext.WithTimeout(base, span)
+    return Cancel { context: Context { inner: rawContext }, stopFunc: stopFunc }
+}
+
+pub fn isDone(ctx: Context) -> bool {
+    if let current = ctx.inner {
+        try current.Err() catch err {
+            return true
+        }
+    }
+    return false
+}
+
+pub fn check(ctx: Context) -> () throws {
+    if let current = ctx.inner {
+        try current.Err()
+    }
+}
+
+pub fn isCanceled(err: error) -> bool {
+    return goerrors.Is(err, gocontext.Canceled) || goerrors.Is(err, gocontext.DeadlineExceeded)
+}
+
+pub fn canceled() -> error => gocontext.Canceled
+
+pub fn deadlineExceeded() -> error => gocontext.DeadlineExceeded
+
+pub fn contextOf(cancel: Cancel) -> Context => cancel.context
+
+pub fn stop(cancel: Cancel) -> () {
+    cancel.stopFunc()
+}

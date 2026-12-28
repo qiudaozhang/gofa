@@ -226,6 +226,39 @@ func (t Type) IsNamed(name string) bool {
 
 func (t Type) IsString() bool { return t.IsNamed("string") }
 
+// HasOptional reports whether t is or contains an optional value. It is used
+// at package boundaries where optional representations are converted.
+func (t Type) HasOptional() bool {
+	switch t.kind {
+	case kindOptional:
+		return true
+	case kindNamed:
+		for _, arg := range t.args {
+			if arg.HasOptional() {
+				return true
+			}
+		}
+	case kindList, kindPointer, kindChan:
+		return t.elem != nil && t.elem.HasOptional()
+	case kindMap:
+		return t.key != nil && t.key.HasOptional() || t.val != nil && t.val.HasOptional()
+	case kindFunc:
+		for _, p := range t.params {
+			if p.HasOptional() {
+				return true
+			}
+		}
+		return t.result != nil && t.result.HasOptional()
+	case kindTuple:
+		for _, arg := range t.args {
+			if arg.HasOptional() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (t Type) ContainsName(name string) bool {
 	switch t.kind {
 	case kindNamed:

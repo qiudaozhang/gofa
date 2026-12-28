@@ -190,7 +190,7 @@ func (c *Checker) StdlibMembers(file, name string) map[string]string {
 	if c.root == p.Root && c.resolver != nil && c.manifest == projectManifest(p) {
 		r = c.resolver
 	}
-	compiled, err := r.stdPackage(name, stdlibImportPath(name))
+	compiled, err := r.stdPackage(name, r.stdlibImportPath(name))
 	if err != nil {
 		return nil
 	}

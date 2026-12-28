@@ -1,5 +1,7 @@
 package io
 
+import std "context"
+import "errors" as goerrors
 import "io" as goio
 import "os"
 
@@ -20,5 +22,88 @@ pub fn writeStdout(text: string) -> () throws {
 }
 
 pub fn writeStderr(text: string) -> () throws {
+    discard try goio.WriteString(os.Stderr, text)
+}
+
+fn chunkBuffer(size: int) -> List<byte> {
+    var data: List<byte> = []
+    for i in 0..<size {
+        data.push(byte(0))
+    }
+    return data
+}
+
+pub fn copyFileContext(ctx: context.Context, srcPath: string, dstPath: string) -> i64 throws {
+    try context.check(ctx)
+    let src = try os.Open(srcPath) ?? throw error("open returned no source handle")
+    defer try src.Close() catch err {}
+    try context.check(ctx)
+    let dst = try os.Create(dstPath) ?? throw error("create returned no destination handle")
+    defer try dst.Close() catch err {}
+    let buffer = chunkBuffer(8192)
+    var total: i64 = 0
+    loop {
+        try context.check(ctx)
+        let (count, readErr) = raw src.Read(buffer)
+        if count > 0 {
+            var offset = 0
+            loop {
+                if offset >= count {
+                    break
+                }
+                try context.check(ctx)
+                let (written, writeErr) = raw dst.Write(buffer[offset..<count])
+                if written > 0 {
+                    offset += written
+                    total += i64(written)
+                }
+                if let cause = writeErr {
+                    throw cause
+                }
+                if written == 0 {
+                    throw error("write returned no progress")
+                }
+            }
+        }
+        if let cause = readErr {
+            if goerrors.Is(cause, goio.EOF) {
+                break
+            }
+            throw cause
+        }
+    }
+    try context.check(ctx)
+    return total
+}
+
+pub fn readStdinContext(ctx: context.Context) -> List<byte> throws {
+    try context.check(ctx)
+    let buffer = chunkBuffer(4096)
+    var out: List<byte> = []
+    loop {
+        try context.check(ctx)
+        let (count, readErr) = raw os.Stdin.Read(buffer)
+        if count > 0 {
+            for i in 0..<count {
+                out.push(buffer[i])
+            }
+        }
+        if let cause = readErr {
+            if goerrors.Is(cause, goio.EOF) {
+                break
+            }
+            throw cause
+        }
+    }
+    return out
+}
+
+pub fn writeStdoutContext(ctx: context.Context, text: string) -> () throws {
+    try context.check(ctx)
+    discard try goio.WriteString(os.Stdout, text)
+}
+
+pub fn writeStderrContext(ctx: context.Context, text: string) -> () throws {
+    try context.check(ctx)
     discard try goio.WriteString(os.Stderr, text)
 }

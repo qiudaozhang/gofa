@@ -8,7 +8,7 @@
 
 **阅读路径**　先看 [完整程序](#demo)，再看 [错误与缺值](#failure)、[值与共享](#values)、[Go 边界](#interop)。最后的 [决议清单](#choices) 区分已确定的设计与待验证的细节。
 
-## 1. 实现范围（M1 至 M17）
+## 1. 实现范围（M1 至 M18）
 
 - **M1 基础与失败路径**：单文件编译、Go 包级函数签名检查、公开返回类型约束、私有返回类型推导、`if`/比较/短路与显式错误处理。以下代码可直接运行：`twice` 的成功结果推导为 `int`，`fmt.Println` 写入失败时传播错误。
 - **M2 数据处理**：结构体、可变参数、可选值、列表与映射、遍历、Go 多值解构、插值和集合 Lambda。[任务清单示例](../examples/tasks.gofa) 与下节保持一致。
@@ -27,6 +27,7 @@
 - **M15 基础类型、值语义与推导** 补齐定宽数值、显式转换与短别名、浮点字面量，锁定 Go 风格浅共享与显式公开签名；详见 [M15 记录](Engineering-M15.md)。
 - **M16 表达式、解构与模式匹配** 支持有值 `if/else`、按字段名结构体解构、`nil`/`Some` 可选模式与穷尽诊断；详见 [M16 记录](Engineering-M16.md)。
 - **M17 标准库最小闭环** 使用保留的 `import std "..."` 前缀，标准库随编译器内嵌发布（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`）；公开 API 与边界见 [标准库预览](Standard-Library.md) 和 [M17 记录](Engineering-M17.md)。
+- **M18 日常应用与 Go 互操作** 增加内嵌 `std/time`、`std/env`、`std/os`、`std/json`、`std/context` 与可取消的 `std/fs`/`std/io` API；修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用与 Go 接口约束类型参数传递；多方法 Go 接口保持显式结构体实现并由双向测试覆盖。详见 [M18 记录](Engineering-M18.md) 与 [标准库预览](Standard-Library.md)。
 
 以下 M1 示例可直接运行：
 
@@ -536,6 +537,8 @@ fn loadConfig(path: string) -> Config throws {
 
 **反向导出**　pub fn loadTasks 生成 Go 的 LoadTasks，pub 字段同理，名称碰撞报错。Go 接口实现按最终 Go 方法名、完整签名和接收者匹配。可选标量需要生成具名辅助类型，不承诺第三方 Go 库自动理解其含义。首版不承诺任意 Gofa 类型都能作为 Go 公共 API。
 
+Go 函数类型值、函数返回的函数值以及 Go 结构体中的函数字段可以直接调用；闭包/命名函数/单方法接口适配沿用既有规则。Gofa 结构体可以用显式方法集实现单方法或多方法 Go 接口，类型检查会核对参数、结果与错误尾项；单个函数/Lambda 只适配单方法接口。跨 Gofa 包的可选值在公开签名边界由生成辅助转换，调用方可继续按 `T?` 使用，Go 调用方通过导出辅助打包/拆包或访问公开结构体字段。
+
 ### 一个 HTTP 处理函数
 
 ```gofa
@@ -607,7 +610,7 @@ fn forward(input: Recv<int>, output: Send<int>, stop: Recv<bool>) {
 }
 ```
 
-关闭 stop 广播取消，_ 显式忽略整次接收。多个分支同时就绪沿用 Go select 规则，取消没有绝对优先级。这个函数只转发，输出通道由调用方管理。并发访问共享 var 仍须同步，测试支持 Go 竞态检测。网络库优先透传 context.Context。结构化任务组留给标准库讨论。
+关闭 stop 广播取消，_ 显式忽略整次接收。多个分支同时就绪沿用 Go select 规则，取消没有绝对优先级。这个函数只转发，输出通道由调用方管理。并发访问共享 var 仍须同步，测试支持 Go 竞态检测。网络库优先透传 context.Context。日常文件与标准流 I/O 使用 `std/context` 的 `withCancel`/`withTimeout` 和 `*Context` API 在块边界协作取消；需要直接透传 Go 上下文时继续调用 Go API。结构化任务组留给标准库讨论。
 
 ## 13. 模块、依赖与测试
 

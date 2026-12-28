@@ -99,9 +99,10 @@ const (
 )
 
 type selectorPlan struct {
-	kind selectorKind
-	name string
-	typ  Type
+	kind       selectorKind
+	name       string
+	typ        Type
+	foreignPkg string
 }
 
 type expr struct {

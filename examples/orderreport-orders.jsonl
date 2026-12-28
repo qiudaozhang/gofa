@@ -1,0 +1,5 @@
+# 每行一个 JSON 对象；注释和空行会被跳过
+{"id":"o1","sku":"book","quantity":2,"amount":50,"status":"paid"}
+{"id":"o2","sku":"pen","quantity":3,"amount":18,"status":"paid"}
+{"id":"o3","sku":"book","quantity":1,"amount":25,"status":"refunded"}
+{"id":"o4","sku":"pen","quantity":2,"amount":12,"status":"paid"}

@@ -1,6 +1,8 @@
 package fs
 
+import std "context"
 import "errors"
+import "io" as goio
 import "io/fs" as gofs
 import "os"
 
@@ -40,3 +42,75 @@ pub fn removeAll(path: string) -> () throws {
 pub fn notExist(err: error) -> bool => errors.Is(err, gofs.ErrNotExist)
 
 pub fn permission(err: error) -> bool => errors.Is(err, gofs.ErrPermission)
+
+fn chunkBuffer(size: int) -> List<byte> {
+    var data: List<byte> = []
+    for i in 0..<size {
+        data.push(byte(0))
+    }
+    return data
+}
+
+pub fn readBytesContext(ctx: context.Context, path: string) -> List<byte> throws {
+    try context.check(ctx)
+    let file = try os.Open(path) ?? throw error("open returned no file")
+    defer try file.Close() catch err {}
+    let buffer = chunkBuffer(4096)
+    var out: List<byte> = []
+    loop {
+        try context.check(ctx)
+        let (count, readErr) = raw file.Read(buffer)
+        if count > 0 {
+            for i in 0..<count {
+                out.push(buffer[i])
+            }
+        }
+        if let cause = readErr {
+            if errors.Is(cause, goio.EOF) {
+                break
+            }
+            throw cause
+        }
+    }
+    try context.check(ctx)
+    return out
+}
+
+pub fn readTextContext(ctx: context.Context, path: string) -> string throws {
+    let data = try readBytesContext(ctx, path)
+    return string(data)
+}
+
+pub fn writeBytesContext(ctx: context.Context, path: string, data: List<byte>) -> () throws {
+    try context.check(ctx)
+    let file = try os.Create(path) ?? throw error("create returned no file")
+    defer try file.Close() catch err {}
+    var offset = 0
+    loop {
+        if offset >= data.len() {
+            break
+        }
+        try context.check(ctx)
+        let remaining = data[offset..<data.len()]
+        let chunk = if remaining.len() > 4096 {
+            remaining[0..<4096]
+        } else {
+            remaining
+        }
+        let (written, writeErr) = raw file.Write(chunk)
+        if written > 0 {
+            offset += written
+        }
+        if let cause = writeErr {
+            throw cause
+        }
+        if written == 0 {
+            throw error("write returned no progress")
+        }
+    }
+    try context.check(ctx)
+}
+
+pub fn writeTextContext(ctx: context.Context, path: string, text: string) -> () throws {
+    try writeBytesContext(ctx, path, bytes(text))
+}

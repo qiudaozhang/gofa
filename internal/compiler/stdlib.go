@@ -33,6 +33,13 @@ func stdlibImportPath(name string) string {
 	return "gofa/std/" + name
 }
 
+func (r *resolver) stdlibImportPath(name string) string {
+	if r != nil && r.stdlibBase != "" {
+		return r.stdlibBase + "/" + stdlibDir + "/" + name
+	}
+	return stdlibImportPath(name)
+}
+
 // stdPackage compiles one embedded package at the requested generated Go
 // import path. Resolver-level caching keeps its symbol table and type
 // identity shared by every importer in the same compilation.
@@ -68,7 +75,7 @@ func compileStdlibSpec(r *resolver, spec *importSpec) (*compiledPackage, error) 
 	if err != nil {
 		return nil, err
 	}
-	path := stdlibImportPath(name)
+	path := r.stdlibImportPath(name)
 	return r.stdPackage(name, path)
 }
 
@@ -154,5 +161,6 @@ func CompileStandalone(file string, r io.Reader) (p *Project, err error) {
 		return nil, err
 	}
 	p.Files["main.go"] = compiled.source
+	p.addStdlibFiles()
 	return p, nil
 }

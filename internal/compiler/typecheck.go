@@ -2096,6 +2096,10 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 				tc.resolveCall(e, callFunctionValue)
 				return tc.callFunctionValue(e, scope, params, result)
 			}
+			if sig, ok := tc.goCallable(b.typ); ok {
+				tc.c.use(e.atom, LocalSymbol, e.localDecl, e.atomPos, false, false)
+				return tc.callGoValue(e, scope, sig, e.atom)
+			}
 		}
 	}
 	if e.base != nil && tc.isPackageExpr(e.base, scope) {
@@ -2167,6 +2171,54 @@ func (tc *typeChecker) callFunctionValue(e *expr, scope *typedScope, params []Ty
 		tc.require(a, actual, params[i], " in argument to "+e.atom)
 	}
 	return tc.finishCall(e, scope, result, false, e.atom)
+}
+
+func (tc *typeChecker) goCallable(t Type) (*types.Signature, bool) {
+	gt := tc.goTypeOf(t)
+	if gt == nil {
+		return nil, false
+	}
+	sig, ok := types.Unalias(gt).Underlying().(*types.Signature)
+	if !ok {
+		return nil, false
+	}
+	return sig, true
+}
+
+func (tc *typeChecker) callGoValue(e *expr, scope *typedScope, fn *types.Signature, name string) Type {
+	tc.resolveCall(e, callGoValue)
+	if len(e.types) > 0 {
+		tc.diags.reportCode(e.pos, "E0103", "not a generic function")
+	}
+	if tparams := fn.TypeParams(); tparams != nil && tparams.Len() > 0 {
+		tc.diags.reportCode(e.pos, "E0103", "generic Go function values are not supported")
+		return Type{}
+	}
+	if e.call == nil {
+		e.call = &callResolution{}
+	}
+	e.call.goSig = fn
+	tc.checkGoArgsWith(e, scope, fn, name, true, nil)
+	res := fn.Results()
+	throws := endsInError(res)
+	count := res.Len()
+	if throws {
+		count--
+	}
+	if count > 1 {
+		tc.diags.reportCode(e.pos, "E0103", "multiple value results require destructuring: %s", name)
+		return Type{}
+	}
+	result := Type{}
+	if count == 1 {
+		t := res.At(0).Type()
+		result = tc.c.goType(t)
+		switch t.Underlying().(type) {
+		case *types.Pointer, *types.Interface, *types.Chan, *types.Signature:
+			result = typeOptional(result)
+		}
+	}
+	return tc.finishCall(e, scope, result, throws, name)
 }
 
 func (tc *typeChecker) callGofaFree(e *expr, scope *typedScope, f *function) Type {
@@ -2553,9 +2605,58 @@ func (tc *typeChecker) goAssignableToTarget(actual Type, targetGo types.Type) bo
 			ok, _ := tc.gofaImplementsGoInterface(*actual.elem, iface)
 			return ok
 		}
+		if tc.typeParamSatisfiesGo(actual, iface) {
+			return true
+		}
 		return false
 	}
 	return false
+}
+
+// typeParamSatisfiesGo checks whether a Gofa type parameter's constraint
+// guarantees implementing a Go interface (Go method sets, not just the
+// constraint declaration name).
+func (tc *typeChecker) typeParamSatisfiesGo(actual Type, iface *types.Interface) bool {
+	name, args, ok := actual.Instance()
+	if !ok || len(args) != 0 {
+		return false
+	}
+	constraint, exists := tc.generics()[name]
+	if !exists || constraint.IsZero() {
+		return false
+	}
+	if constraint.IsNamed("comparable") {
+		return false
+	}
+	cg := tc.goTypeOf(constraint)
+	if cg == nil {
+		return false
+	}
+	if cgIface, ok := types.Unalias(cg).Underlying().(*types.Interface); ok {
+		cgIface.Complete()
+		iface.Complete()
+		if types.Implements(cgIface, iface) {
+			return true
+		}
+		// An interface constraint covers the target when every target method
+		// is present with an identical signature.
+		for i := 0; i < iface.NumMethods(); i++ {
+			want := iface.Method(i)
+			found := false
+			for j := 0; j < cgIface.NumMethods(); j++ {
+				got := cgIface.Method(j)
+				if got.Name() == want.Name() && types.Identical(got.Type(), want.Type()) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
+	}
+	return types.AssignableTo(cg, iface)
 }
 
 func (tc *typeChecker) channelCall(e *expr, scope *typedScope) Type {
@@ -2840,7 +2941,11 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 					return Type{}
 				}
 				ft := b.apply(f.typ)
-				e.selectorPlan = &selectorPlan{kind: selectorRecordField, name: f.goName(), typ: ft}
+				foreignPkg := ""
+				if strings.Contains(rec.name, ".") {
+					foreignPkg = strings.SplitN(rec.name, ".", 2)[0]
+				}
+				e.selectorPlan = &selectorPlan{kind: selectorRecordField, name: f.goName(), typ: ft, foreignPkg: foreignPkg}
 				if e.safe {
 					if ft.IsOptional() {
 						return ft
@@ -2858,6 +2963,39 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 func (tc *typeChecker) isPackageExpr(e *expr, scope *typedScope) bool {
 	return e != nil && e.base == nil && e.args == nil && e.kind == "" &&
 		e.left == nil && e.right == nil && !scope.has(e.atom) && tc.c.packages[e.atom] != nil
+}
+
+// callableField reports a record or Go struct field whose type is callable
+// (a Gofa function value or a Go function type), allowing obj.field(args).
+func (tc *typeChecker) callableField(receiver Type, name string) (*selectorPlan, Type, bool) {
+	if rec, b := tc.c.recordType(receiver); rec != nil {
+		for _, f := range rec.fields {
+			if f.name != name {
+				continue
+			}
+			if strings.Contains(rec.name, ".") && !f.public {
+				return nil, Type{}, false
+			}
+			typ := b.apply(f.typ)
+			if _, _, ok := typ.Func(); ok {
+				return &selectorPlan{kind: selectorRecordField, name: f.goName(), typ: typ}, typ, true
+			}
+			if _, ok := tc.goCallable(typ); ok {
+				return &selectorPlan{kind: selectorRecordField, name: f.goName(), typ: typ}, typ, true
+			}
+			return nil, Type{}, false
+		}
+	}
+	if gt := tc.c.lookupType(receiver); gt != nil {
+		obj, _, _ := types.LookupFieldOrMethod(gt, true, nil, name)
+		if field, ok := obj.(*types.Var); ok && field.Exported() {
+			typ := tc.c.goType(field.Type())
+			if _, ok := tc.goCallable(typ); ok {
+				return &selectorPlan{kind: selectorGoField, typ: typ}, typ, true
+			}
+		}
+	}
+	return nil, Type{}, false
 }
 
 func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
@@ -2908,6 +3046,16 @@ func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
 	if fn := tc.c.method(receiver, e.atom); fn != nil {
 		tc.resolveCall(e, callGoMethod)
 		return tc.callGoSignature(e, scope, fn, receiver.String()+"."+e.atom)
+	}
+	if plan, typ, ok := tc.callableField(receiver, e.atom); ok {
+		e.selectorPlan = plan
+		if params, result, ok := typ.Func(); ok {
+			tc.resolveCall(e, callFunctionValue)
+			return tc.callFunctionValue(e, scope, params, result)
+		}
+		if sig, ok := tc.goCallable(typ); ok {
+			return tc.callGoValue(e, scope, sig, receiver.String()+"."+e.atom)
+		}
 	}
 	if result, ok := tc.collectionCall(e, scope, receiver); ok {
 		call := tc.resolveCall(e, callCollection)
@@ -3217,6 +3365,9 @@ func (tc *typeChecker) assignable(actual, want Type) bool {
 					return ok
 				}
 			}
+			if tc.typeParamSatisfiesGo(actual, iface) {
+				return true
+			}
 		}
 	}
 	return false
@@ -3360,7 +3511,7 @@ func (tc *typeChecker) interfaceCovers(subName, reqName string) bool {
 }
 
 func (tc *typeChecker) gofaImplementsGoInterface(actual Type, iface *types.Interface) (bool, string) {
-	rec, _ := tc.c.recordType(actual)
+	rec, binding := tc.c.recordType(actual)
 	if rec == nil {
 		return false, ""
 	}
@@ -3379,20 +3530,64 @@ func (tc *typeChecker) gofaImplementsGoInterface(actual Type, iface *types.Inter
 			return false, name
 		}
 		sig, ok := m.Type().(*types.Signature)
-		if ok {
-			if sig.Params().Len() != len(mf.params) {
+		if !ok {
+			return false, name
+		}
+		if sig.Variadic() || len(mf.params) != sig.Params().Len() {
+			return false, name
+		}
+		for j, p := range mf.params {
+			pt, err := tc.c.goTypeSubst(binding.apply(p.typ), nil)
+			if err != nil {
 				return false, name
 			}
-			results := 0
-			if !tc.resultOfValue(mf, bindings{}).IsZero() {
-				results++
+			if p.mutable {
+				pt = types.NewPointer(pt)
 			}
-			if mf.throws {
-				results++
-			}
-			if sig.Results().Len() != results {
+			if !types.Identical(pt, sig.Params().At(j).Type()) {
 				return false, name
 			}
+		}
+		var result Type
+		if mf.explicit {
+			result = binding.apply(mf.result)
+		} else if r, ok := tc.results[mf]; ok {
+			result = binding.apply(r)
+		} else {
+			result = tc.resultOfCall(mf, mf.pos, binding)
+		}
+		results := sig.Results()
+		wanted := results.Len()
+		if mf.throws {
+			if wanted == 0 || !goIsErrorType(results.At(wanted-1).Type()) {
+				return false, name
+			}
+			wanted--
+			if !result.IsZero() && !isVoidType(result) {
+				if wanted != 1 {
+					return false, name
+				}
+				rt, err := tc.c.goTypeSubst(result, nil)
+				if err != nil || !types.Identical(rt, results.At(0).Type()) {
+					return false, name
+				}
+			} else if wanted != 0 {
+				return false, name
+			}
+			continue
+		}
+		if result.IsZero() || isVoidType(result) {
+			if wanted != 0 {
+				return false, name
+			}
+			continue
+		}
+		if wanted != 1 {
+			return false, name
+		}
+		rt, err := tc.c.goTypeSubst(result, nil)
+		if err != nil || !types.Identical(rt, results.At(0).Type()) {
+			return false, name
 		}
 	}
 	return true, ""

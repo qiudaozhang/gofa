@@ -1,0 +1,68 @@
+package time
+
+import "strconv"
+import "time" as gotime
+
+pub struct Time {
+    instant: gotime.Time
+}
+
+pub fn now() -> Time => Time { instant: gotime.Now() }
+
+pub fn fromUnixSeconds(seconds: i64) -> Time {
+    let value = gotime.Unix(seconds, 0)
+    return Time { instant: value.UTC() }
+}
+
+pub fn fromUnixMillis(milliseconds: i64) -> Time {
+    let value = gotime.UnixMilli(milliseconds)
+    return Time { instant: value.UTC() }
+}
+
+pub fn parseRFC3339(value: string) -> Time throws {
+    let parsed = try gotime.Parse(gotime.RFC3339, value)
+    return Time { instant: parsed }
+}
+
+pub fn formatRFC3339(value: Time) -> string => value.instant.Format(gotime.RFC3339Nano)
+
+pub fn format(value: Time, layout: string) -> string => value.instant.Format(layout)
+
+pub fn unixSeconds(value: Time) -> i64 => value.instant.Unix()
+
+pub fn unixMillis(value: Time) -> i64 => value.instant.UnixMilli()
+
+pub fn year(value: Time) -> int => value.instant.Year()
+
+pub fn month(value: Time) -> int => int(value.instant.Month())
+
+pub fn day(value: Time) -> int => value.instant.Day()
+
+pub fn hour(value: Time) -> int => value.instant.Hour()
+
+pub fn minute(value: Time) -> int => value.instant.Minute()
+
+pub fn second(value: Time) -> int => value.instant.Second()
+
+pub fn weekday(value: Time) -> int => int(value.instant.Weekday())
+
+pub fn addSeconds(value: Time, seconds: i64) -> Time {
+    let shifted = gotime.UnixMilli(value.instant.UnixMilli() + seconds * 1000)
+    if let location = value.instant.Location() {
+        return Time { instant: shifted.In(location) }
+    }
+    return Time { instant: shifted }
+}
+
+pub fn addDays(value: Time, days: int) -> Time {
+    return Time { instant: value.instant.AddDate(0, 0, days) }
+}
+
+pub fn sleepMillis(milliseconds: i64) -> () throws {
+    if milliseconds < 0 {
+        throw error("sleep duration must not be negative")
+    }
+    let durationText = strconv.FormatInt(milliseconds, 10) + "ms"
+    let span = try gotime.ParseDuration(durationText)
+    gotime.Sleep(span)
+}

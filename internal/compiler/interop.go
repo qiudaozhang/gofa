@@ -398,7 +398,7 @@ func (g *lowerer) rawResults(s statement) {
 	}
 	o := operands{g: g}
 	o.add(callee)
-	g.appendCallArgs(&o, e)
+	g.appendCallArgs(&o, e, "")
 	callee, args := o.values[0], o.values[1:]
 	names := slices.Clone(s.names)
 	last := len(names) - 1

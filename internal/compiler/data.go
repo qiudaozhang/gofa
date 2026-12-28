@@ -142,9 +142,18 @@ func (g *lowerer) special(e *expr, typ Type) value {
 		recordType := e.typ
 		var parts []irField
 		o := operands{g: g}
+		foreignPkg := ""
+		if strings.Contains(plan.rec.name, ".") {
+			foreignPkg = strings.SplitN(plan.rec.name, ".", 2)[0]
+		}
 		for i, f := range plan.fields {
 			parts = append(parts, irField{key: f.goName()})
-			o.add(g.expected(e.args[i], plan.binding.apply(f.typ)).code)
+			ft := plan.binding.apply(f.typ)
+			v := g.expected(e.args[i], ft)
+			if foreignPkg != "" && ft.HasOptional() {
+				v = g.convertToForeign(v, ft, foreignPkg)
+			}
+			o.add(v.code)
 		}
 		for _, f := range plan.defaults {
 			key := "default:" + plan.rec.name + "." + f.name
@@ -193,7 +202,33 @@ func (g *lowerer) field(e *expr) value {
 		return value{irSel(v.code, e.atom), plan.typ}
 	case selectorRecordField:
 		if !e.safe {
-			return value{irSel(v.code, plan.name), plan.typ}
+			val := value{irSel(v.code, plan.name), plan.typ}
+			if plan.foreignPkg != "" && plan.typ.HasOptional() {
+				return g.convertFromForeign(val, plan.typ)
+			}
+			return val
+		}
+		if plan.foreignPkg != "" && plan.typ.HasOptional() {
+			result := plan.typ
+			if !result.IsOptional() {
+				result = typeOptional(result)
+			}
+			t := g.temp()
+			g.emit(irVar{name: t, typ: result.String()})
+			body := g.collect(func() {
+				raw := value{irSel(irSel(v.code, "item"), plan.name), plan.typ}
+				converted := g.convertFromForeign(raw, plan.typ)
+				final := converted
+				if !plan.typ.IsOptional() {
+					final = value{irComposite{typ: result.String(), fields: []irField{
+						{key: "item", value: converted.code},
+						{key: "ok", value: irLit{"true"}},
+					}}, result}
+				}
+				g.emit(irOne("=", irIdent(t), final.code))
+			})
+			g.emit(irIf{cond: irSel(v.code, "ok"), body: body})
+			return value{irIdent(t), result}
 		}
 		result := plan.typ
 		rhs := irExpr(irSel(irSel(v.code, "item"), plan.name))
@@ -307,7 +342,7 @@ func (g *lowerer) destructure(s statement) {
 	}
 	results := sig.Results()
 	o := operands{g: g}
-	g.appendCallArgs(&o, e)
+	g.appendCallArgs(&o, e, "")
 	var lhs []irExpr
 	for _, n := range s.names {
 		lhs = append(lhs, irIdent(n))

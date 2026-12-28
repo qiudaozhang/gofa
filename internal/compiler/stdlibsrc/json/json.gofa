@@ -1,0 +1,604 @@
+package json
+
+import "math"
+import "strconv"
+import "unicode/utf8"
+
+pub enum Value {
+    Null
+    Bool(boolean: bool)
+    Number(number: f64)
+    String(text: string)
+    Array(items: List<Value>)
+    Object(members: Map<string, Value>)
+}
+
+struct Parser {
+    data: List<byte>
+    length: int
+    pos: int = 0
+    depth: int = 0
+
+    mut fn skipSpace() {
+        loop {
+            if self.pos >= self.length {
+                return
+            }
+            let b = self.data[self.pos]
+            if b == byte(32) || b == byte(9) || b == byte(10) || b == byte(13) {
+                self.pos += 1
+                continue
+            }
+            return
+        }
+    }
+
+    mut fn parseValue() -> Value throws {
+        self.skipSpace()
+        if self.pos >= self.length {
+            throw error("unexpected end of JSON at byte ${self.pos}")
+        }
+        let b = self.data[self.pos]
+        if b == byte(34) {
+            let text = try self.parseString()
+            return Value.String(text)
+        }
+        if b == byte(123) {
+            return try self.parseObject()
+        }
+        if b == byte(91) {
+            return try self.parseArray()
+        }
+        if b == byte(116) {
+            if !self.matchKeyword("true") {
+                throw error("invalid JSON literal at byte ${self.pos}")
+            }
+            return Value.Bool(true)
+        }
+        if b == byte(102) {
+            if !self.matchKeyword("false") {
+                throw error("invalid JSON literal at byte ${self.pos}")
+            }
+            return Value.Bool(false)
+        }
+        if b == byte(110) {
+            if !self.matchKeyword("null") {
+                throw error("invalid JSON literal at byte ${self.pos}")
+            }
+            return Value.Null
+        }
+        if b == byte(45) || isDigit(b) {
+            let number = try self.parseNumber()
+            return Value.Number(number)
+        }
+        throw error("unexpected character in JSON at byte ${self.pos}")
+    }
+
+    mut fn matchKeyword(word: string) -> bool {
+        let expected = bytes(word)
+        if self.pos + expected.len() > self.length {
+            return false
+        }
+        for i in 0..<expected.len() {
+            if self.data[self.pos + i] != expected[i] {
+                return false
+            }
+        }
+        self.pos += expected.len()
+        return true
+    }
+
+    mut fn parseString() -> string throws {
+        self.pos += 1
+        var out: List<byte> = []
+        loop {
+            if self.pos >= self.length {
+                throw error("JSON string is not terminated at byte ${self.pos}")
+            }
+            let b = self.data[self.pos]
+            if b == byte(34) {
+                self.pos += 1
+                return string(out)
+            }
+            if b == byte(92) {
+                self.pos += 1
+                try self.parseEscape(mut out)
+                continue
+            }
+            if int(b) < 32 {
+                throw error("JSON string contains a control character at byte ${self.pos}")
+            }
+            out.push(b)
+            self.pos += 1
+        }
+    }
+
+    mut fn parseEscape(mut out: List<byte>) -> () throws {
+        if self.pos >= self.length {
+            throw error("unterminated JSON escape at byte ${self.pos}")
+        }
+        let escape = self.data[self.pos]
+        self.pos += 1
+        if escape == byte(34) {
+            out.push(byte(34))
+            return
+        }
+        if escape == byte(92) {
+            out.push(byte(92))
+            return
+        }
+        if escape == byte(47) {
+            out.push(byte(47))
+            return
+        }
+        if escape == byte(98) {
+            out.push(byte(8))
+            return
+        }
+        if escape == byte(102) {
+            out.push(byte(12))
+            return
+        }
+        if escape == byte(110) {
+            out.push(byte(10))
+            return
+        }
+        if escape == byte(114) {
+            out.push(byte(13))
+            return
+        }
+        if escape == byte(116) {
+            out.push(byte(9))
+            return
+        }
+        if escape == byte(117) {
+            let first = try self.parseHex4()
+            if first >= 0xD800 && first <= 0xDBFF {
+                if self.pos + 2 > self.length || self.data[self.pos] != byte(92) || self.data[self.pos + 1] != byte(117) {
+                    throw error("lone high surrogate in JSON string at byte ${self.pos}")
+                }
+                self.pos += 2
+                let second = try self.parseHex4()
+                if second < 0xDC00 || second > 0xDFFF {
+                    throw error("invalid surrogate pair in JSON string at byte ${self.pos}")
+                }
+                let code = 0x10000 + (first - 0xD800) * 1024 + (second - 0xDC00)
+                appendRune(mut out, code)
+                return
+            }
+            if first >= 0xDC00 && first <= 0xDFFF {
+                throw error("lone low surrogate in JSON string at byte ${self.pos}")
+            }
+            appendRune(mut out, first)
+            return
+        }
+        throw error("invalid JSON escape at byte ${self.pos}")
+    }
+
+    mut fn parseHex4() -> int throws {
+        if self.pos + 4 > self.length {
+            throw error("truncated unicode escape at byte ${self.pos}")
+        }
+        var value = 0
+        for i in 0..<4 {
+            let digit = hexValue(self.data[self.pos])
+            if digit < 0 {
+                throw error("invalid unicode escape at byte ${self.pos}")
+            }
+            value = value * 16 + digit
+            self.pos += 1
+        }
+        return value
+    }
+
+    mut fn parseNumber() -> f64 throws {
+        let start = self.pos
+        if self.pos < self.length && self.data[self.pos] == byte(45) {
+            self.pos += 1
+        }
+        if self.pos >= self.length {
+            throw error("invalid JSON number at byte ${start}")
+        }
+        let firstDigit = self.data[self.pos]
+        if firstDigit == byte(48) {
+            self.pos += 1
+            if self.pos < self.length && isDigit(self.data[self.pos]) {
+                throw error("leading zero in JSON number at byte ${start}")
+            }
+        } else {
+            if !(firstDigit >= byte(49) && firstDigit <= byte(57)) {
+                throw error("invalid JSON number at byte ${start}")
+            }
+            loop {
+                if !(self.pos < self.length && isDigit(self.data[self.pos])) {
+                    break
+                }
+                self.pos += 1
+            }
+        }
+        if self.pos < self.length && self.data[self.pos] == byte(46) {
+            self.pos += 1
+            if self.pos >= self.length || !isDigit(self.data[self.pos]) {
+                throw error("invalid JSON fraction at byte ${self.pos}")
+            }
+            loop {
+                if !(self.pos < self.length && isDigit(self.data[self.pos])) {
+                    break
+                }
+                self.pos += 1
+            }
+        }
+        if self.pos < self.length && (self.data[self.pos] == byte(101) || self.data[self.pos] == byte(69)) {
+            self.pos += 1
+            if self.pos < self.length && (self.data[self.pos] == byte(43) || self.data[self.pos] == byte(45)) {
+                self.pos += 1
+            }
+            if self.pos >= self.length || !isDigit(self.data[self.pos]) {
+                throw error("invalid JSON exponent at byte ${self.pos}")
+            }
+            loop {
+                if !(self.pos < self.length && isDigit(self.data[self.pos])) {
+                    break
+                }
+                self.pos += 1
+            }
+        }
+        let raw = string(self.data[start..<self.pos])
+        let number = try strconv.ParseFloat(raw, 64)
+        return number
+    }
+
+    mut fn parseArray() -> Value throws {
+        self.pos += 1
+        self.depth += 1
+        if self.depth > 128 {
+            throw error("JSON nesting exceeds 128 levels")
+        }
+        self.skipSpace()
+        var items: List<Value> = []
+        if self.pos < self.length && self.data[self.pos] == byte(93) {
+            self.pos += 1
+            self.depth -= 1
+            return Value.Array(items)
+        }
+        loop {
+            let item = try self.parseValue()
+            items.push(item)
+            self.skipSpace()
+            if self.pos >= self.length {
+                throw error("JSON array is not terminated")
+            }
+            let b = self.data[self.pos]
+            if b == byte(44) {
+                self.pos += 1
+                continue
+            }
+            if b == byte(93) {
+                self.pos += 1
+                self.depth -= 1
+                return Value.Array(items)
+            }
+            throw error("expected ',' or ']' in JSON array at byte ${self.pos}")
+        }
+    }
+
+    mut fn parseObject() -> Value throws {
+        self.pos += 1
+        self.depth += 1
+        if self.depth > 128 {
+            throw error("JSON nesting exceeds 128 levels")
+        }
+        self.skipSpace()
+        var members: Map<string, Value> = {}
+        if self.pos < self.length && self.data[self.pos] == byte(125) {
+            self.pos += 1
+            self.depth -= 1
+            return Value.Object(members)
+        }
+        loop {
+            self.skipSpace()
+            if self.pos >= self.length || self.data[self.pos] != byte(34) {
+                throw error("expected JSON object key at byte ${self.pos}")
+            }
+            let key = try self.parseString()
+            self.skipSpace()
+            if self.pos >= self.length || self.data[self.pos] != byte(58) {
+                throw error("expected ':' after JSON object key at byte ${self.pos}")
+            }
+            self.pos += 1
+            let item = try self.parseValue()
+            members[key] = item
+            self.skipSpace()
+            if self.pos >= self.length {
+                throw error("JSON object is not terminated")
+            }
+            let b = self.data[self.pos]
+            if b == byte(44) {
+                self.pos += 1
+                continue
+            }
+            if b == byte(125) {
+                self.pos += 1
+                self.depth -= 1
+                return Value.Object(members)
+            }
+            throw error("expected ',' or '}' in JSON object at byte ${self.pos}")
+        }
+    }
+}
+
+fn isDigit(b: byte) -> bool => b >= byte(48) && b <= byte(57)
+
+fn hexValue(b: byte) -> int {
+    if b >= byte(48) && b <= byte(57) {
+        return int(b) - 48
+    }
+    if b >= byte(97) && b <= byte(102) {
+        return int(b) - 97 + 10
+    }
+    if b >= byte(65) && b <= byte(70) {
+        return int(b) - 65 + 10
+    }
+    return -1
+}
+
+fn appendRune(mut out: List<byte>, code: int) {
+    if code < 0x80 {
+        out.push(byte(code))
+        return
+    }
+    if code < 0x800 {
+        out.push(byte(0xC0 + code / 64))
+        out.push(byte(0x80 + code % 64))
+        return
+    }
+    if code < 0x10000 {
+        out.push(byte(0xE0 + code / 4096))
+        out.push(byte(0x80 + (code / 64) % 64))
+        out.push(byte(0x80 + code % 64))
+        return
+    }
+    out.push(byte(0xF0 + code / 262144))
+    out.push(byte(0x80 + (code / 4096) % 64))
+    out.push(byte(0x80 + (code / 64) % 64))
+    out.push(byte(0x80 + code % 64))
+}
+
+pub fn parse(text: string) -> Value throws {
+    if !utf8.ValidString(text) {
+        throw error("JSON input is not valid UTF-8")
+    }
+    let data = bytes(text)
+    var parser = Parser { data: data, length: data.len(), pos: 0, depth: 0 }
+    let value = try parser.parseValue()
+    parser.skipSpace()
+    if parser.pos != parser.length {
+        throw error("trailing data in JSON at byte ${parser.pos}")
+    }
+    return value
+}
+
+pub fn get(value: Value, key: string) -> Value? {
+    return match value {
+        Value.Object(members) => members[key],
+        _ => nil,
+    }
+}
+
+pub fn field(value: Value, key: string) -> Value throws {
+    let members = try objectValue(value)
+    return members[key] ?? throw error("missing JSON field ${key}")
+}
+
+fn failString() -> string throws {
+    throw error("expected JSON string")
+}
+
+fn failBool() -> bool throws {
+    throw error("expected JSON bool")
+}
+
+fn failNumber() -> f64 throws {
+    throw error("expected JSON number")
+}
+
+fn failArray() -> List<Value> throws {
+    throw error("expected JSON array")
+}
+
+fn failObject() -> Map<string, Value> throws {
+    throw error("expected JSON object")
+}
+
+pub fn typeName(value: Value) -> string {
+    return match value {
+        Value.Null => "null",
+        Value.Bool(flag) => "bool",
+        Value.Number(number) => "number",
+        Value.String(text) => "string",
+        Value.Array(items) => "array",
+        Value.Object(members) => "object",
+    }
+}
+
+pub fn stringValue(value: Value) -> string throws {
+    return match value {
+        Value.String(text) => text,
+        _ => try failString(),
+    }
+}
+
+pub fn boolValue(value: Value) -> bool throws {
+    return match value {
+        Value.Bool(flag) => flag,
+        _ => try failBool(),
+    }
+}
+
+pub fn numberValue(value: Value) -> f64 throws {
+    return match value {
+        Value.Number(number) => number,
+        _ => try failNumber(),
+    }
+}
+
+pub fn intValue(value: Value) -> int throws {
+    let number = try numberValue(value)
+    if math.IsNaN(number) || math.IsInf(number, 0) {
+        throw error("expected finite JSON number")
+    }
+    if math.Trunc(number) != number {
+        throw error("expected integral JSON number")
+    }
+    if number < -9007199254740992.0 || number > 9007199254740992.0 {
+        throw error("JSON integer is outside the exact integer range")
+    }
+    return int(number)
+}
+
+pub fn arrayValue(value: Value) -> List<Value> throws {
+    return match value {
+        Value.Array(items) => items,
+        _ => try failArray(),
+    }
+}
+
+pub fn objectValue(value: Value) -> Map<string, Value> throws {
+    return match value {
+        Value.Object(members) => members,
+        _ => try failObject(),
+    }
+}
+
+pub fn encode(value: Value) -> string throws {
+    let data = try encodeFragment(value)
+    return string(data)
+}
+
+fn encodeFragment(value: Value) -> List<byte> throws {
+    return match value {
+        Value.Null => bytes("null"),
+        Value.Bool(flag) => if flag { bytes("true") } else { bytes("false") },
+        Value.Number(number) => try encodeNumber(number),
+        Value.String(text) => try encodeString(text),
+        Value.Array(items) => try encodeArray(items),
+        Value.Object(members) => try encodeObject(members),
+    }
+}
+
+fn encodeNumber(number: f64) -> List<byte> throws {
+    if math.IsNaN(number) || math.IsInf(number, 0) {
+        throw error("JSON cannot encode NaN or Infinity")
+    }
+    let text = strconv.FormatFloat(number, byte(103), -1, 64)
+    return bytes(text)
+}
+
+fn encodeString(text: string) -> List<byte> throws {
+    if !utf8.ValidString(text) {
+        throw error("JSON cannot encode invalid UTF-8 text")
+    }
+    var out: List<byte> = [byte(34)]
+    let raw = bytes(text)
+    for b in raw {
+        var escaped = true
+        if b == byte(34) {
+            out.push(byte(92))
+            out.push(byte(34))
+        } else {
+            if b == byte(92) {
+                out.push(byte(92))
+                out.push(byte(92))
+            } else {
+                if int(b) == 8 {
+                    out.push(byte(92))
+                    out.push(byte(98))
+                } else {
+                    if int(b) == 12 {
+                        out.push(byte(92))
+                        out.push(byte(102))
+                    } else {
+                        if int(b) == 10 {
+                            out.push(byte(92))
+                            out.push(byte(110))
+                        } else {
+                            if int(b) == 13 {
+                                out.push(byte(92))
+                                out.push(byte(114))
+                            } else {
+                                if int(b) == 9 {
+                                    out.push(byte(92))
+                                    out.push(byte(116))
+                                } else {
+                                    if int(b) < 32 {
+                                        out.push(byte(92))
+                                        out.push(byte(117))
+                                        out.push(byte(48))
+                                        out.push(byte(48))
+                                        let digits = bytes("0123456789abcdef")
+                                        out.push(digits[(int(b) / 16) % 16])
+                                        out.push(digits[int(b) % 16])
+                                    } else {
+                                        escaped = false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !escaped {
+            out.push(b)
+        }
+    }
+    out.push(byte(34))
+    return out
+}
+
+fn encodeArray(items: List<Value>) -> List<byte> throws {
+    var out: List<byte> = [byte(91)]
+    for (index, item) in items.enumerated() {
+        if index > 0 {
+            out.push(byte(44))
+        }
+        let fragment = try encodeFragment(item)
+        for b in fragment {
+            out.push(b)
+        }
+    }
+    out.push(byte(93))
+    return out
+}
+
+fn appendKey(key: string, value: Value, mut keys: List<string>) {
+    keys.push(key)
+}
+
+fn encodeObject(members: Map<string, Value>) -> List<byte> throws {
+    var keys: List<string> = []
+    for (key, item) in members {
+        appendKey(key, item, mut keys)
+    }
+    let ordered = keys.sortedBy(key => key)
+    var out: List<byte> = [byte(123)]
+    var first = true
+    for key in ordered {
+        if !first {
+            out.push(byte(44))
+        }
+        first = false
+        let keyBytes = try encodeString(key)
+        for b in keyBytes {
+            out.push(b)
+        }
+        out.push(byte(58))
+        let item = members[key] ?? Value.Null
+        let fragment = try encodeFragment(item)
+        for b in fragment {
+            out.push(b)
+        }
+    }
+    out.push(byte(125))
+    return out
+}

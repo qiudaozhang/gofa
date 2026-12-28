@@ -130,6 +130,18 @@ func (g *lowerer) index(e *expr, write bool) value {
 }
 func (g *lowerer) assign(s statement) {
 	g.requireMutable(s.target)
+	if s.target.base != nil && s.target.kind == "" && s.target.selectorPlan != nil &&
+		s.target.selectorPlan.kind == selectorRecordField && s.target.selectorPlan.foreignPkg != "" &&
+		s.target.selectorPlan.typ.HasOptional() {
+		plan := s.target.selectorPlan
+		base := g.eval(s.target.base)
+		o := operands{g: g}
+		target := o.destination(irSel(base.code, plan.name))
+		rhs := g.expected(s.value, plan.typ)
+		rhs = g.convertToForeign(rhs, plan.typ, plan.foreignPkg)
+		g.emit(irOne(s.op, target(), rhs.code))
+		return
+	}
 	var to value
 	if s.target.kind == "index" {
 		to = g.index(s.target, true)

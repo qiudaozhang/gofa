@@ -193,7 +193,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 			if err != nil {
 				return nil, &Diagnostic{Pos: spec.pathPos, Code: "E0102", Message: fmt.Sprintf("%s", err)}
 			}
-			path = stdlibImportPath(stdName)
+			path = r.stdlibImportPath(stdName)
 			quoted = strconv.Quote(path)
 		}
 		if spec.alias == "_" {
@@ -285,6 +285,10 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	src.WriteString(declarations.String())
 	c.emitData(&src, prog)
 	c.emitAdapters(&src)
+	if programExposesOptional(prog) {
+		src.WriteString("func (v __gofaOption[T]) GofaUnwrap() (T,bool){return v.item,v.ok}\n")
+		src.WriteString("func GofaMakeOption[T any](item T, ok bool) __gofaOption[T]{return __gofaOption[T]{item:item,ok:ok}}\n")
+	}
 	if c.wrap {
 		src.WriteString(`func __gofaWrap(err error, message string) error {
  return __gofaFmt.Errorf("%s: %w", message, err)
@@ -300,9 +304,6 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 }`)
 	}
 	for _, f := range prog.funcs {
-		if _, ok := f.result.OptionalElem(); f.public && ok && !strings.Contains(src.String(), "func (v __gofaOption[T]) GofaUnwrap") {
-			src.WriteString("func (v __gofaOption[T]) GofaUnwrap() (T,bool){return v.item,v.ok}\n")
-		}
 		src.WriteString(c.generated[f.key()])
 	}
 	// Check generated statements before formatting. Position directives are only
@@ -527,4 +528,62 @@ func (c *compiler) generate(f *function) {
 	renderIRBody(&rendered, body, "", f)
 	c.generated[f.key()] = fmt.Sprintf("//line %s:%d:%d\nfunc %s(%s) %s {\n%s}\n", f.pos.Filename, f.pos.Line, f.pos.Column, receiver+f.goName()+f.genericDecl(), strings.Join(params, ","), result, rendered.String())
 	delete(c.active, f.key())
+}
+
+// programExposesOptional reports whether any public declaration mentions an
+// optional value (including nested positions). Such packages provide the
+// cross-package conversion helpers used by other Gofa packages.
+func programExposesOptional(prog program) bool {
+	typeHas := func(t Type) bool { return t.HasOptional() }
+	for _, f := range prog.funcs {
+		if !f.public {
+			continue
+		}
+		for _, p := range f.params {
+			if typeHas(p.typ) {
+				return true
+			}
+		}
+		if typeHas(f.result) {
+			return true
+		}
+	}
+	for _, r := range prog.records {
+		if !r.public {
+			continue
+		}
+		for _, f := range r.fields {
+			if typeHas(f.typ) {
+				return true
+			}
+		}
+	}
+	for _, d := range prog.enums {
+		if !d.public {
+			continue
+		}
+		for _, v := range d.variants {
+			for _, f := range v.fields {
+				if typeHas(f.typ) {
+					return true
+				}
+			}
+		}
+	}
+	for name, methods := range prog.interfaces {
+		if !prog.publicInterfaces[name] {
+			continue
+		}
+		for _, m := range methods {
+			for _, p := range m.params {
+				if typeHas(p.typ) {
+					return true
+				}
+			}
+			if typeHas(m.result) {
+				return true
+			}
+		}
+	}
+	return false
 }
