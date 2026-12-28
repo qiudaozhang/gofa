@@ -1,11 +1,13 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/format"
 	"go/importer"
 	goparser "go/parser"
+	goscanner "go/scanner"
 	"go/token"
 	"go/types"
 	"io"
@@ -55,6 +57,39 @@ func (f *function) goName() string {
 	}
 	first, n := utf8.DecodeRuneInString(f.name)
 	return string(unicode.ToUpper(first)) + f.name[n:]
+}
+
+// convertGoError maps positions from //line directives back into structured
+// Gora diagnostics. Errors without a mapped .gora position are left intact.
+func convertGoError(err error) error {
+	var pos token.Position
+	var msg string
+	var list goscanner.ErrorList
+	switch {
+	case errors.As(err, &list) && len(list) > 0:
+		pos, msg = list[0].Pos, list[0].Msg
+	default:
+		var se *goscanner.Error
+		if errors.As(err, &se) && se != nil {
+			pos, msg = se.Pos, se.Msg
+			break
+		}
+		var te types.Error
+		if errors.As(err, &te) && te.Fset != nil {
+			pos, msg = te.Fset.Position(te.Pos), te.Msg
+			break
+		}
+		var tep *types.Error
+		if errors.As(err, &tep) && tep != nil && tep.Fset != nil {
+			pos, msg = tep.Fset.Position(tep.Pos), tep.Msg
+			break
+		}
+		return err
+	}
+	if !strings.HasSuffix(pos.Filename, ".gora") {
+		return err
+	}
+	return newDiagnostic(scanner.Position{Filename: pos.Filename, Offset: pos.Offset, Line: pos.Line, Column: pos.Column}, msg)
 }
 
 func Compile(file string, r io.Reader) (out []byte, err error) {
@@ -222,12 +257,12 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (out
 	fs := token.NewFileSet()
 	tree, err := goparser.ParseFile(fs, "main.go", src.String(), 0)
 	if err != nil {
-		return nil, err
+		return nil, convertGoError(err)
 	}
 	cfg := types.Config{Importer: c.imp}
 	checked, err := cfg.Check(pathName, fs, []*ast.File{tree}, nil)
 	if err != nil {
-		return nil, err
+		return nil, convertGoError(err)
 	}
 	imp.packages[pathName] = checked
 	imp.functions[pathName] = map[string]*function{}

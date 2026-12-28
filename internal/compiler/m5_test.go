@@ -1,10 +1,13 @@
 package compiler
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCrossPackageGenerics(t *testing.T) {
@@ -51,6 +54,25 @@ func TestLocalReplacement(t *testing.T) {
 	p := runProject(t, d, false)
 	runGenerated(t, p, map[string]string{"main_test.go": "package main\nfunc Example(){main()\n// Output: 42\n}"})
 }
+func TestIssueboardExample(t *testing.T) {
+	if testing.Short() {
+		t.Skip("issueboard requires Go 1.26+ and downloads SQLite dependencies")
+	}
+	p := runProject(t, "../../examples/issueboard", true)
+	dir := t.TempDir()
+	if err := p.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "test", "-race", "-count=1", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
 func TestSourceHint(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "bad.gora")
 	src := "fn main() {\n    missing()\n}"

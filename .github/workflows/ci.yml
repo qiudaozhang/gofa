@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }}, Go ${{ matrix.go }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        go: ['1.23.x', 'stable']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+          cache: true
+      - name: Build compiler
+        run: go build -o bin/gora ./cmd/gora
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests
+        run: go test -race -count=1 -short ./...
+      - name: Check examples
+        run: |
+          ./bin/gora check --tests examples/hello.gora
+          ./bin/gora check --tests examples/port.gora
+          ./bin/gora check --tests examples/tasks.gora
+          ./bin/gora check --tests examples/api
+          ./bin/gora check --tests examples/expressions
+          ./bin/gora check --tests examples/pipeline
+      - name: Format check
+        run: ./bin/gora fmt --check ./...
+
+  e2e:
+    name: End-to-end (stable Go)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: true
+      - name: Build compiler
+        run: go build -o bin/gora ./cmd/gora
+      - name: Full repository check
+        run: ./bin/gora check --tests ./...
+      - name: Repository format check
+        run: ./bin/gora fmt --check ./...
+      - name: Run compiler tests including integration
+        run: go test -race -count=1 ./...
+      - name: API example tests
+        run: cd examples/api && ../../bin/gora test -race ./...
+      - name: Issueboard example tests
+        run: cd examples/issueboard && ../../bin/gora test -race ./...
+      - name: VS Code bridge test
+        run: node editors/vscode/bridge.test.js "$PWD/bin/gora"

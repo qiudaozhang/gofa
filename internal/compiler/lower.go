@@ -280,7 +280,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 		fail(e.pos, "go requires a non-throwing function without results")
 	}
 	if sig.throws && !e.attempt && !discard {
-		fail(e.pos, "E0201: unhandled error from %s; use try, try ... catch or discard", e.atom)
+		failCode(e.pos, "E0201", "unhandled error from %s; use try, try ... catch or discard", e.atom)
 	}
 	if !sig.throws && e.attempt {
 		fail(e.pos, "%s does not throw", e.atom)

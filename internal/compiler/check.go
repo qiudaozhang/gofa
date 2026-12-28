@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"go/types"
 	"os"
@@ -58,6 +59,17 @@ type Problem struct {
 }
 
 func Locate(err error) Problem {
+	var d *Diagnostic
+	if errors.As(err, &d) {
+		p := Problem{File: d.Pos.Filename, Line: d.Pos.Line, Column: d.Pos.Column, Code: d.Code, Message: d.Message}
+		if p.Line < 1 {
+			p.Line = 1
+		}
+		if p.Column < 1 {
+			p.Column = 1
+		}
+		return p
+	}
 	p := Problem{Message: err.Error(), Line: 1, Column: 1}
 	if m := atSource.FindStringSubmatch(p.Message); m != nil {
 		p.File = m[1]
@@ -65,20 +77,7 @@ func Locate(err error) Problem {
 		p.Column, _ = strconv.Atoi(m[3])
 		p.Message = m[4]
 	}
-	switch {
-	case strings.HasPrefix(p.Message, "E0201:"):
-		p.Code = "E0201"
-	case strings.HasPrefix(p.Message, "E0301:"):
-		p.Code = "E0301"
-	case strings.Contains(p.Message, "non-exhaustive"):
-		p.Code = "E0401"
-	case strings.Contains(p.Message, "undefined:") || strings.Contains(p.Message, "unknown "):
-		p.Code = "E0102"
-	case strings.Contains(p.Message, "cannot use"):
-		p.Code = "E0103"
-	default:
-		p.Code = "E0100"
-	}
+	p.Code = classifyCode(p.Message)
 	return p
 }
 func Explain(err error) string {
