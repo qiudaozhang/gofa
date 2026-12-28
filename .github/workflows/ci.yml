@@ -59,7 +59,22 @@ jobs:
       - name: Build compiler
         run: go build -o bin/gofa ./cmd/gofa
       - name: Cross-platform short tests
-        run: go test -count=1 -short ./...
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -count=1 -short ./... 2>&1 | tee test-output.log
+      - name: Report failed tests
+        if: failure()
+        shell: bash
+        run: |
+          grep -E -- '--- FAIL:|^FAIL[[:space:]]|panic:' test-output.log | head -80 > failures.txt || true
+          {
+            echo '### Failed tests'
+            echo '```'
+            cat failures.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=Cross-platform test failure::$(head -20 failures.txt | tr '\n' ' ')"
       - name: Windows path/link/replace focus
         if: runner.os == 'Windows'
         run: go test -count=1 ./internal/compiler -run 'TestM19PathsSpacesUnicodeSymlinkAndReplace|TestGoWorkspace|TestGoVendor'
