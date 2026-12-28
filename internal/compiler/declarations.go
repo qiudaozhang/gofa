@@ -12,6 +12,7 @@ import (
 
 func (v *validator) declarations(prog program) {
 	for _, rec := range prog.records {
+		v.typeBindings(rec.generic)
 		if rec.public && !startsUpper(rec.name) {
 			v.diags.reportCode(rec.pos, "E0103", "public struct %s must start with an uppercase letter", rec.name)
 		}
@@ -29,15 +30,19 @@ func (v *validator) declarations(prog program) {
 			} else {
 				fields[f.name] = f.pos
 			}
+			v.typeReferences(f.typ)
+			v.expr(f.initial, newScope(nil))
 			v.checkType(f.typ, f.pos, generics)
 		}
 	}
+	v.typeSites = nil
 	for _, d := range prog.enums {
 		if d.public && !startsUpper(d.name) {
 			v.diags.reportCode(d.pos, "E0103", "public enum %s must start with an uppercase letter", d.name)
 		}
 		for _, variant := range d.variants {
 			for _, f := range variant.fields {
+				v.typeReferences(f.typ)
 				v.checkType(f.typ, f.pos, nil)
 			}
 		}
@@ -48,9 +53,11 @@ func (v *validator) declarations(prog program) {
 		}
 		for _, m := range prog.interfaces[name] {
 			for _, p := range m.params {
+				v.typeReferences(p.typ)
 				v.checkType(p.typ, p.pos, nil)
 			}
 			if !m.result.IsZero() {
+				v.typeReferences(m.result)
 				v.checkType(m.result, m.result.pos, nil)
 			}
 		}

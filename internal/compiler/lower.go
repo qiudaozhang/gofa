@@ -295,7 +295,7 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 			copy.atom = name
 			sig = g.resolve(&copy)
 		}
-		f = g.syms.lookupFunction(name)
+		f = e.target
 	} else {
 		receiver := g.eval(e.base)
 		ownerType := g.f.constraint(receiver.typ)

@@ -23,6 +23,7 @@ type compiledPackage struct {
 	interfaceMethods map[string][]*function
 	// typeInfo records inferred expression types for editor hover queries.
 	typeInfo map[string][]typedSpan
+	uses     []SymbolUse
 }
 
 // packageSymbols is the declaration table for one package. All top-level

@@ -52,6 +52,8 @@ type compiler struct {
 	localTypes   map[string]types.Type
 	localErrors  map[string]error
 	typedSpans   []typedSpan
+	uses         []SymbolUse
+	importSites  map[string]scanner.Position
 	adapters     []*goAdapter
 }
 
@@ -167,6 +169,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		return nil, err
 	}
 	c.syms = syms
+	c.importSites = map[string]scanner.Position{}
 	if err := imp.prepare(prog.imports); err != nil {
 		return nil, fmt.Errorf("%s:1:1: %w", file, err)
 	}
@@ -193,6 +196,10 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		alias := spec.alias
 		if alias == "" {
 			alias = pkg.Name()
+		}
+		if spec.aliasPos.Line != 0 {
+			c.importSites[alias] = spec.aliasPos
+			c.use(alias, ImportSymbol, spec.aliasPos, spec.aliasPos, false, false)
 		}
 		if existing := c.packages[alias]; existing != nil {
 			if existing != pkg {
@@ -350,12 +357,13 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		interfaces:       interfaces,
 		interfaceMethods: interfaceMethods,
 		typeInfo:         typeInfo,
+		uses:             c.uses,
 	}, nil
 }
 
 func (c *compiler) resolve(e *expr) signature {
 	name := e.atom
-	if f := c.syms.funcs[name]; f != nil {
+	if f := e.target; f != nil {
 		if pkg, _, ok := strings.Cut(name, "."); ok && c.local[pkg] {
 			callName := pkg + "." + f.goName()
 			return signature{callee: qualifiedIRName(callName), name: callName, result: f.result, throws: f.throws}

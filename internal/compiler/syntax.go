@@ -17,6 +17,7 @@ type variant struct {
 	tag    int
 }
 type matchArm struct {
+	bindingPos              []scanner.Position
 	pos                     scanner.Position
 	owner, variant, binding string
 	names, literals         []string
@@ -62,7 +63,7 @@ func (p *parser) enumeration(public bool) *enumeration {
 // Look ahead only for an adjacent, balanced type list followed by '('.
 // Keep less-than comparisons on the ordinary expression path.
 func (p *parser) genericCall(end int) bool {
-	if p.word != "<" || p.pos.Offset != end || end >= len(p.source) {
+	if p.word != "<" || p.s.Position.Offset != end || end >= len(p.source) {
 		return false
 	}
 	depth := 0
@@ -130,6 +131,7 @@ func (p *parser) match(pos scanner.Position) *expr {
 				}
 				if p.take("(") {
 					for !p.take(")") {
+						a.bindingPos = append(a.bindingPos, p.pos)
 						if p.take("_") {
 							a.names = append(a.names, "_")
 						} else {
@@ -175,7 +177,7 @@ func (p *parser) selectCases() []statement {
 			if p.word == "(" || p.word == "_" {
 				s.kind = "receive"
 				if !p.take("_") {
-					s.names = p.bindings()
+					s.names, s.bindingPos = p.bindings()
 					if len(s.names) != 2 {
 						fail(s.pos, "receive requires (value, ok)")
 					}

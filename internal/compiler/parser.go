@@ -10,6 +10,7 @@ import (
 
 type importSpec struct {
 	path, alias string
+	aliasPos    scanner.Position
 	local       bool
 }
 type program struct {
@@ -43,6 +44,7 @@ type param struct {
 	pos     scanner.Position
 }
 type function struct {
+	namePos                  scanner.Position
 	generic                  []param
 	test                     string
 	abstract                 bool
@@ -56,6 +58,7 @@ type function struct {
 	pos                      scanner.Position
 }
 type statement struct {
+	bindingPos  []scanner.Position
 	names       []string
 	typ         Type
 	op          string
@@ -68,25 +71,33 @@ type statement struct {
 	namePos     scanner.Position
 }
 type expr struct {
-	arms          []matchArm
-	types         []Type
-	goInst        *goInstance
-	async         bool
-	raw, deferred bool
-	base, index   *expr
-	kind          string
-	names         []string
-	mutable, safe bool
-	atom          string
-	args          []*expr
-	left, right   *expr
-	pos           scanner.Position
-	namePos       scanner.Position
-	typ           Type
-	goAdapter     *goAdapter
-	attempt       bool
-	handler       string
-	recovery      []statement
+	// Free calls are resolved by the type checker before lowering.
+	target              *function
+	instance            bindings
+	localDecl           scanner.Position
+	bindingPos          []scanner.Position
+	atomPos, handlerPos scanner.Position
+	shorthand           bool
+	parts               []stringPart
+	arms                []matchArm
+	types               []Type
+	goInst              *goInstance
+	async               bool
+	raw, deferred       bool
+	base, index         *expr
+	kind                string
+	names               []string
+	mutable, safe       bool
+	atom                string
+	args                []*expr
+	left, right         *expr
+	pos                 scanner.Position
+	namePos             scanner.Position
+	typ                 Type
+	goAdapter           *goAdapter
+	attempt             bool
+	handler             string
+	recovery            []statement
 }
 
 const maxParseDepth = 256
@@ -100,6 +111,7 @@ func (p *parser) enter() {
 func (p *parser) leave() { p.depth-- }
 
 type parser struct {
+	mapPos    func(scanner.Position) scanner.Position
 	depth     int
 	stopArrow bool
 	source    string
@@ -155,6 +167,7 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 		spec := importSpec{path: p.word, local: local}
 		p.next()
 		if p.take("as") {
+			spec.aliasPos = p.pos
 			if p.take("_") {
 				spec.alias = "_"
 			} else {
@@ -244,6 +257,9 @@ func (p *parser) next() {
 	p.tok = p.s.Scan()
 	p.word = p.s.TokenText()
 	p.pos = p.s.Position
+	if p.mapPos != nil {
+		p.pos = p.mapPos(p.pos)
+	}
 	switch p.word {
 	case "?", "+", "=", "!", "<", ">", "-", "&", "|":
 		pair := p.word + string(p.s.Peek())
@@ -347,6 +363,7 @@ func (p *parser) typeName() Type {
 func (p *parser) signature(public bool, owner string) *function {
 	f := &function{pos: p.pos, public: public, owner: owner}
 	p.need("fn")
+	f.namePos = p.pos
 	f.name = p.ident()
 	f.generic = p.typeParams()
 	if len(f.generic) > 0 && (owner != "" || f.name == "main") {
@@ -354,8 +371,8 @@ func (p *parser) signature(public bool, owner string) *function {
 	}
 	p.need("(")
 	for !p.take(")") {
-		pos := p.pos
 		mut := p.take("mut")
+		pos := p.pos
 		name := p.ident()
 		p.need(":")
 		f.params = append(f.params, param{name: name, typ: p.typeName(), mutable: mut, pos: pos})
@@ -421,7 +438,7 @@ func (p *parser) block() []statement {
 		case p.take("for"):
 			st.kind = "for"
 			st.mutable = p.take("mut")
-			st.names = p.bindings()
+			st.names, st.bindingPos = p.bindings()
 			p.need("in")
 			st.value = p.expression(0)
 			if p.take(".") {
@@ -456,7 +473,7 @@ func (p *parser) block() []statement {
 			if p.word != "(" {
 				st.namePos = p.pos
 			}
-			st.names = p.bindings()
+			st.names, st.bindingPos = p.bindings()
 			st.name = st.names[0]
 			if p.take(":") {
 				st.typ = p.typeName()
@@ -484,7 +501,7 @@ func (p *parser) block() []statement {
 			st.kind = "receive"
 		}
 		raw := st.kind == "let" && p.take("raw")
-		start := p.pos.Offset
+		start := p.s.Position.Offset
 		st.value = p.expression(0)
 		if raw {
 			if len(st.names) < 2 {
@@ -493,7 +510,7 @@ func (p *parser) block() []statement {
 			st.value.raw = true
 		}
 		if st.kind == "assert" {
-			st.name = strings.TrimSpace(p.source[start:p.pos.Offset])
+			st.name = strings.TrimSpace(p.source[start:p.s.Position.Offset])
 		}
 		if st.kind == "expr" && p.take("<-") {
 			st.kind = "send"
@@ -518,16 +535,21 @@ func (p *parser) block() []statement {
 
 var precedence = map[string]int{"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 3, "<=": 3, ">": 3, ">=": 3, "+": 4, "-": 4, "*": 5, "/": 5, "%": 5}
 
-func (p *parser) bindings() []string {
-	if !p.take("(") {
-		return []string{p.ident()}
-	}
-	names := []string{p.ident()}
-	for p.take(",") {
+func (p *parser) bindings() ([]string, []scanner.Position) {
+	group := p.take("(")
+	var names []string
+	var positions []scanner.Position
+	for {
+		positions = append(positions, p.pos)
 		names = append(names, p.ident())
+		if !group || !p.take(",") {
+			break
+		}
 	}
-	p.need(")")
-	return names
+	if group {
+		p.need(")")
+	}
+	return names, positions
 }
 
 func (p *parser) items(end string) []*expr {
@@ -550,7 +572,7 @@ func (p *parser) expression(min int) *expr {
 	defer p.leave()
 	pos := p.pos
 	attempt := p.take("try")
-	e := &expr{pos: pos, atom: p.word}
+	e := &expr{pos: pos, atom: p.word, atomPos: p.pos}
 	switch p.tok {
 	case scanner.Int, scanner.String:
 		p.next()
@@ -563,13 +585,14 @@ func (p *parser) expression(min int) *expr {
 			e.right = p.expression(0)
 			return e
 		}
-		start := p.pos.Offset
+		start := p.s.Position.Offset
 		e.atom = p.ident()
 		if p.genericCall(start + len(e.atom)) {
 			e.types = p.typeArgs()
 		}
 		if !p.stopArrow && p.take("=>") {
 			e.kind = "lambda"
+			e.bindingPos = []scanner.Position{e.atomPos}
 			e.right = p.expression(0)
 			return e
 		}
@@ -602,12 +625,14 @@ func (p *parser) expression(min int) *expr {
 		}
 		e = p.expression(0)
 		names := []string{e.atom}
+		positions := []scanner.Position{e.atomPos}
 		for p.take(",") {
+			positions = append(positions, p.pos)
 			names = append(names, p.ident())
 		}
 		p.need(")")
 		if !p.stopArrow && p.take("=>") {
-			return &expr{pos: pos, kind: "lambda", names: names, atom: names[0], right: p.expression(0)}
+			return &expr{pos: pos, kind: "lambda", names: names, bindingPos: positions, atom: names[0], right: p.expression(0)}
 		}
 		if len(names) > 1 {
 			fail(pos, "expected lambda")
@@ -653,7 +678,7 @@ func (p *parser) expression(min int) *expr {
 		safe := p.word == "?."
 		p.next()
 		namePos := p.pos
-		start := namePos.Offset
+		start := p.s.Position.Offset
 		name := p.word
 		if name == "map" {
 			p.next()
@@ -688,6 +713,7 @@ func (p *parser) expression(min int) *expr {
 		}
 		e.attempt = true
 		if p.take("catch") {
+			e.handlerPos = p.pos
 			e.handler = p.ident()
 			e.recovery = p.block()
 		}
@@ -708,7 +734,8 @@ func (p *parser) expression(min int) *expr {
 func (p *parser) recordLiteral(e *expr) {
 	e.kind = "record"
 	for !p.take("}") {
-		v := &expr{pos: p.pos, atom: p.ident()}
+		pos := p.pos
+		v := &expr{pos: pos, atomPos: pos, atom: p.ident(), shorthand: true}
 		e.names = append(e.names, v.atom)
 		if p.take(":") {
 			v = p.expression(0)

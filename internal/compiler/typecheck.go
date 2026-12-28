@@ -6,7 +6,6 @@ import (
 	"go/types"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"text/scanner"
 	"unicode"
@@ -1161,50 +1160,12 @@ func (tc *typeChecker) contextualBasic(want, fallback Type, kind string) Type {
 }
 
 func (tc *typeChecker) interpolationExpr(e *expr, scope *typedScope) Type {
-	text, err := strconv.Unquote(e.atom)
-	if err != nil {
-		return typeBasic("string")
-	}
-	for {
-		_, rest, found := strings.Cut(text, "${")
-		if !found {
-			break
+	for _, part := range e.stringParts() {
+		if part.value != nil && isVoidType(tc.expr(part.value, scope, Type{})) {
+			tc.diags.reportCode(e.pos, "E0103", "expression has no value")
 		}
-		code, tail, ok := strings.Cut(rest, "}")
-		if !ok {
-			break
-		}
-		if x := parseEmbeddedExpr(code, e.pos); x != nil {
-			actual := tc.expr(x, scope, Type{})
-			if isVoidType(actual) {
-				tc.diags.reportCode(e.pos, "E0103", "expression has no value")
-			}
-		}
-		text = tail
 	}
 	return typeBasic("string")
-}
-
-func parseEmbeddedExpr(code string, pos scanner.Position) (out *expr) {
-	defer func() {
-		if recover() != nil {
-			out = nil
-		}
-	}()
-	p := new(parser)
-	p.source = code
-	p.s.Init(strings.NewReader(code))
-	p.s.Mode &^= scanner.ScanFloats
-	p.s.Mode |= scanner.ScanInts
-	p.s.Filename = pos.Filename
-	p.s.Error = func(*scanner.Scanner, string) { panic("scan") }
-	p.next()
-	x := p.expression(0)
-	if p.tok != scanner.EOF {
-		return nil
-	}
-	x.pos = pos
-	return x
 }
 
 func (tc *typeChecker) enumExpr(e *expr, scope *typedScope, d *enumeration) Type {
@@ -1889,6 +1850,7 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 	if e.base == nil {
 		if b, ok := scope.lookup(e.atom); ok {
 			if params, result, ok := b.typ.Func(); ok {
+				tc.c.use(e.atom, LocalSymbol, e.localDecl, e.atomPos, false, false)
 				return tc.callFunctionValue(e, scope, params, result)
 			}
 		}
@@ -1962,6 +1924,14 @@ func (tc *typeChecker) callFunctionValue(e *expr, scope *typedScope, params []Ty
 }
 
 func (tc *typeChecker) callGofaFree(e *expr, scope *typedScope, f *function) Type {
+	if e.target == nil {
+		pos := e.atomPos
+		if e.base != nil {
+			pos = e.namePos
+		}
+		tc.c.use(e.atom, FunctionSymbol, f.namePos, pos, f.public, false)
+	}
+	e.target = f
 	if f.owner == "" && len(f.generic) > 0 {
 		return tc.callGeneric(e, scope, f)
 	}
@@ -2075,6 +2045,7 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 	for _, p := range f.params {
 		tc.validateTypeSeen(b.apply(p.typ), e.pos, validated)
 	}
+	e.instance = b
 	result := b.apply(f.result)
 	tc.validateTypeSeen(result, e.pos, validated)
 	return tc.finishCall(e, scope, result, f.throws, f.name)

@@ -127,7 +127,9 @@ async function start(context) {
         client.send('textDocument/didChange',{textDocument:document(d),contentChanges:[{text:d.getText()}]});
     }
     function call(method,d,position,extra={},token) {
-        flush(d);
+        if (['definition','references','prepareRename','rename'].includes(method)) {
+            for (const pending of timers.keys()) flush(pending);
+        } else flush(d);
         return client.request('textDocument/'+method,{textDocument:document(d),position,...extra},token);
     }
     const w = vscode.workspace, l = vscode.languages;
@@ -184,7 +186,11 @@ async function start(context) {
         l.registerRenameProvider(selector,{
             async prepareRename(d,p){const r=await call('prepareRename',d,p);return r?range(r):undefined;},
             async provideRenameEdits(d,p,newName){
+                const versions=new Map(w.textDocuments.filter(accepts).map(doc=>[doc,doc.version]));
                 const edits=await call('rename',d,p,{newName});
+                for (const [doc,version] of versions) {
+                    if (doc.isClosed || doc.version!==version) throw new Error('Gofa documents changed during rename. Please retry.');
+                }
                 if (!edits) return;
                 const result=new vscode.WorkspaceEdit();
                 for(const [u,changes] of Object.entries(edits.changes)){

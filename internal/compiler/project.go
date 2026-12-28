@@ -10,6 +10,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/scanner"
@@ -148,11 +149,25 @@ func (p *Project) Load(rel string) error {
 	if err != nil {
 		return err
 	}
+	// Include new, unsaved editor documents in the same deterministic order.
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".gofa") {
+			names = append(names, entry.Name())
+		}
+	}
+	for path := range p.Overlay {
+		if filepath.Dir(path) == dir && strings.HasSuffix(path, ".gofa") {
+			names = append(names, filepath.Base(path))
+		}
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
 	if p.tests && p.probe == nil {
 		// Check production independently, including transitive local imports.
 		// Test-only packages have no production entry point to validate.
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".gofa") || strings.HasSuffix(entry.Name(), "_test.gofa") {
+		for _, name := range names {
+			if strings.HasSuffix(name, "_test.gofa") {
 				continue
 			}
 			if p.production == nil {
@@ -178,11 +193,7 @@ func (p *Project) Load(rel string) error {
 	all := program{interfaces: map[string][]*function{}, interfacePos: map[string]scanner.Position{}, publicInterfaces: map[string]bool{}}
 	files := 0
 	var deps []string
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".gofa") {
-			continue
-		}
+	for _, name := range names {
 		test := strings.HasSuffix(name, "_test.gofa")
 		if test && !p.tests {
 			continue

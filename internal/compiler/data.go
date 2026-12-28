@@ -6,7 +6,6 @@ import (
 	"maps"
 	"strconv"
 	"strings"
-	"text/scanner"
 	"unicode"
 	"unicode/utf8"
 )
@@ -250,37 +249,14 @@ func (g *lowerer) coalesce(e *expr, v value) value {
 	return value{irIdent(t), typ}
 }
 func (g *lowerer) interpolate(e *expr) value {
-	text, err := strconv.Unquote(e.atom)
-	if err != nil {
-		fail(e.pos, "invalid string")
-	}
 	parts := operands{g: g}
-	for {
-		literal, rest, found := strings.Cut(text, "${")
-		if literal != "" {
-			parts.add(irLit{strconv.Quote(literal)})
+	for _, part := range e.stringParts() {
+		if part.value == nil {
+			parts.add(irLit{strconv.Quote(part.literal)})
+		} else {
+			v := g.eval(part.value)
+			parts.add(irCallNamed("__gofaFmt.Sprint", v.code))
 		}
-		if !found {
-			break
-		}
-		code, tail, ok := strings.Cut(rest, "}")
-		if !ok {
-			fail(e.pos, "unterminated interpolation")
-		}
-		p := new(parser)
-		p.source = code
-		p.s.Init(strings.NewReader(code))
-		p.s.Filename = e.pos.Filename
-		p.s.Error = func(_ *scanner.Scanner, msg string) { fail(e.pos, "%s", msg) }
-		p.next()
-		x := p.expression(0)
-		if p.tok != scanner.EOF {
-			fail(e.pos, "invalid interpolation")
-		}
-		x.pos = e.pos
-		v := g.eval(x)
-		parts.add(irCallNamed("__gofaFmt.Sprint", v.code))
-		text = tail
 	}
 	g.imports["fmt"] = "__gofaFmt"
 	return value{irConcat{parts: parts.values}, typeBasic("string")}

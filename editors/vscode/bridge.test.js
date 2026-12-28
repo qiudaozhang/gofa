@@ -12,7 +12,7 @@ let text='fn main() {\nprintln(broken())\n}\n';
 fs.writeFileSync(file,text);
 const doc={languageId:'gofa',version:1,uri:{scheme:'file',toString:()=>pathToFileURL(file).href},getText:()=>text};
 const providers={};
-let diagnostics,change,notify,close,disposed=false;
+let diagnostics,change,notify,open,close,disposed=false;
 fs.mkdirSync(path.join(dir,'lib'));
 fs.writeFileSync(path.join(dir,'go.work'),'go 1.23\nuse (\n .\n ./lib\n)\n');
 fs.writeFileSync(path.join(dir,'go.mod'),'module example.org/app\ngo 1.23\n');
@@ -31,7 +31,7 @@ const vscode={
         isTrusted:true,textDocuments:[doc],
         getConfiguration:()=>({get:()=>exe}),
         onDidChangeTextDocument:f=>{change=f},
-        onDidOpenTextDocument(){},onDidSaveTextDocument(){},onDidCloseTextDocument(f){close=f},
+        onDidOpenTextDocument(f){open=f},onDidSaveTextDocument(){},onDidCloseTextDocument(f){close=f},
         createFileSystemWatcher(pattern){
             assert.equal(fs.realpathSync(pattern.root),fs.realpathSync(dir));
             return {onDidChange(f){notify=f},onDidCreate(){},onDidDelete(){},dispose(){disposed=true}};
@@ -41,6 +41,10 @@ const vscode={
     languages:new Proxy({createDiagnosticCollection:()=>({set:(_,list)=>diagnostics=list,delete(){}})},{
         get(target,key){return target[key] || ((_,p)=>{providers[key]=p})}
     }),
+    Uri:{parse:u=>u},WorkspaceEdit:class {
+        changes=[];
+        replace(uri,range,text){this.changes.push({uri,range,text})}
+    },
     RelativePattern:class{constructor(root){this.root=root}},Range:class{},Diagnostic:class{constructor(_,message){this.message=message}},
     DiagnosticSeverity:{Error:0},TextEdit:{replace:(_,s)=>s},CompletionItem:class{constructor(label){this.label=label}}
 };
@@ -72,9 +76,26 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     fs.writeFileSync(dep,'package lib\nfunc Value() int { return 1 }\n');
     notify(pathToFileURL(dep));
     await until(()=>diagnostics.length===0);
+    const otherFile=path.join(dir,'other.gofa');
+    const other={...doc,uri:{scheme:'file',toString:()=>pathToFileURL(otherFile).href},getText:()=> 'fn value() -> int => 1'};
+    vscode.workspace.textDocuments.push(other);
+    open(other);
+    other.version++;
+    text='fn main(){println(value())}';
+    doc.version++;change({document:doc});
+    change({document:other});
+    const rename=()=>providers.registerRenameProvider.provideRenameEdits(doc,{line:0,character:19},'answer');
+    const edits=await rename();
+    assert.equal(edits.changes.length,2);
+    assert.ok(edits.changes.some(c=>c.uri===other.uri.toString() && c.text==='answer'));
+    const stale=rename();
+    other.version++;
+    await assert.rejects(stale,/changed during rename/);
+    close(other);
+    vscode.workspace.textDocuments.pop();
     close(doc);
     await until(()=>disposed);
-    console.log('LSP client: overlays, dependency refresh, watcher disposal and formatting passed');
+    console.log('LSP client: overlays, rename, dependency refresh, watcher disposal and formatting passed');
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
     for(const item of subscriptions)item?.dispose?.();
     fs.rmSync(dir,{recursive:true,force:true});

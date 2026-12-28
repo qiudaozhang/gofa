@@ -36,35 +36,12 @@ func (f *function) constraint(typ Type) Type {
 }
 
 func (g *lowerer) genericArgs(e *expr, f *function, sig *signature) []irExpr {
-	if len(e.args) != len(f.params) {
-		fail(e.pos, "expected %d arguments for %s", len(f.params), f.name)
-	}
-	if len(e.types) != 0 && len(e.types) != len(f.generic) {
-		fail(e.pos, "wrong type argument count for %s", f.name)
-	}
-	bind := bindings{}
-	for i, t := range f.generic {
-		if i < len(e.types) {
-			bind[t.name] = e.types[i]
-		} else {
-			bind[t.name] = Type{}
-		}
-	}
+	// Inference and constraint checks have already run in callGeneric.
+	bind := e.instance
 	o := operands{g: g}
 	for i, a := range e.args {
 		p := f.params[i]
-		if p.mutable != a.mutable {
-			fail(a.pos, "mut argument must match mut parameter")
-		}
-		want := bind.apply(p.typ)
-		for name, actual := range bind {
-			if actual.IsZero() && want.ContainsName(name) {
-				want = Type{}
-				break
-			}
-		}
-		v := g.expected(a, want)
-		bind.infer(p.typ, v.typ)
+		v := g.expected(a, bind.apply(p.typ))
 		if a.mutable {
 			g.requireMutable(a)
 			v.code = irUnary{op: "&", x: v.code}
@@ -73,9 +50,6 @@ func (g *lowerer) genericArgs(e *expr, f *function, sig *signature) []irExpr {
 	}
 	var concrete []string
 	for _, t := range f.generic {
-		if bind[t.name].IsZero() {
-			fail(e.pos, "cannot infer %s; provide explicit type arguments", t.name)
-		}
 		concrete = append(concrete, bind[t.name].String())
 	}
 	sig.name += "[" + strings.Join(concrete, ",") + "]"
@@ -177,7 +151,8 @@ func (p *parser) typeParams() []param {
 	var out []param
 	seen := map[string]bool{}
 	for {
-		t := param{name: p.ident(), typ: typeBasic("any"), pos: p.pos}
+		pos := p.pos
+		t := param{pos: pos, name: p.ident(), typ: typeBasic("any")}
 		if seen[t.name] {
 			fail(p.pos, "duplicate type parameter %s", t.name)
 		}

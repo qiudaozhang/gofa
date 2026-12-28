@@ -8,37 +8,31 @@ import (
 
 type localScope struct {
 	parent *localScope
-	names  map[string]bool
+	names  map[string]scanner.Position
 }
 
 func newScope(parent *localScope) *localScope {
-	return &localScope{parent: parent, names: map[string]bool{}}
+	return &localScope{parent: parent, names: map[string]scanner.Position{}}
 }
 
-func (s *localScope) has(name string) bool {
+func (s *localScope) lookup(name string) (scanner.Position, bool) {
 	for cur := s; cur != nil; cur = cur.parent {
-		if cur.names[name] {
-			return true
+		if pos, ok := cur.names[name]; ok {
+			return pos, true
 		}
 	}
-	return false
+	return scanner.Position{}, false
 }
-
-func (s *localScope) declare(name string) bool {
-	if s.names[name] {
-		return false
-	}
-	s.names[name] = true
-	return true
-}
+func (s *localScope) has(name string) bool { _, ok := s.lookup(name); return ok }
 
 // validator resolves local names and top-level references before code
 // generation. It recovers after each problem to report as many errors as
 // possible in one pass.
 type validator struct {
-	c        *compiler
-	diags    collector
-	generics map[string]Type
+	c         *compiler
+	diags     collector
+	generics  map[string]Type
+	typeSites map[string]scanner.Position
 }
 
 var builtinFunctions = map[string]bool{
@@ -60,15 +54,19 @@ func (v *validator) declare(scope *localScope, name string, pos scanner.Position
 	if name == "" || name == "_" {
 		return
 	}
-	if !scope.declare(name) {
+	if _, exists := scope.names[name]; exists {
 		v.diags.reportCode(pos, "E0104", "duplicate declaration of %s", name)
+		return
 	}
+	scope.names[name] = pos
+	v.c.use(name, LocalSymbol, pos, pos, false, false)
 }
 
 func (v *validator) function(f *function) {
 	scope := newScope(nil)
+	v.signatureBindings(f)
 	if f.owner != "" {
-		v.declare(scope, "self", f.pos)
+		scope.names["self"] = scanner.Position{} // implicit receiver has no source token
 	}
 	for _, p := range f.params {
 		v.declare(scope, p.name, p.pos)
@@ -95,16 +93,17 @@ func (v *validator) block(body []statement, scope *localScope) {
 		switch s.kind {
 		case "let":
 			if !s.typ.IsZero() {
+				v.typeReferences(s.typ)
 				v.checkType(s.typ, s.pos, v.generics)
 			}
 			v.expr(s.value, scope)
-			for _, name := range s.names {
-				v.declare(scope, name, s.pos)
+			for i, name := range s.names {
+				v.declare(scope, name, s.bindingPos[i])
 			}
 		case "receive":
 			v.expr(s.value, scope)
-			for _, name := range s.names {
-				v.declare(scope, name, s.pos)
+			for i, name := range s.names {
+				v.declare(scope, name, s.bindingPos[i])
 			}
 		case "assign":
 			v.expr(s.value, scope)
@@ -118,8 +117,8 @@ func (v *validator) block(body []statement, scope *localScope) {
 				switch arm.kind {
 				case "receive":
 					v.expr(arm.value, scope)
-					for _, name := range arm.names {
-						v.declare(child, name, arm.pos)
+					for i, name := range arm.names {
+						v.declare(child, name, arm.bindingPos[i])
 					}
 				case "send":
 					v.expr(arm.target, scope)
@@ -133,15 +132,15 @@ func (v *validator) block(body []statement, scope *localScope) {
 				v.expr(s.target, scope)
 			}
 			child := newScope(scope)
-			for _, name := range s.names {
-				v.declare(child, name, s.pos)
+			for i, name := range s.names {
+				v.declare(child, name, s.bindingPos[i])
 			}
 			v.block(s.body, child)
 		case "if":
 			v.expr(s.value, scope)
 			yes := newScope(scope)
 			if s.name != "" {
-				v.declare(yes, s.name, s.pos)
+				v.declare(yes, s.name, s.namePos)
 			}
 			v.block(s.body, yes)
 			if s.other != nil {
@@ -161,9 +160,13 @@ func (v *validator) expr(e *expr, scope *localScope) {
 	if e == nil {
 		return
 	}
+	v.expressionBindings(e, scope)
 	// Enum constants and constructors share the shape of qualified selectors
 	// and calls, including imported pkg.Enum.Variant forms.
 	if _, ok := v.c.enumConstructor(e); ok {
+		if pkg := e.base.base; pkg != nil {
+			v.aliasUse(pkg.atom, pkg.atomPos)
+		}
 		for _, a := range e.args {
 			v.expr(a, scope)
 		}
@@ -190,8 +193,8 @@ func (v *validator) expr(e *expr, scope *localScope) {
 			if len(names) == 0 && e.atom != "" {
 				names = []string{e.atom}
 			}
-			for _, name := range names {
-				v.declare(child, name, e.pos)
+			for i, name := range names {
+				v.declare(child, name, e.bindingPos[i])
 			}
 			v.expr(e.right, child)
 		case "slice":
@@ -224,6 +227,11 @@ func (v *validator) expr(e *expr, scope *localScope) {
 		return
 	}
 	if v.isLiteral(e.atom) {
+		if strings.HasPrefix(e.atom, "\"") && strings.Contains(e.atom, "${") {
+			for _, part := range e.stringParts() {
+				v.expr(part.value, scope)
+			}
+		}
 		return
 	}
 	if scope.has(e.atom) || v.c.syms.lookupFunction(e.atom) != nil {
@@ -235,9 +243,20 @@ func (v *validator) expr(e *expr, scope *localScope) {
 func (v *validator) matchExpr(e *expr, scope *localScope) {
 	v.expr(e.base, scope)
 	for _, arm := range e.arms {
+		if alias, _, ok := strings.Cut(arm.owner, "."); ok {
+			v.aliasUse(alias, arm.pos)
+		}
+		// Leave malformed patterns to the type checker. Their missing
+		// bindings would otherwise obscure the primary pattern diagnostic.
+		if d := v.c.syms.lookupEnum(arm.owner); d != nil {
+			variant := d.find(arm.variant)
+			if variant.tag == 0 || len(variant.fields) != len(arm.names) {
+				continue
+			}
+		}
 		child := newScope(scope)
-		for _, name := range arm.names {
-			v.declare(child, name, arm.pos)
+		for i, name := range arm.names {
+			v.declare(child, name, arm.bindingPos[i])
 		}
 		if arm.binding != "" && arm.binding != "_" {
 			v.declare(child, arm.binding, arm.pos)
@@ -275,7 +294,7 @@ func (v *validator) call(e *expr, scope *localScope) {
 	}
 	if e.handler != "" {
 		child := newScope(scope)
-		v.declare(child, e.handler, e.pos)
+		v.declare(child, e.handler, e.handlerPos)
 		v.block(e.recovery, child)
 	}
 }

@@ -2,7 +2,7 @@ package lsp
 
 import (
 	"fmt"
-	"go/token"
+
 	"gofa/internal/compiler"
 	"os"
 	"path/filepath"
@@ -29,21 +29,22 @@ type symbol struct {
 func (d symbol) location() object { return object{"uri": uriOf(d.path), "range": d.loc} }
 
 type source struct {
-	invalid   bool
-	goImports map[string]string
-	file      string
-	words     []word
-	defs      []symbol
-	imports   map[string]string
+	text         string
+	goImports    map[string]string
+	file         string
+	words        []word
+	defs         []symbol
+	imports      map[string]string
+	dependencies []string
 }
 
 var kinds = map[string]int{"fn": 12, "struct": 23, "interface": 11, "enum": 10, "let": 13, "var": 13}
 
 func scan(file, text, root string) *source {
-	src := &source{goImports: map[string]string{}, file: file, imports: map[string]string{}}
+	src := &source{text: text, goImports: map[string]string{}, file: file, imports: map[string]string{}}
 	var l scanner.Scanner
 	l.Init(strings.NewReader(text))
-	l.Error = func(*scanner.Scanner, string) { src.invalid = true }
+	l.Error = func(*scanner.Scanner, string) {}
 	scope := "/"
 	lines := strings.Split(text, "\n")
 	for t := l.Scan(); t != scanner.EOF; t = l.Scan() {
@@ -79,6 +80,7 @@ func scan(file, text, root string) *source {
 					alias = src.words[i+4].text
 				}
 				src.imports[alias] = filepath.Join(root, path)
+				src.dependencies = append(src.dependencies, src.imports[alias])
 			}
 		}
 		if !w.ident || i == 0 {
@@ -200,6 +202,13 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 		}
 		return list, nil
 	}
+	switch method {
+	case "textDocument/rename", "textDocument/prepareRename", "textDocument/definition", "textDocument/references":
+		result, err := s.bindingRequest(method, src, all, p)
+		if result != nil || err != nil || method == "textDocument/rename" || method == "textDocument/prepareRename" {
+			return result, err
+		}
+	}
 	idx := -1
 	last := -1
 	for i, w := range src.words {
@@ -311,105 +320,17 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 		return d.location(), nil
 	case "textDocument/hover":
 		return object{"range": src.words[idx].loc, "contents": object{"kind": "plaintext", "value": d.detail}}, nil
-	case "textDocument/prepareRename", "textDocument/rename", "textDocument/references":
-		if method != "textDocument/references" && (d.kind != 12 || d.scope != "/" || d.text == "main") {
-			return nil, fmt.Errorf("rename is limited to top-level functions")
-		}
-		if d.kind == 12 && d.scope == "/" {
-			newName := ""
-			if method == "textDocument/rename" {
-				newName = p.NewName
-			}
-			if err := checkFunctionReferences(all, d, newName); err != nil {
-				return nil, err
-			}
-		}
-		if method == "textDocument/prepareRename" {
-			return src.words[idx].loc, nil
-		}
-		if method == "textDocument/rename" && (!token.IsIdentifier(p.NewName) || strings.HasPrefix(p.NewName, "__gofa") || strings.Contains(" main true false nil fn pub try throws catch throw match enum mut let test assert raw discard loop _ ", " "+p.NewName+" ")) {
-			return nil, fmt.Errorf("invalid Gofa identifier")
-		}
-		changes := map[string][]object{}
-		for path, f := range all {
-			if method == "textDocument/rename" {
-				for _, other := range f.defs {
-					if other.text == p.NewName && (filepath.Dir(path) == filepath.Dir(d.path) || path == d.path) {
-						return nil, fmt.Errorf("name %s already in use", p.NewName)
+	case "textDocument/references":
+		if d.kind == 10 || d.kind == 11 || d.kind == 23 {
+			for path, f := range all {
+				for i, w := range f.words {
+					if w.ident && w.text == d.text && resolve(all, f, i) == d && (p.Context.IncludeDeclaration || path != d.path || w.offset != d.offset) {
+						list = append(list, object{"uri": uriOf(path), "range": w.loc})
 					}
 				}
 			}
-			for i, w := range f.words {
-				if !w.ident || w.text != d.text || resolve(all, f, i) != d {
-					continue
-				}
-				if method == "textDocument/rename" {
-					changes[uriOf(path)] = append(changes[uriOf(path)], object{"range": w.loc, "newText": p.NewName})
-					continue
-				}
-				if p.Context.IncludeDeclaration || path != d.path || w.offset != d.offset {
-					list = append(list, object{"uri": uriOf(path), "range": w.loc})
-				}
-			}
-		}
-		if method == "textDocument/rename" {
-			return object{"changes": changes}, nil
 		}
 		return list, nil
 	}
 	return nil, unknown
-}
-
-// Until semantic bindings are available, only edit declarations and direct
-// calls. Never offer a partial edit when a token could be a different binding.
-func checkFunctionReferences(all map[string]*source, d *symbol, newName string) error {
-	dir := filepath.Dir(d.path)
-	for path, f := range all {
-		local := filepath.Dir(path) == dir
-		if !local && !d.public {
-			continue
-		}
-		if f.invalid {
-			return fmt.Errorf("ambiguous references in %s: invalid tokens", path)
-		}
-		for i, w := range f.words {
-			if strings.HasPrefix(w.text, "\"") && strings.Contains(w.text, "${") {
-				text, err := strconv.Unquote(w.text)
-				if err != nil || strings.Contains(text, d.text) {
-					return fmt.Errorf("ambiguous interpolation containing %s in %s", d.text, path)
-				}
-			}
-			if !w.ident || path == d.path && w.offset == d.offset {
-				continue
-			}
-			if local && newName != "" && w.text == newName {
-				return fmt.Errorf("name %s already in use in %s", newName, path)
-			}
-			if w.text != d.text {
-				continue
-			}
-			qualified := i >= 2 && f.words[i-1].text == "."
-			if qualified && f.imports[f.words[i-2].text] == dir {
-				alias := f.words[i-2].text
-				for j, tok := range f.words {
-					if tok.text == alias && (j == 0 || f.words[j-1].text != "as") && (j+1 >= len(f.words) || f.words[j+1].text != ".") {
-						return fmt.Errorf("ambiguous package alias %s in %s", alias, path)
-					}
-				}
-			}
-			if qualified && f.imports[f.words[i-2].text] != dir {
-				if d.public && f.imports[f.words[i-2].text] == "" && f.goImports[f.words[i-2].text] == "" {
-					return fmt.Errorf("ambiguous receiver for %s in %s", d.text, path)
-				}
-				continue
-			}
-			if !qualified && !local {
-				continue
-			}
-			if i+1 >= len(f.words) || f.words[i+1].text != "(" || resolve(all, f, i) != d || i > 0 && f.words[i-1].text == "fn" {
-				return fmt.Errorf("ambiguous binding for %s at %s:%d", d.text, path, w.loc.Start.Line+1)
-			}
-		}
-	}
-	return nil
 }

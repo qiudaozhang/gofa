@@ -40,6 +40,7 @@
 | [M9](Engineering-M9.md) | 单方法 Go 接口回调适配 | 顶层函数/函数值/Lambda 适配任意单方法 Go 接口、`throws` 与 `(T, error)` 映射、HTTP `Handler` 适配与诊断 |
 | [M10](Engineering-M10.md) | Go 工作区、vendor 与模块环境 | `go.work` 自动发现与模块校验、工作区 `replace`、模块/工作区 `vendor`、临时模块布局、LSP 清单失效与构建缓存键覆盖 |
 | [M11](Engineering-M11.md) | 编译正确性与文件安全 | 求值顺序、临时目录隔离、依赖缓存、生产代码检查、CLI 诊断、原子格式化 |
+| [M13（进行中）](Engineering-M13.md) | 共享语义信息 | 声明身份、引用范围、安全重命名、调用目标与泛型实例 |
 | [M12](Engineering-M12.md) | 可靠编辑与语言行为基线 | 重命名保护、依赖监听、行为对照、Fuzz、缓存与取消、编辑性能测量 |
 
 ## 编辑器文档
