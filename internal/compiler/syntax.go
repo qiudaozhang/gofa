@@ -18,6 +18,7 @@ type variant struct {
 }
 type matchArm struct {
 	scopeStart, scopeEnd    int
+	nilPattern, somePattern bool
 	resolvedVariant         variant
 	bindingPos              []scanner.Position
 	pos, ownerPos           scanner.Position
@@ -111,6 +112,23 @@ func (p *parser) match(pos scanner.Position) *expr {
 		switch {
 		case p.take("_"):
 			a.binding = "_"
+		case p.word == "nil":
+			p.next()
+			a.nilPattern = true
+		case p.word == "Some":
+			p.next()
+			if p.take("(") {
+				a.somePattern = true
+				a.bindingPos = append(a.bindingPos, p.pos)
+				if p.take("_") {
+					a.names = append(a.names, "_")
+				} else {
+					a.names = append(a.names, p.ident())
+				}
+				p.need(")")
+			} else {
+				a.binding = "Some"
+			}
 		case p.tok == scanner.Int || p.tok == scanner.Float || p.tok == scanner.String || p.word == "true" || p.word == "false":
 			for {
 				if p.tok != scanner.Int && p.tok != scanner.Float && p.tok != scanner.String && p.word != "true" && p.word != "false" {

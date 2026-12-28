@@ -1614,11 +1614,19 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 		return want
 	}
 	var enum *enumeration
+	optional := false
+	var optionalElem Type
 	if !subject.IsZero() {
-		enum = tc.c.syms.lookupEnum(subject.String())
+		if elem, ok := subject.OptionalElem(); ok {
+			optional = true
+			optionalElem = elem
+		} else {
+			enum = tc.c.syms.lookupEnum(subject.String())
+		}
 	}
 	e.enumType = enum
 	seen := map[string]bool{}
+	seenNil, seenSome := false, false
 	exhaustive := false
 	patternError := false
 	result := want
@@ -1661,6 +1669,35 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 					}
 				}
 			}
+		case arm.nilPattern:
+			if !subject.IsZero() && !optional {
+				tc.diags.reportCode(arm.pos, "E0103", "nil pattern requires optional value, got %s", subject)
+				patternError = true
+			} else if optional {
+				if !exhaustive && seenNil {
+					tc.diags.reportCode(arm.pos, "E0103", "unreachable pattern nil")
+				}
+				if !exhaustive && arm.guard == nil {
+					seenNil = true
+				}
+			}
+		case arm.somePattern:
+			if !subject.IsZero() && !optional {
+				tc.diags.reportCode(arm.pos, "E0103", "Some pattern requires optional value, got %s", subject)
+				patternError = true
+			} else if optional {
+				if !exhaustive && seenSome {
+					tc.diags.reportCode(arm.pos, "E0103", "unreachable pattern Some")
+				}
+				if !exhaustive && arm.guard == nil {
+					seenSome = true
+				}
+				for _, name := range arm.names {
+					if name != "_" {
+						child.declare(name, optionalElem, false)
+					}
+				}
+			}
 		case len(arm.literals) > 0:
 			if !subject.IsZero() {
 				for _, lit := range arm.literals {
@@ -1697,18 +1734,26 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 		}
 	}
 	if !exhaustive && !patternError && !subject.IsZero() {
-		if enum == nil {
-			tc.diags.reportCode(e.pos, "E0401", "non-exhaustive match: missing _")
-		} else {
-			var missing []string
+		var missing []string
+		switch {
+		case optional:
+			if !seenNil {
+				missing = append(missing, "nil")
+			}
+			if !seenSome {
+				missing = append(missing, "Some")
+			}
+		case enum != nil:
 			for _, v := range enum.variants {
 				if !seen[v.name] {
 					missing = append(missing, enum.name+"."+v.name)
 				}
 			}
-			if len(missing) > 0 {
-				tc.diags.reportCode(e.pos, "E0401", "non-exhaustive match: missing %s", strings.Join(missing, ", "))
-			}
+		default:
+			tc.diags.reportCode(e.pos, "E0401", "non-exhaustive match: missing _")
+		}
+		if len(missing) > 0 {
+			tc.diags.reportCode(e.pos, "E0401", "non-exhaustive match: missing %s", strings.Join(missing, ", "))
 		}
 	}
 	return result

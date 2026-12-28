@@ -153,3 +153,67 @@ func TestRecordDestructuringDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestOptionalMatchPatternsRuntime(t *testing.T) {
+	src := `fn maybe(ok: bool, value: int) -> int? {
+    if ok {
+        return value
+    }
+    return nil
+}
+
+fn describe(x: int?) -> string {
+    return match x {
+        nil => "none",
+        Some(v) if v > 10 => "big ${v}",
+        Some(v) => "small ${v}",
+    }
+}
+
+fn score(x: int?, bonus: int) -> int {
+    return match x {
+        nil => bonus,
+        Some(v) => v * 2 + bonus,
+    }
+}
+
+fn main() {
+    let a: int? = maybe(true, 5)
+    let b: int? = maybe(false, 0)
+    println(describe(a), describe(b), describe(maybe(true, 12)))
+    println(score(a, 1), score(b, 1))
+    println(match a {
+        Some(_) => "some",
+        nil => "none",
+    })
+    println(match b {
+        Some(v) => v,
+        n => if n == nil { -1 } else { -2 },
+    })
+}
+`
+	bin := compileBinary(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	const want = "small 5 none big 12\n11 1\nsome\n-1\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%v: got %q, want %q", err, out, want)
+	}
+}
+
+func TestOptionalMatchDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`fn main() { let x: int? = 1 let y = match x { nil => 0 } println(y) }`, "missing Some"},
+		{`fn main() { let x: int? = 1 let y = match x { Some(v) => v } println(y) }`, "missing nil"},
+		{`fn main() { let x: int? = 1 let y = match x { nil => 0, nil => 1, Some(v) => v } println(y) }`, "unreachable pattern nil"},
+		{`fn main() { let x: int? = 1 let y = match x { nil => 0, Some(v) => v, Some(w) => w } println(y) }`, "unreachable pattern Some"},
+		{`fn main() { let y = match 1 { nil => 0, Some(v) => v } println(y) }`, "nil pattern requires optional value"},
+		{`fn main() { let y = match 1 { Some(v) => v, _ => 0 } println(y) }`, "Some pattern requires optional value"},
+		{`fn main() { let x: int? = 1 let y = match x { nil if true => 0, Some(v) if v > 0 => v } println(y) }`, "missing nil, Some"},
+		{`fn main() { let x: int? = 1 let y = match x { nil => 0, Some(v) if v => v } println(y) }`, "cannot use int as bool in match guard"},
+	} {
+		msg := compileErrorMessage(t, tc.src)
+		if !strings.Contains(msg, tc.want) {
+			t.Fatalf("%s: got %v, want %q", tc.src, msg, tc.want)
+		}
+	}
+}

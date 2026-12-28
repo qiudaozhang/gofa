@@ -31,3 +31,21 @@ let { value } = Box<int> { value: 41 }
 - [lowering](../internal/compiler/data.go) 只求值右侧一次到临时变量，再读取记录的计划字段并声明绑定；全忽略模式保留对右侧的求值。`var` 解构绑定可修改，修改的是副本字段而非原结构体。
 
 [测试](../internal/compiler/m16_test.go) 覆盖字段重排、别名/忽略绑定、泛型字段替换、可变绑定、右侧只求值一次、类型标注及未知字段/重复字段/非结构体/类型不匹配/不可变绑定诊断。
+
+## 16.3 可选值模式匹配
+
+`match` 现在可直接匹配可选值，采用显式模式 `nil` 与 `Some(binding)`（绑定可写 `_` 忽略）：
+
+```gofa
+let label = match task {
+    nil => "未分配",
+    Some(t) if t.priority > 3 => "紧急 ${t.title}",
+    Some(t) => t.title,
+}
+```
+
+- [解析器](../internal/compiler/syntax.go) 记录 `nil`/`Some` 模式及位置；`Some` 仅在没有成员访问时作为可选模式，仍保留普通绑定和枚举 `Owner.Variant(...)` 模式。
+- [类型检查](../internal/compiler/typecheck.go) 对可选接收者分别跟踪 `nil`/`Some` 覆盖：缺一报告 `E0401: non-exhaustive match: missing ...`；无守卫重复模式报告 `unreachable pattern`；带守卫不贡献覆盖；`Some` 绑定得到内部元素类型；非可选值上的模式报告类型错误；守卫继续要求 `bool`。
+- [lowering](../internal/compiler/enums.go) 对可选匹配只求值一次接收者，用记录的 `ok` 分支和临时结果变量执行首个匹配分支；`Some` 绑定从 `.item` 读取，守卫和分支结果不会重复求值接收者。通配绑定仍保留原可选类型。
+
+[测试](../internal/compiler/m16_test.go) 覆盖可选函数返回值、`Some(_)`、守卫、分支结果、通配绑定与嵌套 `if` 表达式，以及缺分支、重复分支、非可选模式、守卫类型错误。

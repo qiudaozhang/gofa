@@ -107,8 +107,72 @@ func (g *lowerer) enumValue(e *expr) value {
 	}
 	return value{irComposite{typ: d.name, fields: fields}, typeNamed(d.name, nil)}
 }
+func (g *lowerer) matchOptional(e *expr, input value, elem Type, resultType Type) value {
+	opt := g.temp()
+	g.emit(irOne(":=", irIdent(opt), input.code))
+	done := g.temp()
+	g.emit(irOne(":=", irIdent(done), irLit{"false"}))
+	result := g.temp()
+	hasResult := !resultType.IsZero() && !isVoidType(resultType)
+	if hasResult {
+		g.emit(irVar{name: result, typ: resultType.String()})
+	}
+	for _, arm := range e.arms {
+		restore := g.scope()
+		var cond irExpr
+		switch {
+		case arm.nilPattern:
+			cond = irNot(irSel(irIdent(opt), "ok"))
+		case arm.somePattern:
+			cond = irSel(irIdent(opt), "ok")
+		default:
+			cond = irLit{"true"}
+		}
+		body := g.collect(func() {
+			if arm.somePattern {
+				for _, name := range arm.names {
+					if name != "_" {
+						g.emit(irOne(":=", irIdent(name), irSel(irIdent(opt), "item")))
+						g.bind(name, elem, false)
+					}
+				}
+			} else if arm.binding != "" && arm.binding != "_" {
+				g.emit(irOne(":=", irIdent(arm.binding), irIdent(opt)))
+				g.bind(arm.binding, input.typ, false)
+			}
+			finish := func() {
+				if hasResult {
+					v := g.expected(arm.result, resultType)
+					g.emit(irOne("=", irIdent(result), v.code))
+				} else {
+					g.eval(arm.result)
+				}
+				g.emit(irOne("=", irIdent(done), irLit{"true"}))
+			}
+			if arm.guard != nil {
+				guard := g.eval(arm.guard)
+				guardBody := g.collect(finish)
+				g.emit(irIf{cond: guard.code, body: guardBody})
+			} else {
+				finish()
+			}
+		})
+		restore()
+		g.emit(irIf{cond: irNot(irIdent(done)), body: []irStmt{
+			irIf{cond: cond, body: body},
+		}})
+	}
+	if hasResult {
+		return value{code: irIdent(result), typ: resultType}
+	}
+	return value{typ: resultType}
+}
+
 func (g *lowerer) matchValue(e *expr, expected Type) value {
 	input := g.eval(e.base)
+	if elem, ok := input.typ.OptionalElem(); ok {
+		return g.matchOptional(e, input, elem, e.typ)
+	}
 	d := e.enumType
 	if len(e.arms) == 0 {
 		fail(e.pos, "empty match")
