@@ -78,6 +78,8 @@ type expr struct {
 	call                *callResolution
 	localDecl           scanner.Position
 	bindingPos          []scanner.Position
+	fieldPos            []scanner.Position
+	fieldLabeled        []bool
 	atomPos, handlerPos scanner.Position
 	shorthand           bool
 	parts               []stringPart
@@ -327,7 +329,9 @@ func (p *parser) typeName() Type {
 		return typ
 	}
 	name := p.ident()
+	memberPos := scanner.Position{}
 	if p.take(".") {
+		memberPos = p.pos
 		name += "." + p.ident()
 	}
 	var typ Type
@@ -356,6 +360,9 @@ func (p *parser) typeName() Type {
 		}
 	}
 	typ.pos = start
+	if memberPos.IsValid() {
+		typ.memberPos = memberPos
+	}
 	if p.take("?") {
 		typ = typeOptional(typ)
 		typ.pos = start
@@ -739,7 +746,10 @@ func (p *parser) recordLiteral(e *expr) {
 		pos := p.pos
 		v := &expr{pos: pos, atomPos: pos, atom: p.ident(), shorthand: true}
 		e.names = append(e.names, v.atom)
-		if p.take(":") {
+		e.fieldPos = append(e.fieldPos, pos)
+		labeled := p.take(":")
+		e.fieldLabeled = append(e.fieldLabeled, labeled)
+		if labeled {
 			v = p.expression(0)
 		}
 		e.args = append(e.args, v)

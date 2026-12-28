@@ -4,6 +4,7 @@ import (
 	"go/types"
 	"maps"
 	"slices"
+	"text/scanner"
 )
 
 // compiledPackage is the completed result of compiling one Gofa package. It
@@ -21,6 +22,7 @@ type compiledPackage struct {
 	// interfaceMethods carries the public interface method signatures of a
 	// compiled package so importers can type-check calls and constraints.
 	interfaceMethods map[string][]*function
+	interfacePos     map[string]scanner.Position
 	// typeInfo records inferred expression types for editor hover queries.
 	typeInfo map[string][]typedSpan
 	uses     []SymbolUse
@@ -30,10 +32,12 @@ type compiledPackage struct {
 // functions, methods and interface methods live in funcs keyed by key();
 // structs, enums and interfaces are indexed separately.
 type packageSymbols struct {
-	funcs      map[string]*function
-	records    map[string]*record
-	enums      map[string]*enumeration
-	interfaces map[string][]*function
+	funcs           map[string]*function
+	records         map[string]*record
+	enums           map[string]*enumeration
+	interfaces      map[string][]*function
+	interfacePos    map[string]scanner.Position
+	interfacePublic map[string]bool
 }
 
 // collectSymbols validates and indexes all declarations in a package before
@@ -41,10 +45,12 @@ type packageSymbols struct {
 // being discovered as a side effect of emitting Go code.
 func collectSymbols(prog program) (*packageSymbols, error) {
 	s := &packageSymbols{
-		funcs:      map[string]*function{},
-		records:    map[string]*record{},
-		enums:      map[string]*enumeration{},
-		interfaces: map[string][]*function{},
+		funcs:           map[string]*function{},
+		records:         map[string]*record{},
+		enums:           map[string]*enumeration{},
+		interfaces:      map[string][]*function{},
+		interfacePos:    map[string]scanner.Position{},
+		interfacePublic: map[string]bool{},
 	}
 	var diags collector
 	for _, d := range prog.enums {
@@ -76,6 +82,8 @@ func collectSymbols(prog program) (*packageSymbols, error) {
 	ifaceNames := slices.Sorted(maps.Keys(prog.interfaces))
 	for _, name := range ifaceNames {
 		s.interfaces[name] = prog.interfaces[name]
+		s.interfacePos[name] = prog.interfacePos[name]
+		s.interfacePublic[name] = prog.publicInterfaces[name]
 	}
 	packageNames := map[string]bool{}
 	for name := range s.enums {
@@ -205,6 +213,10 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage)
 			copied = append(copied, &cp)
 		}
 		s.interfaces[aliasName] = copied
+		if pos, ok := exports.interfacePos[name]; ok {
+			s.interfacePos[aliasName] = pos
+		}
+		s.interfacePublic[aliasName] = true
 	}
 }
 

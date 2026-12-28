@@ -18,14 +18,16 @@ type variant struct {
 }
 type matchArm struct {
 	bindingPos              []scanner.Position
-	pos                     scanner.Position
+	pos, ownerPos           scanner.Position
 	owner, variant, binding string
 	names, literals         []string
 	guard, result           *expr
 }
 
 func (p *parser) enumeration(public bool) *enumeration {
-	d := &enumeration{pos: p.pos, name: p.ident(), public: public}
+	pos := p.pos
+	name := p.ident()
+	d := &enumeration{pos: pos, name: name, public: public}
 	p.need("{")
 	seen := map[string]bool{}
 	for !p.take("}") {
@@ -119,11 +121,14 @@ func (p *parser) match(pos scanner.Position) *expr {
 				}
 			}
 		default:
+			a.ownerPos = a.pos
 			name := p.ident()
 			if p.take(".") {
+				secondPos := p.pos
 				second := p.ident()
 				if p.take(".") {
 					a.owner = name + "." + second
+					a.ownerPos = secondPos
 					a.variant = p.ident()
 				} else {
 					a.owner = name

@@ -21,6 +21,9 @@ const (
 	LocalSymbol
 	ImportSymbol
 	TypeParameterSymbol
+	MethodSymbol
+	FieldSymbol
+	TypeSymbol
 )
 
 // SymbolUse includes declarations, for which Site == Declaration.
@@ -50,8 +53,12 @@ func (v *validator) typeBindings(params []param) {
 }
 
 func (v *validator) signatureBindings(f *function) {
-	if f.owner == "" && f.test == "" {
-		v.c.use(f.name, FunctionSymbol, f.namePos, f.namePos, f.public, false)
+	if f.test == "" {
+		kind := FunctionSymbol
+		if f.owner != "" {
+			kind = MethodSymbol
+		}
+		v.c.use(f.name, kind, f.namePos, f.namePos, f.public, false)
 	}
 	v.typeBindings(f.generic)
 	if r := v.c.syms.lookupRecord(f.owner); r != nil {
@@ -65,9 +72,39 @@ func (v *validator) signatureBindings(f *function) {
 	v.typeReferences(f.result)
 }
 
+func simpleTypeName(name string) string {
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		return name[i+1:]
+	}
+	return name
+}
+
+func (v *validator) typeBinding(name string, site scanner.Position) {
+	if !site.IsValid() {
+		return
+	}
+	if rec := v.c.syms.lookupRecord(name); rec != nil && rec.pos.IsValid() {
+		v.c.use(simpleTypeName(name), TypeSymbol, rec.pos, site, rec.public, false)
+		return
+	}
+	if d := v.c.syms.lookupEnum(name); d != nil && d.pos.IsValid() {
+		v.c.use(simpleTypeName(name), TypeSymbol, d.pos, site, d.public, false)
+		return
+	}
+	if pos, ok := v.c.syms.interfacePos[name]; ok && pos.IsValid() {
+		v.c.use(simpleTypeName(name), TypeSymbol, pos, site, v.c.syms.interfacePublic[name], false)
+	}
+}
+
 func (v *validator) typeReferences(t Type) {
 	if pos, ok := v.typeSites[t.name]; ok {
 		v.c.use(t.name, TypeParameterSymbol, pos, t.pos, false, false)
+	} else {
+		site := t.pos
+		if strings.Contains(t.name, ".") && t.memberPos.IsValid() {
+			site = t.memberPos
+		}
+		v.typeBinding(t.name, site)
 	}
 	if alias, _, ok := strings.Cut(t.name, "."); ok {
 		v.aliasUse(alias, t.pos)

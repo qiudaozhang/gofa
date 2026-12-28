@@ -1391,6 +1391,9 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 			continue
 		}
 		provided[name] = true
+		if i < len(e.fieldLabeled) && e.fieldLabeled[i] && i < len(e.fieldPos) {
+			tc.c.use(f.name, FieldSymbol, f.pos, e.fieldPos[i], f.public, false)
+		}
 		if i >= len(e.args) {
 			continue
 		}
@@ -2559,6 +2562,20 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 	if base.IsZero() || isVoidType(base) {
 		return Type{}
 	}
+	fieldBound := false
+	if rec, _ := tc.c.recordType(base); rec != nil {
+		for _, f := range rec.fields {
+			if f.name == e.atom {
+				site := e.namePos
+				if !site.IsValid() {
+					site = e.pos
+				}
+				tc.c.use(f.name, FieldSymbol, f.pos, site, f.public, false)
+				fieldBound = true
+				break
+			}
+		}
+	}
 	if gt := tc.c.lookupType(base); gt != nil {
 		obj, _, _ := types.LookupFieldOrMethod(gt, true, nil, e.atom)
 		if obj != nil && obj.Exported() {
@@ -2576,6 +2593,13 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 	if rec, b := tc.c.recordType(base); rec != nil {
 		for _, f := range rec.fields {
 			if f.name == e.atom {
+				if !fieldBound {
+					site := e.namePos
+					if !site.IsValid() {
+						site = e.pos
+					}
+					tc.c.use(f.name, FieldSymbol, f.pos, site, f.public, false)
+				}
 				if strings.Contains(rec.name, ".") && !f.public {
 					tc.diags.reportCode(e.pos, "E0103", "private field %s", f.name)
 					return Type{}
@@ -2616,6 +2640,11 @@ func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
 	}
 	if f := tc.c.syms.lookupFunction(owner + "." + e.atom); f != nil {
 		e.target = f
+		site := e.namePos
+		if !site.IsValid() {
+			site = e.pos
+		}
+		tc.c.use(e.atom, MethodSymbol, f.namePos, site, f.public, false)
 		tc.resolveCall(e, callGofaMethod)
 		if len(e.types) > 0 {
 			tc.diags.reportCode(e.pos, "E0103", "not a generic function")

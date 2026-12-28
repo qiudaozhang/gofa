@@ -41,8 +41,10 @@ type Type struct {
 	result *Type
 	dir    chanDir
 	// pos points at the source token where a parsed type was written. It is
-	// only used for diagnostics and is intentionally ignored by String/Equal.
-	pos scanner.Position
+	// only used for diagnostics, bindings and hover and is intentionally
+	// ignored by String/Equal. memberPos is set for qualified type names.
+	pos       scanner.Position
+	memberPos scanner.Position
 }
 
 func typeNamed(name string, args []Type) Type {

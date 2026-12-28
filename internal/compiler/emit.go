@@ -335,10 +335,12 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	}
 	var interfaces []string
 	interfaceMethods := map[string][]*function{}
+	interfacePos := map[string]scanner.Position{}
 	for name, public := range prog.publicInterfaces {
 		if public {
 			interfaces = append(interfaces, name)
 			interfaceMethods[name] = prog.interfaces[name]
+			interfacePos[name] = prog.interfacePos[name]
 		}
 	}
 	slices.Sort(interfaces)
@@ -356,6 +358,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		enums:            publicEnums,
 		interfaces:       interfaces,
 		interfaceMethods: interfaceMethods,
+		interfacePos:     interfacePos,
 		typeInfo:         typeInfo,
 		uses:             c.uses,
 	}, nil

@@ -149,7 +149,7 @@ lowering 负责的语义展开：
 | `internal/compiler/hover.go` | `typedSpan` 类型记录、`DisplayType` 格式化、位置 hover 查询 |
 | `internal/lsp/server.go` | JSON-RPC stdio 服务、全文同步、诊断发布、补全/格式化/符号等请求分发 |
 | `internal/lsp/symbols.go` | 模块索引、文档与工作区符号、hover 集成和类型导航 |
-| `internal/compiler/bindings.go`、`internal/lsp/bindings.go` | 编译器记录声明与引用，LSP 按声明定位、收集引用并复查重命名后的绑定 |
+| `internal/compiler/bindings.go`、`internal/lsp/bindings.go` | 编译器记录函数、方法、字段、类型和局部声明与引用，LSP 按声明定位、收集引用并复查重命名后的绑定 |
 
 缓存层次：
 

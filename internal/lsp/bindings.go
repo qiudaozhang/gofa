@@ -181,9 +181,6 @@ func (s *server) verifyRename(files []string, overlay map[string][]byte, graph [
 			after[u.Site] = u
 		}
 	}
-	if len(after) != len(moved) {
-		return fmt.Errorf("rename to %s changes the set of bindings", name)
-	}
 	for _, u := range graph {
 		expected := u.Declaration
 		if pos, ok := moved[expected]; ok {
@@ -194,5 +191,8 @@ func (s *server) verifyRename(files []string, overlay map[string][]byte, graph [
 			return fmt.Errorf("rename to %s would change the binding of %s", name, u.Name)
 		}
 	}
+	// Expanding a shorthand field (Box { value } to Box { value: renamed })
+	// introduces a new field-name binding at the old site without changing
+	// any existing binding, so extra bindings after the rename are allowed.
 	return nil
 }

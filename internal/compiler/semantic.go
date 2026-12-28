@@ -163,10 +163,13 @@ func (v *validator) expr(e *expr, scope *localScope) {
 	v.expressionBindings(e, scope)
 	// Enum constants and constructors share the shape of qualified selectors
 	// and calls, including imported pkg.Enum.Variant forms.
-	if _, ok := v.c.enumConstructor(e); ok {
+	if d, ok := v.c.enumConstructor(e); ok {
+		site := e.base.pos
 		if pkg := e.base.base; pkg != nil {
 			v.aliasUse(pkg.atom, pkg.atomPos)
+			site = e.base.namePos
 		}
+		v.typeBinding(d.name, site)
 		for _, a := range e.args {
 			v.expr(a, scope)
 		}
@@ -183,6 +186,12 @@ func (v *validator) expr(e *expr, scope *localScope) {
 		case "record":
 			if v.c.syms.lookupRecord(e.atom) == nil {
 				v.diags.report(e.pos, "unknown struct or wrong type arguments for %s", e.atom)
+			} else {
+				site := e.pos
+				if strings.Contains(e.atom, ".") && e.namePos.IsValid() {
+					site = e.namePos
+				}
+				v.typeBinding(e.atom, site)
 			}
 			for _, a := range e.args {
 				v.expr(a, scope)
@@ -245,6 +254,9 @@ func (v *validator) matchExpr(e *expr, scope *localScope) {
 	for _, arm := range e.arms {
 		if alias, _, ok := strings.Cut(arm.owner, "."); ok {
 			v.aliasUse(alias, arm.pos)
+		}
+		if arm.owner != "" {
+			v.typeBinding(arm.owner, arm.ownerPos)
 		}
 		// Leave malformed patterns to the type checker. Their missing
 		// bindings would otherwise obscure the primary pattern diagnostic.
