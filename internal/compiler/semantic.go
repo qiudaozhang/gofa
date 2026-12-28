@@ -290,7 +290,7 @@ func (v *validator) matchExpr(e *expr, scope *localScope) {
 
 func (v *validator) call(e *expr, scope *localScope) {
 	if e.base == nil {
-		if !builtinFunctions[e.atom] && !scope.has(e.atom) && v.c.syms.lookupFunction(e.atom) == nil {
+		if !builtinFunctions[e.atom] && !isNumericConversion(e.atom) && !scope.has(e.atom) && v.c.syms.lookupFunction(e.atom) == nil {
 			v.diags.report(e.pos, "unknown function %s", e.atom)
 		}
 	} else if v.isPackage(e.base, scope) {

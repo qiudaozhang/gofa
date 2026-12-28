@@ -397,6 +397,9 @@ func (c *compiler) resolve(e *expr) signature {
 	case "len":
 		return signature{callee: irName{name}, name: name, result: typeBasic("int")}
 	}
+	if isNumericConversion(name) {
+		return signature{callee: irName{name}, name: name, result: typeBasic(name)}
+	}
 	pkg, member, ok := strings.Cut(name, ".")
 	if !ok || c.packages[pkg] == nil {
 		fail(e.pos, "unknown function %s", name)

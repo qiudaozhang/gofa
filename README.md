@@ -94,7 +94,7 @@ fn main() throws {
 
 主要语法能力：
 
-- 类型：`string`、整数/浮点/字节/布尔、`List<T>`、`Map<K, V>`、`T?`、函数类型、通道类型、结构体、接口、泛型、枚举；
+- 类型：`string`、整数/浮点/字节/布尔、显式数值类型转换（`int8`/`uint8`/`float64` 等）、`List<T>`、`Map<K, V>`、`T?`、函数类型、通道类型、结构体、接口、泛型、枚举；
 - 控制流：`if/else`、`if let`、`for`/`for mut`、区间、`match` 穷尽检查、`return`、`defer`、`go`、`select`；
 - 错误与缺值：`throws`、`try`、`catch`、`throw`、`wrap`、`raw`、`nil`、`?.`、`??`；
 - 函数与闭包：泛型函数/结构体/接口约束、Lambda、闭包、`mut` 参数、顶层函数值；
@@ -242,6 +242,7 @@ cd examples/issueboard
   - [M12 可靠编辑与语言行为基线](docs/Engineering-M12.md)
   - [M13 共享语义信息](docs/Engineering-M13.md)
   - [M14 用业务程序决定类型和错误模型](docs/Engineering-M14.md)
+  - [M15 基础类型、值语义与推导（进行中）](docs/Engineering-M15.md)
 - [VS Code 扩展](editors/vscode/README.md)
 
 ## 实现状态与当前边界

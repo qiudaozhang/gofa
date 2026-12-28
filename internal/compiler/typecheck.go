@@ -1908,7 +1908,7 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 	if f := tc.c.syms.lookupFunction(e.atom); f != nil {
 		return tc.callGofaFree(e, scope, f)
 	}
-	if builtinFunctions[e.atom] {
+	if builtinFunctions[e.atom] || isNumericConversion(e.atom) {
 		return tc.builtinCall(e, scope)
 	}
 	if b, ok := scope.lookup(e.atom); ok {
@@ -2364,6 +2364,21 @@ func (tc *typeChecker) channelCall(e *expr, scope *typedScope) Type {
 
 func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 	tc.resolveCall(e, callBuiltin)
+	if isNumericConversion(e.atom) {
+		if len(e.args) != 1 {
+			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for %s", e.atom)
+		}
+		for _, a := range e.args {
+			actual := tc.expr(a, scope, Type{})
+			if actual.IsZero() || isVoidType(actual) {
+				continue
+			}
+			if !tc.isNumericType(actual) {
+				tc.diags.reportCode(a.pos, "E0103", "cannot convert %s to %s", actual, e.atom)
+			}
+		}
+		return tc.finishCall(e, scope, typeBasic(e.atom), false, e.atom)
+	}
 	switch e.atom {
 	case "channel":
 		return tc.channelCall(e, scope)
@@ -2455,20 +2470,6 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 			}
 		}
 		return tc.finishCall(e, scope, typeBasic("string"), false, "string")
-	case "int":
-		if len(e.args) != 1 {
-			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for int")
-		}
-		for _, a := range e.args {
-			actual := tc.expr(a, scope, Type{})
-			if actual.IsZero() || isVoidType(actual) {
-				continue
-			}
-			if !tc.isNumericType(actual) {
-				tc.diags.reportCode(a.pos, "E0103", "cannot convert %s to int", actual)
-			}
-		}
-		return tc.finishCall(e, scope, typeBasic("int"), false, "int")
 	case "bool":
 		if len(e.args) != 1 {
 			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for bool")
@@ -3324,6 +3325,14 @@ func (tc *typeChecker) basicInfo(t Type) types.BasicInfo {
 
 func (tc *typeChecker) isNumericType(t Type) bool {
 	return tc.basicInfo(t)&types.IsNumeric != 0
+}
+
+func isNumericConversion(name string) bool {
+	kind, ok := goBasicKinds[name]
+	if !ok || name == "bool" || name == "string" {
+		return false
+	}
+	return types.Typ[kind].Info()&types.IsNumeric != 0
 }
 
 func (tc *typeChecker) isStringType(t Type) bool {
