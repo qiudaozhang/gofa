@@ -1075,6 +1075,8 @@ func (tc *typeChecker) exprInner(e *expr, scope *typedScope, want Type) Type {
 	}
 	if e.kind != "" {
 		switch e.kind {
+		case "if":
+			return tc.ifExpr(e, scope, want)
 		case "match":
 			return tc.matchExpr(e, scope, want)
 		case "list":
@@ -1427,6 +1429,69 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 	}
 	e.recordPlan = plan
 	return typeNamed(rec.name, e.types)
+}
+
+func (tc *typeChecker) blockValue(body []statement, scope *typedScope, want Type, pos scanner.Position) (Type, controlFlow) {
+	out := flowNormal
+	var result Type
+	yielded := false
+	for i := range body {
+		s := &body[i]
+		reachable := out&flowNormal != 0
+		if !reachable {
+			tc.diags.reportCode(s.pos, "E0103", "unreachable statement")
+		}
+		if i == len(body)-1 && s.kind == "expr" {
+			actual := tc.expr(s.value, scope, want)
+			if reachable {
+				if isVoidType(actual) {
+					tc.diags.reportCode(s.value.pos, "E0103", "expression has no value")
+				}
+				result = actual
+				yielded = true
+			}
+			continue
+		}
+		next := tc.statement(s, scope)
+		if reachable {
+			out = (out &^ flowNormal) | next
+		}
+	}
+	if out&flowNormal != 0 && !yielded {
+		tc.diags.reportCode(pos, "E0103", "if expression branch must yield a value")
+	}
+	return result, out
+}
+
+func (tc *typeChecker) ifExpr(e *expr, scope *typedScope, want Type) Type {
+	cond := tc.expr(e.left, scope, Type{})
+	tc.require(e.left, cond, typeBasic("bool"), " in if condition")
+	thenType, thenFlow := tc.blockValue(e.thenBody, newTypedScope(scope), want, e.pos)
+	elseWant := want
+	if elseWant.IsZero() && thenFlow&flowNormal != 0 {
+		elseWant = thenType
+	}
+	elseType, elseFlow := tc.blockValue(e.elseBody, newTypedScope(scope), elseWant, e.pos)
+	thenNormal := thenFlow&flowNormal != 0
+	elseNormal := elseFlow&flowNormal != 0
+	switch {
+	case !thenNormal && !elseNormal:
+		return typeVoid()
+	case !thenNormal:
+		return elseType
+	case !elseNormal:
+		return thenType
+	}
+	if thenType.IsZero() || elseType.IsZero() {
+		if !thenType.IsZero() {
+			return thenType
+		}
+		return elseType
+	}
+	if !thenType.Equal(elseType) {
+		tc.diags.reportCode(e.pos, "E0103", "cannot use %s as %s in if expression", elseType, thenType)
+	}
+	return thenType
 }
 
 func lambdaParamNames(e *expr) []string {

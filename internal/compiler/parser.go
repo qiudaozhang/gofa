@@ -132,6 +132,7 @@ type expr struct {
 	attempt             bool
 	handler             string
 	recovery            []statement
+	thenBody, elseBody  []statement
 }
 
 const maxParseDepth = 256
@@ -692,10 +693,29 @@ func (p *parser) items(end string) []*expr {
 	return items
 }
 
+func (p *parser) ifExpr(pos scanner.Position) *expr {
+	p.need("if")
+	cond := p.expression(0)
+	thenBody, _ := p.blockRange()
+	p.need("else")
+	var elseBody []statement
+	if p.word == "if" {
+		nestedPos := p.pos
+		nested := p.ifExpr(nestedPos)
+		elseBody = []statement{{kind: "expr", pos: nestedPos, value: nested}}
+	} else {
+		elseBody, _ = p.blockRange()
+	}
+	return &expr{pos: pos, kind: "if", left: cond, thenBody: thenBody, elseBody: elseBody}
+}
+
 func (p *parser) expression(min int) *expr {
 	p.enter()
 	defer p.leave()
 	pos := p.pos
+	if p.word == "if" {
+		return p.ifExpr(pos)
+	}
 	attempt := p.take("try")
 	e := &expr{pos: pos, atom: p.word, atomPos: p.pos}
 	switch p.tok {

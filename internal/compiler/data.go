@@ -110,8 +110,28 @@ func (g *lowerer) expected(e *expr, typ Type) value {
 	}
 	return v
 }
+func (g *lowerer) ifValue(e *expr) value {
+	cond := g.eval(e.left)
+	resultType := e.typ
+	if resultType.IsZero() || isVoidType(resultType) {
+		yes := g.collect(func() { g.block(e.thenBody, nil) })
+		no := g.collect(func() { g.block(e.elseBody, nil) })
+		g.emit(irIf{cond: cond.code, body: yes, other: no, hasElse: true})
+		return value{typ: typeVoid()}
+	}
+	temp := g.temp()
+	g.emit(irVar{name: temp, typ: resultType.String()})
+	yield := value{code: irIdent(temp), typ: resultType}
+	yes := g.collect(func() { g.block(e.thenBody, &yield) })
+	no := g.collect(func() { g.block(e.elseBody, &yield) })
+	g.emit(irIf{cond: cond.code, body: yes, other: no, hasElse: true})
+	return value{code: irIdent(temp), typ: resultType}
+}
+
 func (g *lowerer) special(e *expr, typ Type) value {
 	switch e.kind {
+	case "if":
+		return g.ifValue(e)
 	case "match":
 		return g.matchValue(e, typ)
 	case "record":
