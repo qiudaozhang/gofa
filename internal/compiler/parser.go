@@ -149,6 +149,7 @@ type sourceRange struct{ start, end int }
 type parser struct {
 	mapPos    func(scanner.Position) scanner.Position
 	lastEnd   int
+	cursor    int
 	depth     int
 	stopArrow bool
 	source    string
@@ -291,11 +292,68 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 	return
 }
 
+func isDigitByte(c byte) bool { return c >= '0' && c <= '9' }
+
+// floatAhead looks past whitespace and comments to decide whether the next
+// token is a decimal float. Range operators such as 0..<10 must keep integer
+// tokenization, so ScanFloats is enabled only for clearly float-shaped tokens.
+func (p *parser) floatAhead() bool {
+	i := p.cursor
+	for {
+		for i < len(p.source) {
+			switch p.source[i] {
+			case ' ', '\t', '\r', '\n':
+				i++
+				continue
+			}
+			break
+		}
+		if i+1 < len(p.source) && p.source[i] == '/' && p.source[i+1] == '/' {
+			i += 2
+			for i < len(p.source) && p.source[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		if i+1 < len(p.source) && p.source[i] == '/' && p.source[i+1] == '*' {
+			end := strings.Index(p.source[i+2:], "*/")
+			if end < 0 {
+				return false
+			}
+			i += 2 + end + 2
+			continue
+		}
+		break
+	}
+	if i >= len(p.source) || !isDigitByte(p.source[i]) {
+		return false
+	}
+	for i < len(p.source) && isDigitByte(p.source[i]) {
+		i++
+	}
+	if i < len(p.source) && p.source[i] == '.' && i+1 < len(p.source) && isDigitByte(p.source[i+1]) {
+		return true
+	}
+	if i < len(p.source) && (p.source[i] == 'e' || p.source[i] == 'E') {
+		i++
+		if i < len(p.source) && (p.source[i] == '+' || p.source[i] == '-') {
+			i++
+		}
+		return i < len(p.source) && isDigitByte(p.source[i])
+	}
+	return false
+}
+
 func (p *parser) next() {
 	if p.word != "" {
 		p.lastEnd = p.pos.Offset + len(p.word)
 	}
+	p.s.Mode &^= scanner.ScanFloats
+	if p.floatAhead() {
+		p.s.Mode |= scanner.ScanFloats
+	}
 	p.tok = p.s.Scan()
+	rawStart := p.s.Position.Offset
 	p.word = p.s.TokenText()
 	p.pos = p.s.Position
 	if p.mapPos != nil {
@@ -310,6 +368,7 @@ func (p *parser) next() {
 			p.s.Next()
 		}
 	}
+	p.cursor = rawStart + len(p.word)
 }
 func (p *parser) take(w string) bool {
 	if p.word != w {
@@ -640,7 +699,7 @@ func (p *parser) expression(min int) *expr {
 	attempt := p.take("try")
 	e := &expr{pos: pos, atom: p.word, atomPos: p.pos}
 	switch p.tok {
-	case scanner.Int, scanner.String:
+	case scanner.Int, scanner.Float, scanner.String:
 		p.next()
 	case scanner.Ident:
 		if p.take("match") {

@@ -1133,7 +1133,10 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 	if strings.HasPrefix(atom, "`") {
 		return typeBasic("string")
 	}
-	if len(atom) > 0 && atom[0] >= '0' && atom[0] <= '9' {
+	if isIntAtom(atom) {
+		if isFloatLiteralAtom(atom) {
+			return tc.contextualBasic(want, typeBasic("float64"), "float")
+		}
 		return tc.contextualBasic(want, typeBasic("int"), "int")
 	}
 	if b, ok := scope.lookup(atom); ok {
@@ -1156,6 +1159,9 @@ func (tc *typeChecker) contextualBasic(want, fallback Type, kind string) Type {
 	switch kind {
 	case "int":
 		ok = tc.isNumericType(target)
+	case "float":
+		info := tc.basicInfo(target)
+		ok = info&(types.IsFloat|types.IsComplex) != 0
 	case "string":
 		ok = tc.isStringType(target)
 	case "bool":
@@ -1582,6 +1588,9 @@ func literalPatternType(lit string) Type {
 	if lit == "true" || lit == "false" {
 		return typeBasic("bool")
 	}
+	if isFloatLiteralAtom(lit) {
+		return typeBasic("float64")
+	}
 	return typeBasic("int")
 }
 
@@ -1593,6 +1602,9 @@ func (tc *typeChecker) patternCompatible(lit, subject Type) bool {
 		return true
 	}
 	if lit.IsNamed("int") && tc.isNumericType(subject) {
+		return true
+	}
+	if lit.IsNamed("float64") && tc.basicInfo(subject)&types.IsFloat != 0 {
 		return true
 	}
 	if lit.IsNamed("string") && tc.isStringType(subject) {
@@ -1705,7 +1717,7 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 				tc.diags.reportCode(e.pos, "E0103", "operator - not defined on %s", rt)
 				return Type{}
 			}
-			if tc.isNumericType(target) && isIntLiteralExpr(e.right) {
+			if tc.isNumericType(target) && isNumericLiteralExpr(e.right) && rt.Equal(target) {
 				return target
 			}
 			return rt
@@ -1814,7 +1826,14 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 }
 
 func (tc *typeChecker) binaryOperands(e *expr, scope *typedScope) (Type, Type) {
-	if isIntLiteralExpr(e.left) && !isIntLiteralExpr(e.right) {
+	if isNumericLiteralExpr(e.left) && isNumericLiteralExpr(e.right) {
+		if isFloatLiteralExpr(e.left) || isFloatLiteralExpr(e.right) {
+			want := typeBasic("float64")
+			return tc.expr(e.left, scope, want), tc.expr(e.right, scope, want)
+		}
+		return tc.expr(e.left, scope, Type{}), tc.expr(e.right, scope, Type{})
+	}
+	if isNumericLiteralExpr(e.left) {
 		rt := tc.expr(e.right, scope, Type{})
 		if tc.isNumericType(rt) {
 			lt := tc.expr(e.left, scope, rt)
@@ -1823,7 +1842,7 @@ func (tc *typeChecker) binaryOperands(e *expr, scope *typedScope) (Type, Type) {
 		lt := tc.expr(e.left, scope, Type{})
 		return lt, rt
 	}
-	if isIntLiteralExpr(e.right) && !isIntLiteralExpr(e.left) {
+	if isNumericLiteralExpr(e.right) {
 		lt := tc.expr(e.left, scope, Type{})
 		if tc.isNumericType(lt) {
 			rt := tc.expr(e.right, scope, lt)
@@ -1839,14 +1858,37 @@ func isIntAtom(s string) bool {
 	return len(s) > 0 && s[0] >= '0' && s[0] <= '9'
 }
 
-func isIntLiteralExpr(e *expr) bool {
+func isFloatLiteralAtom(s string) bool {
+	if !isIntAtom(s) {
+		return false
+	}
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") || strings.HasPrefix(s, "0b") || strings.HasPrefix(s, "0B") || strings.HasPrefix(s, "0o") || strings.HasPrefix(s, "0O") {
+		return false
+	}
+	return strings.ContainsAny(s, ".eE")
+}
+
+func isFloatLiteralExpr(e *expr) bool {
+	if e == nil {
+		return false
+	}
+	if e.kind == "" && e.base == nil && e.args == nil && e.left == nil && e.right == nil && isFloatLiteralAtom(e.atom) {
+		return true
+	}
+	if e.kind == "" && e.left == nil && e.atom == "-" && isFloatLiteralExpr(e.right) {
+		return true
+	}
+	return false
+}
+
+func isNumericLiteralExpr(e *expr) bool {
 	if e == nil {
 		return false
 	}
 	if e.kind == "" && e.base == nil && e.args == nil && e.left == nil && e.right == nil && isIntAtom(e.atom) {
 		return true
 	}
-	if e.kind == "" && e.left == nil && e.atom == "-" && isIntLiteralExpr(e.right) {
+	if e.kind == "" && e.left == nil && e.atom == "-" && isNumericLiteralExpr(e.right) {
 		return true
 	}
 	return false

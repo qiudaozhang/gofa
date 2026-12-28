@@ -38,3 +38,50 @@ func TestNumericConversionDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestFloatLiteralsAndRanges(t *testing.T) {
+	src := `fn kind(value: float64) -> string {
+    return match value {
+        1.5 => "one-half",
+        _ => "other",
+    }
+}
+
+fn main() {
+    let a = 1.5
+    let b: float32 = 2.0
+    let c = a + 2.5
+    let d = 1 + 2.5
+    let e = -1.5
+    println(a, b, c, d, e)
+    println(kind(1.5), kind(2.5))
+    var sum = 0
+    for i in 0..<3 {
+        sum += i
+    }
+    println(sum)
+    for i in 1..=3 {
+        println(i)
+    }
+}
+`
+	bin := compileBinary(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	const want = "1.5 2 4 3.5 -1.5\none-half other\n3\n1\n2\n3\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%v: got %q, want %q", err, out, want)
+	}
+}
+
+func TestFloatLiteralDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`fn main() { let x: int = 1.5 println(x) }`, "cannot use float64 as int"},
+		{`fn main() { println(int8(true)) }`, "cannot convert bool to int8"},
+		{`fn main() { println(1.5 + true) }`, "cannot use bool as float64"},
+	} {
+		_, err := Compile("float.gofa", strings.NewReader(tc.src))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: got %v, want %q", tc.src, err, tc.want)
+		}
+	}
+}

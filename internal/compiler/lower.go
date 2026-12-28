@@ -203,8 +203,16 @@ func (g *lowerer) eval(e *expr) value {
 				return g.interpolate(e)
 			}
 			return value{irLit{e.atom}, typeBasic("string")}
-		case e.atom[0] >= '0' && e.atom[0] <= '9':
-			return value{irLit{e.atom}, typeBasic("int")}
+		case isIntAtom(e.atom):
+			typ := e.typ
+			if typ.IsZero() {
+				if isFloatLiteralAtom(e.atom) {
+					typ = typeBasic("float64")
+				} else {
+					typ = typeBasic("int")
+				}
+			}
+			return value{irLit{e.atom}, typ}
 		case typ.IsZero():
 			f := e.target
 			if f == nil {

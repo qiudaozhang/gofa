@@ -111,9 +111,9 @@ func (p *parser) match(pos scanner.Position) *expr {
 		switch {
 		case p.take("_"):
 			a.binding = "_"
-		case p.tok == scanner.Int || p.tok == scanner.String || p.word == "true" || p.word == "false":
+		case p.tok == scanner.Int || p.tok == scanner.Float || p.tok == scanner.String || p.word == "true" || p.word == "false":
 			for {
-				if p.tok != scanner.Int && p.tok != scanner.String && p.word != "true" && p.word != "false" {
+				if p.tok != scanner.Int && p.tok != scanner.Float && p.tok != scanner.String && p.word != "true" && p.word != "false" {
 					fail(p.pos, "expected literal pattern")
 				}
 				a.literals = append(a.literals, p.word)
