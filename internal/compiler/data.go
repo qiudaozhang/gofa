@@ -250,6 +250,29 @@ func (g *lowerer) interpolate(e *expr) value {
 func (g *lowerer) isPackage(e *expr) bool {
 	return e.base != nil && e.base.base == nil && e.base.args == nil && g.vars[e.base.atom].IsZero() && g.packages[e.base.atom] != nil
 }
+func (g *lowerer) destructureRecord(s statement) {
+	plan := s.recordPlan
+	if plan == nil {
+		fail(s.pos, "missing record destructuring plan")
+	}
+	v := g.eval(s.value)
+	temp := g.temp()
+	g.emit(irOne(":=", irIdent(temp), v.code))
+	used := false
+	for i, name := range s.names {
+		if name == "_" {
+			continue
+		}
+		f := plan.fields[i]
+		g.emit(irOne(":=", irIdent(name), irSel(irIdent(temp), f.goName())))
+		g.bind(name, plan.binding.apply(f.typ), s.mutable)
+		used = true
+	}
+	if !used {
+		g.emit(irOne("=", irIdent("_"), irIdent(temp)))
+	}
+}
+
 func (g *lowerer) destructure(s statement) {
 	e := s.value
 	if e.raw {

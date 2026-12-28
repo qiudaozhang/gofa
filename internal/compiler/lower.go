@@ -115,6 +115,10 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 			}
 			g.emit(irIf{cond: cond.code, body: yes, other: no, hasElse: hasElse})
 		case "let":
+			if s.fields != nil {
+				g.destructureRecord(s)
+				continue
+			}
 			if len(s.names) > 1 {
 				g.destructure(s)
 				continue

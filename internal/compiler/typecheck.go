@@ -582,6 +582,10 @@ func (tc *typeChecker) checkThrow(pos scanner.Position) {
 }
 
 func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
+	if s.fields != nil {
+		tc.checkLetRecord(s, scope)
+		return
+	}
 	if len(s.names) > 1 {
 		tc.destructure(s, scope)
 		return
@@ -607,6 +611,70 @@ func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
 	}
 	scope.declare(name, actual, s.mutable)
 	recordTypeSpan(tc.c, s.namePos, name, actual)
+}
+
+func (tc *typeChecker) checkLetRecord(s *statement, scope *typedScope) {
+	if !s.typ.IsZero() {
+		tc.validateTypeSeen(s.typ, s.pos, map[string]bool{})
+	}
+	actual := tc.expr(s.value, scope, s.typ)
+	if isVoidType(actual) {
+		tc.diags.reportCode(s.value.pos, "E0103", "expression has no value")
+		tc.declareInvalid(scope, s.names, s.mutable)
+		return
+	}
+	if !s.typ.IsZero() {
+		tc.require(s.value, actual, s.typ, " in record destructuring")
+	}
+	if actual.IsZero() {
+		tc.declareInvalid(scope, s.names, s.mutable)
+		return
+	}
+	rec, binding := tc.c.recordType(actual)
+	if rec == nil {
+		tc.diags.reportCode(s.pos, "E0103", "record destructuring requires struct, got %s", actual)
+		tc.declareInvalid(scope, s.names, s.mutable)
+		return
+	}
+	plan := &recordDestructurePlan{rec: rec, binding: binding, fields: make([]field, len(s.names))}
+	seen := map[string]bool{}
+	for i, name := range s.fields {
+		var found field
+		ok := false
+		for _, candidate := range rec.fields {
+			if candidate.name == name {
+				found = candidate
+				ok = true
+				break
+			}
+		}
+		pos := s.fieldPos[i]
+		if !ok || seen[name] {
+			tc.diags.reportCode(pos, "E0103", "unknown or repeated field %s on %s", name, rec.name)
+			if s.names[i] != "_" {
+				scope.declare(s.names[i], Type{}, s.mutable)
+			}
+			continue
+		}
+		seen[name] = true
+		plan.fields[i] = found
+		if strings.Contains(rec.name, ".") && !found.public {
+			tc.diags.reportCode(pos, "E0103", "private field %s", found.name)
+			if s.names[i] != "_" {
+				scope.declare(s.names[i], Type{}, s.mutable)
+			}
+			continue
+		}
+		typ := binding.apply(found.typ)
+		if s.names[i] != "_" {
+			scope.declare(s.names[i], typ, s.mutable)
+			recordTypeSpan(tc.c, s.bindingPos[i], s.names[i], typ)
+		}
+		if s.fieldPos[i].Offset != s.bindingPos[i].Offset {
+			tc.c.use(found.name, FieldSymbol, found.pos, s.fieldPos[i], found.public, false)
+		}
+	}
+	s.recordPlan = plan
 }
 
 func (tc *typeChecker) declareInvalid(scope *typedScope, names []string, mutable bool) {

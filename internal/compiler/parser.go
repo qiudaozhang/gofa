@@ -58,9 +58,18 @@ type function struct {
 	body                     []statement
 	pos                      scanner.Position
 }
+type recordDestructurePlan struct {
+	rec     *record
+	binding bindings
+	fields  []field
+}
+
 type statement struct {
 	bodyStart, bodyEnd, otherStart, otherEnd int
 	valueEnd                                 int
+	recordPlan                               *recordDestructurePlan
+	fields                                   []string
+	fieldPos                                 []scanner.Position
 	bindingPos                               []scanner.Position
 	names                                    []string
 	typ                                      Type
@@ -596,11 +605,41 @@ func (p *parser) blockRange() ([]statement, sourceRange) {
 			st.mutable = p.word == "var"
 			p.next()
 			st.kind = "let"
-			if p.word != "(" {
-				st.namePos = p.pos
+			if p.word == "{" {
+				p.next()
+				st.fields = []string{}
+				for !p.take("}") {
+					fieldPos := p.pos
+					field := p.ident()
+					bindingPos := fieldPos
+					binding := field
+					if p.take(":") {
+						bindingPos = p.pos
+						if p.take("_") {
+							binding = "_"
+						} else {
+							binding = p.ident()
+						}
+					}
+					st.fields = append(st.fields, field)
+					st.names = append(st.names, binding)
+					st.fieldPos = append(st.fieldPos, fieldPos)
+					st.bindingPos = append(st.bindingPos, bindingPos)
+					if !p.take(",") {
+						p.need("}")
+						break
+					}
+				}
+				if len(st.names) > 0 {
+					st.name = st.names[0]
+				}
+			} else {
+				if p.word != "(" {
+					st.namePos = p.pos
+				}
+				st.names, st.bindingPos = p.bindings()
+				st.name = st.names[0]
 			}
-			st.names, st.bindingPos = p.bindings()
-			st.name = st.names[0]
 			if p.take(":") {
 				st.typ = p.typeName()
 			}

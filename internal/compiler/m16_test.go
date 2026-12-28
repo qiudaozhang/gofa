@@ -89,3 +89,67 @@ func TestIfExpressionDiagnosticsAndFormat(t *testing.T) {
 		t.Fatalf("format = %q, %v", out, err)
 	}
 }
+
+func TestRecordDestructuringRuntime(t *testing.T) {
+	src := `struct Point {
+    x: int
+    y: int
+}
+
+struct Box<T> {
+    value: T
+    label: string = "box"
+}
+
+fn makePoint() -> Point {
+    println("make")
+    return Point { x: 1, y: 2 }
+}
+
+fn main() {
+    let { x, y } = makePoint()
+    println(x, y)
+
+    let { y: py, x: px } = Point { x: 3, y: 4 }
+    println(px, py)
+
+    var { x: mx, y: my } = Point { x: 5, y: 6 }
+    mx += 1
+    println(mx, my)
+
+    let { x: _ } = Point { x: 7, y: 8 }
+    println("skip")
+
+    let boxed = Box<int> { value: 41 }
+    let { value } = boxed
+    println(value)
+
+    let { value: text } = Box<string> { value: "hi" }
+    println(text)
+
+    let { x: typedX }: Point = Point { x: 9, y: 10 }
+    println(typedX)
+}
+`
+	bin := compileBinary(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	const want = "make\n1 2\n3 4\n6 6\nskip\n41\nhi\n9\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%v: got %q, want %q", err, out, want)
+	}
+}
+
+func TestRecordDestructuringDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`struct P { x: int y: int } fn main() { let { z } = P { x: 1, y: 2 } println(z) }`, "unknown or repeated field z on P"},
+		{`struct P { x: int y: int } fn main() { let { x, x: other } = P { x: 1, y: 2 } println(x, other) }`, "unknown or repeated field x on P"},
+		{`fn main() { let { x } = 1 println(x) }`, "record destructuring requires struct"},
+		{`struct P { x: int } fn main() { let { x } = P { x: 1 } x = 2 }`, "expected mutable target"},
+		{`struct P { x: int } fn main() { let { x }: string = P { x: 1 } println(x) }`, "cannot use P as string"},
+	} {
+		msg := compileErrorMessage(t, tc.src)
+		if !strings.Contains(msg, tc.want) {
+			t.Fatalf("%s: got %v, want %q", tc.src, msg, tc.want)
+		}
+	}
+}

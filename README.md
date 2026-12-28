@@ -222,7 +222,7 @@ cd examples/issueboard
 - **模块与导入**：`import "github.com/..."` 引用外部 Go 包；`import gofa "相对路径"` 引用项目内 Gofa 包；支持 `as` 别名和 `_` 空白导入。自动发现当前模块所属的 `go.work`，支持 `GOWORK=off`/显式工作区路径、工作区 `replace`、模块级与工作区级 `vendor`；LSP 监测模块清单、`go.work` 和 `vendor/modules.txt`。VS Code 扩展自动刷新监听范围内的 Go 源码和清单变化。未接入监听的客户端可保存 Gofa 文件刷新诊断。二进制缓存跟踪实际参与构建的工作区、replace 和 vendor 源码。
 - **Go 泛型**：支持 Go 泛型函数/类型的显式类型实参、实参推导和返回值使用；本地 Gofa 类型、泛型实例和可选类型可作为 Go 泛型类型实参。
 - **接口与回调**：本地结构体方法可实现 Go 接口约束；函数值/Lambda 可适配单方法 Go 接口；`http.HandlerFunc` 路径保留空值保护。
-- **raw 与解构**：可保留 Go 多返回值中的有效数据与末位 `error`，并进行元组解构。
+- **raw 与解构**：可保留 Go 多返回值中的有效数据与末位 `error`，并进行元组解构；结构体支持按字段名解构、别名和 `_` 忽略（`let { x, y: vertical } = point`）。
 - **LSP**：诊断、类型补全、hover、定义/引用/符号导航、顶层函数与局部绑定重命名、格式化；支持 UTF-16 坐标和未保存 overlay。
 - **VS Code 扩展**：语法高亮、代码片段、保存诊断、格式化及 LSP 客户端，详见 [编辑器说明](editors/vscode/README.md)。
 
