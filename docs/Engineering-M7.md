@@ -1,5 +1,7 @@
 # Gofa M7 增量分析、hover 类型与构建缓存
 
+> 文档索引：[文档中心](README.md) · [架构说明](Architecture.md) · [当前能力](../README.md)
+
 ## 包级编译缓存与增量分析
 
 LSP 的 `Checker` 在编辑期间跨请求复用 `resolver`，并为每个本地 Gofa 包缓存已完成的 `compiledPackage`（生成源码、`go/types` 包、公开声明元数据和 hover 类型信息）。缓存键由以下内容组成：
@@ -60,3 +62,8 @@ node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 ```
 
 当前边界：增量缓存是包粒度而非函数粒度；失败诊断缓存、Go 泛型可选类型实参与回调结果推导见 [M8 记录](Engineering-M8.md)；hover 对复杂 Lambda 参数推断和 Go 方法签名仍主要显示结果类型或源码签名；二进制缓存不缓存 `gofa test` 的测试执行结果，测试本身仍由 Go 构建/测试缓存加速。
+
+## 相关文档
+
+- [文档中心](README.md) · [架构说明](Architecture.md) · [根 README](../README.md)
+- 里程碑：[M5](Engineering-M5.md) · [M6](Engineering-M6.md) · [M8](Engineering-M8.md) · [M9](Engineering-M9.md)

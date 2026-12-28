@@ -1,5 +1,7 @@
 # Gofa M9 单方法 Go 接口回调适配
 
+> 文档索引：[文档中心](README.md) · [架构说明](Architecture.md) · [当前能力](../README.md)
+
 ## 能力范围
 
 此前 Gofa 函数只有在 Go 调用点直接接受函数类型（如 `http.HandleFunc` 的 `http.HandlerFunc`）时才能作为回调传递。M9 支持把 Gofa 顶层函数、函数值或 Lambda 适配为**任意单方法 Go 接口**的实现：
@@ -85,3 +87,8 @@ node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 ```
 
 当前边界：单方法接口可由单个函数或 Lambda 适配；需要多个协作方法或状态的 Go 接口仍应由带方法的 Gofa 结构体实现。可变参数接口方法、由 Lambda 直接实现 `throws` 方法、泛型接口约束上的回调推导以及复杂 Go 泛型联合/交叉约束诊断仍待后续完善。
+
+## 相关文档
+
+- [文档中心](README.md) · [架构说明](Architecture.md) · [根 README](../README.md)
+- 里程碑：[M5](Engineering-M5.md) · [M6](Engineering-M6.md) · [M7](Engineering-M7.md) · [M8](Engineering-M8.md)

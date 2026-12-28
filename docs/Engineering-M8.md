@@ -1,5 +1,7 @@
 # Gofa M8 Go 泛型可选实参、回调推导与失败诊断缓存
 
+> 文档索引：[文档中心](README.md) · [架构说明](Architecture.md) · [当前能力](../README.md)
+
 ## 可选类型作为 Go 泛型类型实参
 
 Gofa 的可选类型在生成 Go 中使用具名泛型包装 `__gofaOption[T]`。M8 为类型检查器补充了同一布局的合成 `go/types` 视图（字段 `item T`、`ok bool`），并在 Gofa 表面类型与合成 Go 类型之间建立双向映射，因此可选类型现在可以像其他本地 Gofa 类型一样跨越 Go 泛型边界：
@@ -53,3 +55,8 @@ node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 ```
 
 当前边界：复杂 Go 泛型联合约束与交叉约束组合仍主要交由 `go/types` 校验，错误提示直接沿用 Go 的约束描述；可选类型跨 Go 边界以 `__gofaOption[T]` 具名包装传递，不承诺第三方库理解其业务含义；单方法 Go 接口回调适配见 [M9 记录](Engineering-M9.md)；多方法接口、函数级增量分析以及调试适配器仍有待后续里程碑。
+
+## 相关文档
+
+- [文档中心](README.md) · [架构说明](Architecture.md) · [根 README](../README.md)
+- 里程碑：[M5](Engineering-M5.md) · [M6](Engineering-M6.md) · [M7](Engineering-M7.md) · [M9](Engineering-M9.md)

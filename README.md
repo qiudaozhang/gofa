@@ -1,25 +1,63 @@
 # Gofa
 
-Gofa 是一门以 Go 为编译目标的实验性语言。M5 加入第三方 Go 依赖、跨包泛型、源码诊断、语言服务器和 SQLite 工单服务；M6 引入独立 lowering/IR 层与本地 Gofa 类型作为 Go 泛型实参；M7 加入包级增量缓存、hover 类型信息和构建二进制缓存；M8 支持可选类型作为 Go 泛型实参、Go 泛型回调结果推导和失败诊断缓存；M9 支持 Gofa 函数与 Lambda 适配任意单方法 Go 接口。详见 [M9 记录](docs/Engineering-M9.md)、[M8 记录](docs/Engineering-M8.md)、[M7 记录](docs/Engineering-M7.md)、[M6 记录](docs/Engineering-M6.md) 与 [M5 工程化验收记录](docs/Engineering-M5.md)。完整设计和后续计划见 [语言设计](docs/Gofa-Design-v0.1.md)。
+Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清晰 Go 互操作**的实验性静态语言。Gofa 源码经过独立解析、语义检查、lowering/IR 与 Go 后端渲染后生成可读的 Go 代码，由 Go 工具链构建、测试和运行。
 
-## 快速开始
+当前实现覆盖 M1 至 M9：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
 
-编译器需要 Go 1.23 或更新版本，SQLite 示例与全仓测试需要 Go 1.26 或更新版本。已在 macOS arm64、Go 1.27.1 验证。
+## 目的
 
-```sh
-go build -o bin/gofa ./cmd/gofa
-./bin/gofa check examples/hello.gofa
-./bin/gofa run examples/hello.gofa
-./bin/gofa run examples/port.gofa
-./bin/gofa emit examples/hello.gofa
-./bin/gofa build examples/hello.gofa
-./hello
-go test ./...
-```
+Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**表达与边界**：
 
-check 解析并检查类型，不执行程序。emit 输出格式化 Go 代码。build 在当前目录生成同名可执行文件，遇到已有文件会停止。只运行可信源码。
+- 让函数签名和调用点明确表达“是否失败、是否缺值、是否修改参数”；
+- 在保留 Go 工具链、模块生态和运行时的前提下，提供更紧凑的数据处理和错误处理语法；
+- 让编译器生成的 Go 代码可检查、可对照、可继续由 Go 工具链验证，而不是不可读的黑盒输出。
 
-## 第一个程序
+这也是语言设计草案中的核心出发点：读签名即可知道输入、输出、可能失败和修改行为；调用 Go 库时可以直接对照 Go 文档；排查性能问题时能找到对应的生成 Go 代码。
+
+## 为什么使用 Gofa
+
+### 显式错误与缺值
+
+- `throws`、`try`、`try ... catch`、`throw`、`wrap` 把错误路径写进函数签名；遗漏错误处理会触发 `E0201` 诊断。
+- `T?`、`nil`、`if let`、`?.` 与惰性求值 `??` 区分“有效零值”和“缺失值”，禁止嵌套可选被静默压平。
+- `raw` 不会丢弃同时返回的有效数据与底层 `error`，适合文件和网络等 Go API。
+
+### 清晰的类型、可变性与控制流
+
+- `pub` 函数必须声明返回类型，私有函数可在安全时推导结果类型。
+- `let` 默认不可变，`var`/`mut` 显式表达修改意图；`mut` 参数把引用修改显式写在调用边界。
+- 支持结构体、接口、泛型、枚举载荷、穷尽 `match`、Lambda、列表/Map 集合操作、通道、`go`、`select`、`defer` 和测试/断言。
+- 类型检查和独立控制流检查在生成 Go 之前报告多处带源码位置的诊断。
+
+### 真实可用的 Go 互操作
+
+- 直接依赖 `go.mod` 中的第三方 Go 模块，支持本地 `replace`、`go.sum`、Go 包别名和批量 `go list` 导出加载。
+- 支持调用 Go 泛型函数与使用泛型 Go 类型，可从实参、函数值与 Lambda 回调推导类型实参。
+- 本地结构体、枚举、接口、泛型实例和可选类型可作为 Go 泛型类型实参；本地方法可满足 `fmt.Stringer`、`comparable` 等约束。
+- Gofa 顶层函数、函数值和 Lambda 可适配任意**单方法 Go 接口**，包括 `http.Handler`、`http.HandlerFunc` 及自定义 `Handler`/`Writer` 回调。
+- 生成 Go 包可供 Go 调用方使用，保留公开函数、结构体、枚举和方法的 Go 导出形式。
+
+### 可验证且有工具链支撑
+
+- CLI 提供 `check`、`fmt`、`emit`、`build`、`run`、`test`、`lsp`。
+- 生成后仍执行 `go/types` 最终校验，主要示例保留 golden Go 快照。
+- LSP 支持增量包缓存（包含失败诊断）、类型感知补全、hover 推导类型、诊断、符号导航、重命名与格式化。
+- `build`/`run` 使用磁盘二进制缓存，LSP 复用包级编译结果与 Go 导出信息。
+- 仓库自带 HTTP API、SQLite 工单服务、表达式/并发示例、竞态测试和 VS Code 扩展 bridge 测试。
+
+## 不适合什么
+
+Gofa 目前是**实验性语言和编译器项目**，以下场景不适合把 Gofa 作为唯一方案：
+
+- **要求长期稳定语法/工具链承诺的生产核心系统**：语言仍在演进，版本间可能存在语法或边界能力调整，尚不具备成熟语言生态的稳定性承诺。
+- **需要完整 Go 调试体验的项目**：目前没有 DAP/调试适配器；需要断点、变量查看或单步调试时，应调试生成的 Go 代码或等待后续能力。
+- **依赖完整 Go 泛型与回调边界的项目**：复杂 Go 联合/交叉约束仍主要交由 `go/types` 校验；多方法 Go 接口不能由单个函数/Lambda 适配；可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导仍有边界。
+- **把 Gofa 当成纯 Go 模块直接交给 Go 工具链管理**：Go 工具链不识别 `.gofa` 导入，直接运行 `go mod tidy` 可能移除仅在 Gofa 源码中使用的依赖；当前不解析 `go.work`，也未完整覆盖 vendor、多模块工作区和任意 CGO 环境。
+- **要求所有 Gofa 公共类型都成为通用 Go 公共 API 的库作者**：本地类型和可选类型主要用于 Gofa 与 Go 泛型互操作；可选标量在 Go 边界表示为不透明具名包装 `__gofaOption[T]`，不承诺任意第三方 Go 库理解其业务含义。
+- **对分配、延迟和生成代码形状极度敏感的底层库**：Gofa 的 lowering 会引入显式临时变量、辅助闭包和可选/集合包装，且没有“零开销抽象”承诺；关键路径应先检查 `gofa emit` 输出并做基准测试。
+- **依赖尚未实现的工具能力**：构建缓存不缓存 `gofa test` 的测试执行结果，增量分析是包粒度而非函数粒度，完整调试器和更细粒度 IDE 索引仍待后续里程碑。
+
+## 语言速览
 
 ```gofa
 import "fmt"
@@ -36,178 +74,189 @@ fn main() throws {
 }
 ```
 
-输出为 `你好，Gofa！ 42`。把 21 替换成 bad，错误会传到入口，写入标准错误并以状态码 1 退出。
+运行输出 `你好，Gofa！ 42`；把 `21` 换成非法输入时，错误沿 `throws` 传播到入口，写入标准错误并以状态码 1 退出。
 
-## M1 语法
+更多可运行示例：
 
-- 公开函数必须标注结果，如 `pub fn double(n: int) -> int => n * 2`。公开无值函数用 `-> ()`。私有函数允许推导，递归依赖需要显式结果。
-- 用 `throws` 声明可失败函数。用 `try` 传播失败，或用 `try call() catch err { 8080 }` 恢复。主动失败写作 `throw error("原因")`。用 `throw wrap(err, "上下文")` 保留原因。
-- 用 `discard call()` 明确忽略全部返回值。若只丢弃成功值并传播错误，用 `discard try call()`。内建 println 忽略输出错误。
-- 支持 let、if / else、整数、字符串、布尔、算术与比较。&& 和 || 短路执行。旧版函数后缀 ! 和调用后缀 ? 已停用。
+| 示例 | 展示内容 |
+|---|---|
+| [hello.gofa](examples/hello.gofa) | 入口、错误传播、显式 discard |
+| [port.gofa](examples/port.gofa) | 公开签名、错误恢复、`wrap` |
+| [tasks.gofa](examples/tasks.gofa) | 结构体、可选值、列表、排序、文件错误 |
+| [expressions](examples/expressions/main.gofa) | 泛型、接口约束、枚举与 `match`、方法 |
+| [pipeline](examples/pipeline/main.gofa) | 通道、`go`、`select`、取消与等待 |
+| [api](examples/api) | 本地多包、HTTP 服务、接口与测试 |
+| [issueboard](examples/issueboard) | SQLite、UUID、第三方模块与多包服务 |
 
-[端口示例](examples/port.gofa) 展示公开签名、私有推导、范围检查和错误恢复。
+主要语法能力：
 
-## M2 任务清单
+- 类型：`string`、整数/浮点/字节/布尔、`List<T>`、`Map<K, V>`、`T?`、函数类型、通道类型、结构体、接口、泛型、枚举；
+- 控制流：`if/else`、`if let`、`for`/`for mut`、区间、`match` 穷尽检查、`return`、`defer`、`go`、`select`；
+- 错误与缺值：`throws`、`try`、`catch`、`throw`、`wrap`、`raw`、`nil`、`?.`、`??`；
+- 函数与闭包：泛型函数/结构体/接口约束、Lambda、闭包、`mut` 参数、顶层函数值；
+- 模块与测试：`go.mod` 根目录、`import gofa "相对包"`、`_test.gofa`、`test`/`assert`。
 
-[任务清单程序](examples/tasks.gofa) 与设计文档第 2 节逐字一致。它读取当前工作目录的 tasks.txt，每行格式为“优先级|标题”，跳过空行和注释，按优先级降序稳定排序。优先级必须在 1 到 5 之间。
+## 架构
 
-从仓库根目录运行以下命令。子 shell 让程序在 examples 目录读取随附的输入文件。
-
-```sh
-go build -o bin/gofa ./cmd/gofa
-./bin/gofa check examples/tasks.gofa
-(cd examples && ../bin/gofa run tasks.gofa)
-go test -count=1 -v ./internal/compiler -run TestTaskList
-```
+Gofa 编译器是分层管线，I/O、语义检查、lowering 与 Go 后端相互独立：
 
 ```text
-[5] 修复登录
-[2] 更新文档
-[2] 补测试
+.gofa 源文件 / 未保存 overlay
+        │
+        ▼
+┌──────────────────────────────┐
+│ 解析 parser.go / syntax.go   │  带源码位置的 AST
+└──────────────────────────────┘
+        │
+        ▼
+┌──────────────────────────────┐
+│ 项目加载 project.go /        │  解析 go.mod、本地 Gofa 包依赖、
+│ modules.go                   │  go list 批量加载 Go 导出
+└──────────────────────────────┘
+        │
+        ▼
+┌──────────────────────────────┐
+│ 语义检查                     │  名称/作用域/声明、类型、控制流、
+│ declarations.go              │  Go 泛型与本地合成 go/types 视图
+│ semantic.go                  │  (localtypes.go / gogeneric.go /
+│ typecheck.go                 │   interop.go / callbacks.go)
+│ localtypes.go                │  多处源码诊断
+└──────────────────────────────┘
+        │
+        ▼
+┌──────────────────────────────┐
+│ Lowering + IR                │  可选值、??/?.、try/catch/throw、
+│ lower.go / ir.go             │  短路、循环、match、回调适配器
+│ data.go / collections.go     │  展开为显式临时变量与控制流
+│ enums.go / concurrency.go    │
+└──────────────────────────────┘
+        │
+        ▼
+┌──────────────────────────────┐
+│ Go 后端 emit.go / ir.go      │  渲染 Go 源码、//line 映射
+└──────────────────────────────┘
+        │
+        ▼
+┌──────────────────────────────┐
+│ 最终验证与格式化             │  go/parser + go/types 兜底校验、
+│                              │  gofmt，生成 gofa.go / gofa_test.go
+└──────────────────────────────┘
+        │
+        ▼
+临时 Go 模块（保留 go.mod/go.sum/replace 语义）→ Go 工具链 build/test/run
 ```
 
-测试直接提取文档中的源码、输入和预期输出，校验它们与 examples 下的三个文件一致。每个场景使用独立的临时目录。失败时检查进程退出 1、标准输出为空、标准错误保留行号或文件名。
+关键设计点：
 
-### 已支持的语法
+- **诊断优先于生成**：解析、名称解析、类型检查和控制流检查尽量在 Gofa 源码层报告问题；生成 Go 后仍做一次 `go/types` 校验作为最终兜底。
+- **独立 IR**：lowering 负责错误传播、可选值、短路、模式匹配和循环等语义展开；Go 后端只渲染结构化 IR，不重新推导 Gofa 语义。
+- **合成 Go 类型视图**：为本地结构体、枚举、接口和 `__gofaOption[T]` 建立与生成 Go 布局一致的 `go/types` 视图，用于 Go 泛型与约束检查，不产生两套运行时表示。
+- **包级增量缓存**：LSP 检查器按包文件内容/overlay、本地依赖递归指纹、`go.mod`/`go.sum`、模块名和测试模式缓存成功与失败结果；hover 类型和补全复用同一缓存。
+- **磁盘构建缓存**：`gofa build`/`run` 按生成模块内容、模块清单、本地 `replace` 树、Go 版本与目标环境生成缓存键，原子存取二进制，可用 `GOFA_CACHE_DIR` 覆盖缓存目录。
 
-- struct 具名字段、默认值、同名字段简写、self 方法、mut fn、var 和 mut 参数。
-- T?、nil、if let、?. 字段访问和惰性 ??。可选值保留独立的存在标记，零值仍是有效值。
-- List 与 Map 字面量、读写下标、for / for mut、enumerated()、键值遍历、Go 包级函数的无错误多返回值解构。
-- push、get、len、clone、take、filter、map、sortedBy、getEntry 和 remove。sortedBy 每项计算一次键，保留同键顺序，返回新列表。
-- 双引号字符串中的 `${表达式}` 插值，以及集合操作中的单参数箭头 Lambda。
+详细架构、模块职责和扩展点见 [架构说明](docs/Architecture.md)。
 
-## M3 多包任务 API
+## 快速开始
 
-[examples/api](examples/api) 是独立的 Gofa 模块。main.gofa 注册路由，handler.gofa 直接采用设计文档第 11 节的处理函数，load.gofa 读取当前目录的 tasks.txt，并通过 `import gofa "model"` 调用子包。接口按文件原顺序返回所有标题，M2 命令行示例则按优先级排序。
+环境要求：
 
-在仓库根目录构建并运行服务。用 Ctrl+C 停止。
+- `go build`/`gofa` 编译器需要 Go 1.23 或更新版本；
+- SQLite 示例与全仓测试中的 SQLite 相关构建需要 Go 1.26 或更新版本；
+- 当前已在 macOS arm64、Go 1.27.1 验证。
 
 ```sh
 go build -o bin/gofa ./cmd/gofa
+
+./bin/gofa check examples/hello.gofa
+./bin/gofa run examples/hello.gofa
+./bin/gofa run examples/port.gofa
+./bin/gofa emit examples/hello.gofa
+./bin/gofa build -o hello examples/hello.gofa
+./hello
+```
+
+命令说明：
+
+| 命令 | 作用 |
+|---|---|
+| `gofa check [--tests] <路径...>` | 解析并检查源码/包，不执行程序；`--tests` 包含 `_test.gofa` |
+| `gofa fmt [--check] <路径...>` | 格式化源码；`--check` 只检查差异；支持 `-` 标准输入 |
+| `gofa emit <路径>` | 输出单个包的格式化 Go 源码 |
+| `gofa build [-o 输出] <路径>` | 生成 Go 模块并构建二进制；默认拒绝覆盖已有输出 |
+| `gofa run <路径>` | 构建并运行，保留调用者工作目录 |
+| `gofa test [--race] <路径...>` | 编译并运行 `_test.gofa` 中的 `test`/`assert`，在原始源码目录执行 |
+| `gofa lsp` | 通过标准输入输出提供语言服务器 |
+
+任务清单示例：
+
+```sh
+(cd examples && ../bin/gofa run tasks.gofa)
+```
+
+API 与工单服务示例：
+
+```sh
 cd examples/api
-../../bin/gofa check ./...
-../../bin/gofa fmt --check ./...
+../../bin/gofa check --tests ./...
 ../../bin/gofa test -race ./...
 ../../bin/gofa run .
 ```
 
-在另一个终端发出请求。
-
 ```sh
-curl -i http://127.0.0.1:8080/tasks
-```
-
-成功时返回 HTTP 200 和 JSON。文件缺失或内容非法时返回 HTTP 500。
-
-```json
-["更新文档","修复登录","补测试"]
-```
-
-### 项目与命令
-
-- 同一目录内的 .gofa 文件共享包和导入。库可显式写 package，未声明时使用目录名。带入口的命令包使用 main。项目内路径从最近的 go.mod 所在目录解析，检测循环依赖。Go 包可用 `import "fmt" as f` 起别名。
-- 在 examples/api 下执行 `../../bin/gofa build -o tasks-api .` 生成程序。build 遇到已有输出会停止。run 保留调用者的工作目录。
-- `gofa emit ./model` 输出该包的 Go 源码。Go 调用方使用导出的 ValidPriority。emit 每次输出一个包，依赖包需按模块目录分别导出。
-- `gofa test ./...` 发现子包，编译 _test.gofa 中的 test 和 assert。每个测试包在原始源码目录运行，可读取随附文件。仅在可信项目中执行。断言失败报告文件、行列及表达式。
-- `gofa fmt ./...` 直接调整缩进、行尾空白和末尾换行。使用 `--check` 只检查。当前保留行内间距和原换行。
-- check 和 test 的递归模式会处理嵌套 Gofa 模块。目录内每个文件都有独立入口、没有包声明或测试时，按多个独立命令检查。
-
-### 语言和互操作
-
-支持结构化接口、带类型上下文的表达式 Lambda、函数值与闭包。defer 在注册时保存调用参数，清理按逆序执行。失败清理使用 defer try ... catch。用 raw 保留末位 error 和同时返回的有效数据。
-
-```gofa
-package bridge
-
-import "io"
-import "errors"
-
-pub fn readChunk(reader: io.Reader) -> string throws {
-    let buf: List<byte> = [0, 0, 0, 0]
-    let (n, err) = raw reader.Read(buf)
-    let text = string(buf[0..<n])
-    if let cause = err {
-        if !errors.Is(cause, io.EOF) { throw cause }
-    }
-    return text
-}
-```
-
-[集成测试](internal/compiler/m3_test.go) 从 Go 外部测试包调用生成的 ReadChunk，覆盖同次返回数据和 EOF、非 EOF 错误、HTTP 注册、闭包捕获、defer、断言定位和循环依赖。
-
-## M4 泛型、枚举与并发
-
-在仓库根目录运行以下命令。
-
-```sh
-go build -o bin/gofa ./cmd/gofa
-./bin/gofa run examples/expressions
-./bin/gofa run examples/pipeline
-./bin/gofa check --tests ./...
-./bin/gofa test -race ./...
-```
-
-[表达式示例](examples/expressions/main.gofa) 演示函数类型实参推导、显式类型参数、接口约束、泛型结构体、变体载荷与守卫。程序依次输出“新增 写测试，优先级 3”、Ada、42 和“服务异常”。
-
-```gofa
-enum Command {
-    Add(title: string, priority: int)
-    Done(id: int)
-    ListAll
-}
-
-fn describe(cmd: Command) -> string {
-    return match cmd {
-        Command.Add(title, p) => "新增 ${title}，优先级 ${p}",
-        Command.Done(id) => "完成 #${id}",
-        Command.ListAll => "列出全部",
-    }
-}
-```
-
-增加 Archive 变体但不更新上面的 match，编译器会报告 `non-exhaustive match: missing Command.Archive`。带守卫的分支只处理部分输入。开放类型用 _ 或无条件变量绑定兜底。表达式仅计算一次，按顺序匹配。
-
-[并发示例](examples/pipeline/main.gofa) 完整包含设计文档第 12 节的两个代码块。生产者发送 1、2、3 后关闭通道，主函数遍历到关闭并打印 6。转发器在等待输入和等待输出时都支持关闭 stop 通道取消。[测试](examples/pipeline/pipeline_test.gofa) 通过 done 通道确认任务退出，无需固定延时。
-
-- channel<T>() 无缓冲，channel<T>(n) 带缓冲。Channel<T> 可传给 Send<T> 或 Recv<T>。单次接收写作 `let (value, ok) = <-ch`。
-- go 接受无返回值且不可失败的调用。select 支持发送、接收、忽略接收值和 default。调用者负责取消与等待，不提供自动任务组。
-- 整数区间用 `0..<n` 和 `1..=n`。上下界各求值一次。
-
-### VS Code
-
-[扩展说明](editors/vscode/README.md) 包含安装方法。可用 `python3 editors/vscode/package.py` 在当前目录生成 VSIX。用户设置中的 gofa.compilerPath 指向仓库 bin/gofa 的绝对路径。高亮与片段无需编译器，保存诊断和格式化仅在受信任工作区执行。命令行也可使用 `gofa fmt -` 从标准输入读取，或通过 `gofa check --tests ./...` 仅检查测试源码。
-
-## M5 工程化
-
-[工单服务](examples/issueboard) 使用 SQLite 和 UUID，通过三个包组织 HTTP、输入校验和通用集合逻辑。
-
-```sh
-go build -o bin/gofa ./cmd/gofa
 cd examples/issueboard
 ../../bin/gofa test -race ./...
 ../../bin/gofa run .
 ```
 
-新终端执行 `curl -i -X POST 'http://127.0.0.1:8091/issues?title=Review&priority=4'`。默认数据保存在当前目录 issues.db，Ctrl+C 停止服务。
+`gofa build`/`run`/`test` 只适合可信源码项目。
 
-[验收记录](docs/Engineering-M5.md) 包含接口说明、热缓存构建对照和可复现测试。VS Code 扩展 0.5.0 通过 gofa lsp 连接编译器，安装后重新加载窗口。
+## Go 互操作与工具链能力
 
-## M6 独立 IR 与本地泛型互操作
+- **模块与导入**：`import "github.com/..."` 引用外部 Go 包；`import gofa "相对路径"` 引用项目内 Gofa 包；支持 `as` 别名和 `_` 空白导入。
+- **Go 泛型**：支持 Go 泛型函数/类型的显式类型实参、实参推导和返回值使用；本地 Gofa 类型、泛型实例和可选类型可作为 Go 泛型类型实参。
+- **接口与回调**：本地结构体方法可实现 Go 接口约束；函数值/Lambda 可适配单方法 Go 接口；`http.HandlerFunc` 路径保留空值保护。
+- **raw 与解构**：可保留 Go 多返回值中的有效数据与末位 `error`，并进行元组解构。
+- **LSP**：诊断、类型补全、hover、定义/引用/符号导航、顶层函数重命名、格式化；支持 UTF-16 坐标和未保存 overlay。
+- **VS Code 扩展**：语法高亮、代码片段、保存诊断、格式化及 LSP 客户端，详见 [编辑器说明](editors/vscode/README.md)。
 
-表达式展开、可选值处理、错误传播、短路求值、循环和 match lowering 由独立 lowering 阶段生成结构化 IR，Go 后端只渲染 IR；golden 快照保持等价。类型检查器为当前包的结构体、枚举、接口和泛型结构体建立合成 go/types 视图，本地 Gofa 类型（含 `Box<User>` 这样的泛型实例化）可作为 Go 泛型函数与泛型类型的类型实参，并支持方法满足 `fmt.Stringer` 等接口约束及 `comparable` 约束。详见 [M6 记录](docs/Engineering-M6.md)。
+## 文档导航
 
-## M7 增量语义、Hover 与构建缓存
+- [文档中心](docs/README.md)：文档结构、阅读顺序与维护约定
+- [架构说明](docs/Architecture.md)：编译器分层、包模型、IR、缓存、LSP 与扩展点
+- [语言设计草案](docs/Gofa-Design-v0.1.md)：目标语言规范、语法示例与设计取舍
+- 工程里程碑记录：
+  - [M5 工程化验收](docs/Engineering-M5.md)
+  - [M6 独立 IR 与本地泛型互操作](docs/Engineering-M6.md)
+  - [M7 增量分析、hover 与构建缓存](docs/Engineering-M7.md)
+  - [M8 可选泛型实参、回调推导与失败缓存](docs/Engineering-M8.md)
+  - [M9 单方法 Go 接口回调适配](docs/Engineering-M9.md)
+- [VS Code 扩展](editors/vscode/README.md)
 
-LSP 检查器按包内容与依赖指纹缓存本地编译结果和类型元数据，编辑单个包时未变化的依赖包直接复用；hover 返回表达式与声明的推导类型（例如 `List<string>`、`Map<string, int>`、`string?`）。`gofa build` 与 `gofa run` 使用磁盘二进制缓存，命中时跳过重复 Go 构建，缓存键覆盖生成模块、模块清单、本地 `replace` 目录、Go 工具链版本与目标环境；缓存目录可用 `GOFA_CACHE_DIR` 指定。详见 [M7 记录](docs/Engineering-M7.md)。
+## 实现状态与当前边界
 
-## M8 Go 泛型可选实参、回调推导与失败诊断缓存
+已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、失败诊断缓存、构建二进制缓存、VS Code 扩展及 Go 泛型/单方法接口互操作。
 
-可选类型现在可作为显式或推导的 Go 泛型类型实参，并支持 `nil` 实参、`comparable` 约束、泛型结果字段与方法，以及返回值继续使用 `??`、`?.` 和 `if let`。Go 泛型函数可从 Lambda 回调体推导仅出现在返回位置的结果类型参数；参数类型仍需由其他实参确定。包级检查缓存也保存语法与编译失败诊断，修改出错源文件后自动失效。详见 [M8 记录](docs/Engineering-M8.md)。
+仍未完成或需要谨慎使用：
 
-## M9 单方法 Go 接口回调适配
+- 复杂 Go 泛型联合/交叉约束的本地化诊断；
+- 多方法 Go 接口由单个函数/Lambda 自动适配、可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导；
+- 函数级增量分析、`gofa test` 结果缓存、DAP 调试适配器；
+- `go.work`、vendor、多模块工作区和任意 CGO 环境；
+- 语言设计草案中尚未落地的新语法提案；
+- 可选类型跨 Go 边界以 `__gofaOption[T]` 具名包装传递，第三方 Go 库无法直接理解其语义；
+- 独立类型与控制流阶段可收集多个诊断，但语法阶段和部分生成阶段仍报告首个错误。
 
-Gofa 顶层函数、函数值和 Lambda 现在可以直接作为任意单方法 Go 接口的实现，例如 `http.Handle("/x", handle)`、`http.Handle("/x", (w, r) => handle(w, r))` 或自定义 `Handler`/`Writer` 接口。支持普通返回值、无返回值以及具名 `throws` 函数映射到 `error` 或 `(T, error)` 方法；多方法接口、可变参数方法和 Lambda 直接实现 `throws` 方法会给出明确诊断。详见 [M9 记录](docs/Engineering-M9.md)。
+## 开发与全量回归
 
-## 当前边界
+```sh
+go build -o bin/gofa ./cmd/gofa
+go vet ./...
+go test -race -count=1 ./...
+./bin/gofa check --tests ./...
+./bin/gofa fmt --check ./...
+(cd examples/api && ../../bin/gofa test -race ./...)
+(cd examples/issueboard && ../../bin/gofa test -race ./...)
+node editors/vscode/bridge.test.js "$PWD/bin/gofa"
+```
 
-多包泛型已验证公开函数、结构体、方法以及公开枚举的跨包构造与匹配。调用 Go 泛型函数支持从实参与回调上下文推导类型实参，也支持显式类型实参、raw 与多值解构；导入的泛型 Go 类型及其实例化方法可用于注解和返回值，本地结构体、枚举、接口、泛型实例与可选类型可作为 Go 泛型实参。可选类型在 Go 边界使用 `__gofaOption[T]` 具名包装，第三方库只能将其作为不透明泛型值；单方法 Go 接口可由函数或 Lambda 适配，但多方法接口、可变参数接口方法、Lambda 直接声明 `throws` 与复杂泛型约束组合仍有待完善。名称解析、作用域、声明类型、独立类型与控制流检查可报告多个错误（E0102/E0103/E0104/E0201/E0401），语法和生成阶段仍报告首个错误；检查覆盖声明类型引用与泛型实参数量、泛型实参约束满足（含结构体字段、方法签名、局部注解、枚举载荷、接口签名和通道类型实参）、泛型实例化的嵌套可选拒绝、重复字段与包级名称、Map 键可比较性、表达式、调用、记录、可选值、Lambda、模式、通道、Go 导入签名与 Go 泛型实例化，以及返回路径、不可达语句、match 穷尽性、try/catch/throw、defer/go 和可变迭代限制，生成 Go 后的 go/types 仍作为兜底。编辑器补全对局部值和表达式提供类型驱动的字段、方法、接口约束成员、集合操作及 Go 类型成员建议；hover 提供局部值、字段、方法和声明推导类型；包别名与符号导航仍主要使用源码索引和 Go 包级成员。编译器使用最近的 go.mod，不解析 go.work。增量缓存为包粒度，构建缓存不覆盖 `gofa test` 的执行结果。
+新增语言或编译器行为时，应同时补充运行时/诊断测试、必要的 golden 快照、对应工程记录文档，并保持全量回归通过。

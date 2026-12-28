@@ -1,0 +1,191 @@
+# Gofa 架构说明
+
+本文说明 Gofa 编译器的分层、模块职责、数据流、缓存和扩展点。当前语言能力与使用边界见根 [README](../README.md)，目标语言设计见 [语言设计草案](Gofa-Design-v0.1.md)。
+
+## 1. 设计目标
+
+Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
+
+1. **Go 是最终运行时与构建工具链**：不引入独立虚拟机或运行时；生成标准 Go 包，由 Go 工具链执行构建、测试和竞态检测。
+2. **语义分层**：解析、名称/声明/类型/控制流检查、降低（lowering）到 IR、Go 渲染、最终校验各自独立。
+3. **源码诊断优先**：错误尽量定位回 `.gofa` 源位置；生成后的 `go/types` 错误通过 `//line` 映射回 Gofa 诊断。
+4. **互操作显式化**：Gofa 类型与 Go 类型之间的转换、可选值包装、错误映射和回调适配由编译器显式处理，不依赖运行时反射。
+5. **可增量编辑**：LSP 复用 Go 导出信息与本地包编译结果；CLI 构建缓存避免重复链接。
+6. **输出可检查**：`gofa emit` 输出格式化 Go 源码，主要示例保持 golden 快照。
+
+## 2. 总体数据流
+
+```text
+源文件 / overlay
+    │
+    ├── parse (parser.go, syntax.go) ───────────────────────┐
+    │                                                       │
+    ├── project.Load (project.go) ── go.mod / go.sum ──┐    │
+    │        │                                          │    │
+    │        ├── import gofa "x" → 递归加载本地 .gofa 包  │    │
+    │        └── import "go/pkg" → modules.go / go list │    │
+    │                                                     │    │
+    ├── validateProgram (declarations.go, semantic.go) ──┤    │
+    ├── checkTypes (typecheck.go)                         │    │
+    │        ├── localtypes.go：本地声明合成 go/types 视图 │    │
+    │        ├── gogeneric.go：Go 泛型实例化与推导         │    │
+    │        ├── interop.go：Go/Gofa 类型转换与 raw        │    │
+    │        └── callbacks.go：单方法 Go 接口回调适配      │    │
+    │                                                     │    │
+    ├── generate (emit.go) ── lowerer (lower.go, ir.go, ...) │
+    │        └── IR 渲染为 Go 源码 + 适配器声明 + //line     │
+    │                                                     │    │
+    └── go/parser + go/types 最终校验 → gofmt → gofa.go  ◄─┘
+                 │
+                 └── go build / go test / go run（临时模块）
+```
+
+## 3. 分层与模块职责
+
+### CLI 层
+
+| 路径 | 职责 |
+|---|---|
+| `cmd/gofa/main.go` | 命令入口、参数解析、单文件/项目编译、临时 Go 模块构建、`check`/`fmt`/`emit`/`build`/`run`/`test`/`lsp` 调度 |
+| `cmd/gofa/cache.go` | `build`/`run` 二进制缓存：缓存目录、键计算、本地 `replace` 目录哈希、原子复制 |
+
+### 源模型与解析
+
+| 路径 | 职责 |
+|---|---|
+| `internal/compiler/parser.go` | 递归下降解析器，生成带 `scanner.Position` 的 `program`/`function`/`statement`/`expr` AST，解析类型、表达式、模式、测试与声明 |
+| `internal/compiler/syntax.go` | 词法与语法辅助、源位置/字符处理、语法结构 |
+| `internal/compiler/type.go` | Gofa 类型模型 `Type`：named/optional/list/map/chan/func/pointer/tuple/void，提供 `String`（Go 语法）、替换、比较与结构查询 |
+| `internal/compiler/format.go` | `gofa fmt` 格式化器（缩进、行尾空白、末尾换行） |
+
+### 项目与依赖
+
+| 路径 | 职责 |
+|---|---|
+| `internal/compiler/project.go` | 查找最近 `go.mod`、目录/文件扫描、`.gofa` 解析、本地包递归加载与循环检测、测试源生成、包级缓存与失败缓存 |
+| `internal/compiler/modules.go` | `resolver`、`go list -mod=readonly -deps -export` 批量加载 Go 导出、`go/importer` 统一包身份、临时 `go.mod`/`go.sum` 与相对 `replace` 写入 |
+
+包模型：
+
+- 一个目录一个包，未声明 `package` 的命令目录默认生成 `main`；
+- `import gofa "model"` 表示项目内相对模块根的 Gofa 包；普通 `import "fmt"` / `import "github.com/..."` 表示 Go 包；
+- 所有路径相对于最近的 `go.mod` 根解析，根外或循环导入被拒绝；
+- 每个本地包生成 `gofa.go`；含 `_test.gofa` 时另生成 `gofa_test.go`；
+- 同一目录内多个独立入口脚本由 `IndependentCommands` 识别并按独立单文件检查。
+
+### 门面与诊断
+
+| 路径 | 职责 |
+|---|---|
+| `internal/compiler/check.go` | 对外 `Checker` 门面：`Check`、`Hover`、`CompleteAt`、`GoMembers`，为 LSP 复用 resolver 和包缓存 |
+| `internal/compiler/emit.go` | `Compile`/`compileUnit`/`compileUnitProbe` 编译管线入口、`compiler` 状态、Go 源码装配、最终 `go/types` 校验、格式化、`compiledPackage` 构建 |
+| `internal/compiler/diagnostics.go` | `Diagnostic`、`DiagnosticList`、错误码分类、`Diagnostics`/`Explain` 源码片段格式化、panic 诊断恢复 |
+| `internal/compiler/symbols.go` | 包内函数、方法、结构体、枚举、接口符号表与冲突检查、跨包公开符号绑定、`compiledPackage` 元数据 |
+| `internal/compiler/declarations.go` | 声明校验：公开命名、类型引用、泛型参数数量/约束、重复字段和包级名称、Map 键可比较性 |
+| `internal/compiler/semantic.go` | 名称解析、作用域、赋值/控制流/断言/`defer`/`go`/迭代修改等语义检查（独立于类型推导） |
+| `internal/compiler/typecheck.go` | 表达式/语句类型推导、函数返回推导、泛型调用与约束检查、控制流返回路径、诊断收集、hover 类型记录 |
+
+面向编辑器的门面：`check.go`/`completion.go`/`hover.go` 与 LSP 共用编译语义，避免为编辑器维护第二套规则。
+
+### 类型检查与 Go 互操作
+
+| 路径 | 职责 |
+|---|---|
+| `internal/compiler/typecheck.go` | Gofa 类型检查核心、Go 调用参数检查、控制流、Lambda、模式、集合/通道、诊断收集 |
+| `internal/compiler/interop.go` | Go ↔ Gofa 类型转换（`convertGoType`/`goType`）、Go 调用签名、raw 多结果、Go 泛型实例化结果的渲染与 Go 回调基础处理 |
+| `internal/compiler/localtypes.go` | 将本地 Gofa 结构体、枚举、接口与 `__gofaOption[T]` 合成为布局一致的 `go/types` 视图，仅用于检查 |
+| `internal/compiler/gogeneric.go` | Go 泛型函数类型实参推导/显式实例化、约束/联合模式匹配、Lambda 回调结果类型参数推导 |
+| `internal/compiler/callbacks.go` | 单方法 Go 接口适配元数据、签名匹配与诊断、适配器声明生成、IR 包装 |
+| `internal/compiler/generic.go` | Gofa 自身泛型函数/结构体绑定、推断、约束替换与泛型结果检查 |
+
+合成 `go/types` 视图：
+
+- 本地类型不会生成第二份运行时定义；视图只服务于 Go 泛型约束、接口实现和 `comparable` 检查；
+- `__gofaOption[T]` 在生成 Go 与合成视图中都表示 `struct { item T; ok bool }`；
+- 最终生成的 Go 源码仍通过 `go/types` 检查，保证合成视图与真实声明一致。
+
+### Lowering、IR 与 Go 后端
+
+| 路径 | 职责 |
+|---|---|
+| `internal/compiler/lower.go` | lowering 入口：语句/表达式求值、作用域、`??`/`?.`、`try/catch/throw`、循环/条件控制流、代码生成上下文 |
+| `internal/compiler/ir.go` | 结构化 IR 节点（表达式、语句、`//line` 标记）与 Go 后端渲染器 |
+| `internal/compiler/emit.go` | 生成函数骨架、声明、`//line`、最终校验与格式化 |
+| `internal/compiler/data.go` | 字面量、记录构造、可选值构造/解构、预期类型转换、import 与辅助函数注入 |
+| `internal/compiler/collections.go` | 列表/Map 方法、索引、切片、循环、内置集合辅助函数（`__gofaGet` 等） |
+| `internal/compiler/enums.go` | 枚举声明、变体构造/访问、`match` 展开与穷尽分派 |
+| `internal/compiler/concurrency.go` | 通道、`go`、`select`、`defer` 展开 |
+| `internal/compiler/interop.go` | raw 结果处理、Go 方法/多结果/回调辅助、外部可选结果转换 |
+
+lowering 负责的语义展开：
+
+- 可选值统一使用 `__gofaOption[T]{item, ok}`；`??` 右侧惰性求值；`?.` 只在有效时拆包；
+- `try` 展开为显式错误检查、零值构造和返回/传播；`catch` 使用显式恢复块而不依赖异常；
+- `&&`/`||` 保留短路，条件中的 `try` 留在条件内；
+- 列表/Map 的 `for`、`for mut`、`enumerated`、区间循环与 `match` 展开为显式 IR 控制流；
+- 回调适配器（M9）在 lowering 需求时生成 `__gofaAdapterN` 结构体和转发方法；
+- 临时变量名 `__gofaN` 编号保持稳定，以维持 golden 快照等价。
+
+### 编辑器与增量缓存
+
+| 路径 | 职责 |
+|---|---|
+| `internal/compiler/project.go` | 包级缓存键、成功/失败 `cacheEntry`、依赖指纹传播、测试源生成 |
+| `internal/compiler/check.go` | `Checker` 跨请求复用 resolver、overlay 检查、hover 查询、Go 成员查询 |
+| `internal/compiler/completion.go` | 成员补全：接收者类型推导、探测成员 `_gofaProbe`、类型驱动候选（Gofa 记录/接口/集合/Go 类型） |
+| `internal/compiler/hover.go` | `typedSpan` 类型记录、`DisplayType` 格式化、位置 hover 查询 |
+| `internal/lsp/server.go` | JSON-RPC stdio 服务、全文同步、诊断发布、补全/格式化/符号等请求分发 |
+| `internal/lsp/symbols.go` | 词法符号索引、定义/引用/重命名/文档与工作区符号、hover 集成 |
+
+缓存层次：
+
+1. **Go 导出缓存**：`resolver.exports` 缓存 `go list` 结果与导出文件路径，一次加载供整个编译和请求复用；保存文件/变更通知时清空 Checker。
+2. **本地包结果缓存**：键包含包路径、文件内容/overlay、`go.mod`/`go.sum` 指纹、测试模式与依赖递归指纹；命中时直接复用 `compiledPackage`（源码、`typesPkg`、公开符号、枚举/接口/结构体元数据、hover `typeInfo`、测试源码）。
+3. **失败诊断缓存**：解析失败按已读取前缀指纹缓存；声明/类型/控制流/生成/最终 Go 校验失败按完整包指纹缓存，内容变化后自然失效。
+4. **构建二进制缓存**：`cmd/gofa/cache.go` 以生成模块全部文件、模块清单、本地 `replace` 目录树、`GOVERSION`/`GOOS`/`GOARCH`/`CGO_ENABLED`/`GOFLAGS` 计算 SHA-256，原子写缓存；`GOFA_CACHE_DIR` 可隔离/覆盖缓存目录。
+
+### 语言服务器与 VS Code
+
+- 协议：`gofa lsp` 通过 stdin/stdout 传输 LSP JSON-RPC，全文同步，UTF-16 位置换算；
+- 诊断：`Checker.Check` 返回结构化 `Diagnostic`/`DiagnosticList`，LSP 逐条发布并映射回打开文档；
+- 补全：对不完整成员表达式注入 `_gofaProbe`，复用同一语义检查得到字段/方法候选；
+- hover：优先保留顶层声明源码签名，对值、字段、方法与表达式返回 `type: <Gofa 类型>`；
+- 符号导航：源码词法索引覆盖定义/引用/重命名/文档与工作区符号，Go 包成员提供导出名称补全和签名悬停；
+- 扩展：VS Code 扩展通过 `gofa.compilerPath` 或 `PATH` 启动 `gofa lsp`，静态高亮/片段无需编译器，诊断/格式化在受信任工作区启用。
+
+## 4. 错误模型
+
+- `fail`/`failCode` 通过 panic 携带 `Diagnostic`，由编译器边界 `recoverDiagnostic` 捕获为返回错误；
+- 可恢复的多处错误由 `collector` 收集为 `DiagnosticList`，CLI 与 LSP 逐条展示；
+- 诊断码包括 `E0100`（未分类）、`E0102`（未知名称）、`E0103`（类型/语义/互操作）、`E0104`（重复声明）、`E0201`（遗漏错误处理）、`E0301`（Go 依赖加载）、`E0401`（match 未穷尽）；
+- 生成 Go 后 `go/parser`/`go/types` 错误用 `//line` 映射回 `.gofa` 位置；无法映射的保留 Go 信息；
+- `emit` 输出会移除 `//line` 指令，`check`/`build` 临时生成文件保留位置映射供最终校验。
+
+## 5. 构建、测试与运行流程
+
+1. `Project.Load` 递归加载本地 Gofa 包并解析 Go 导入；
+2. 每个包独立执行语义检查、lowering、Go 渲染和最终校验；
+3. `Project.Write` 生成临时 Go 模块，保留 `go.mod`/`go.sum` 并改写相对 `replace` 为原根绝对路径；
+4. `gofa test` 生成 `gofa_test.go` 调用 `_test.gofa` 中的 `test`/`assert`，在源码目录执行，使相对文件访问符合开发预期；
+5. `gofa build`/`run` 在构建前后计算/命中二进制缓存；`gofa test` 仍由 Go 自身构建/测试缓存加速。
+
+## 6. 当前架构边界与扩展点
+
+- **增量粒度**：包级缓存而非函数级；失败缓存不缓存跨包父级依赖失败汇总，只缓存出错包本身；
+- **编辑器 Go 导航**：Go 成员补全/悬停使用导出信息，尚未建立完整 Go 源码索引；
+- **回调适配**：单方法 Go 接口由函数/Lambda 适配；多方法接口依赖带方法的结构体，可变参数接口方法和 Lambda `throws` 尚未支持；
+- **泛型约束**：复杂 Go 联合/交叉约束直接交由 `go/types` 校验，诊断尚未本地化；
+- **调试**：无 DAP/调试适配器；可通过 `gofa emit` 查看生成 Go 并使用 Go 工具链调试；
+- **模块环境**：仅解析最近 `go.mod`，不支持 `go.work`、vendor 矩阵或任意 CGO 构建环境；
+- **后续扩展建议**：
+  - 在 `callbacks.go` 扩展多方法/泛型回调适配器；
+  - 在 `project.go`/`emit.go` 探索函数级增量与依赖失败汇总缓存；
+  - 在 `modules.go` 增加 `go.work`/构建环境指纹；
+  - 新增 `cmd/gofa dap` 或编辑器调试桥接生成 Go 的调试信息。
+
+## 7. 相关文档
+
+- [文档中心](README.md)
+- [根 README](../README.md)
+- [语言设计草案](Gofa-Design-v0.1.md)
+- [M5 工程化验收](Engineering-M5.md) · [M6](Engineering-M6.md) · [M7](Engineering-M7.md) · [M8](Engineering-M8.md) · [M9](Engineering-M9.md)
