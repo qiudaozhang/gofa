@@ -124,6 +124,67 @@ fn main() { fmt.Println<int>(1) }`,
 	}
 }
 
+func TestGoGenericLocalTypeArgsRuntime(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "helper/go.mod"), "module example.org/localhelper\n\ngo 1.23\n")
+	put(t, filepath.Join(root, "helper/helper.go"), `package localhelper
+
+import "fmt"
+
+func Twice[T any](v T) []T { return []T{v, v} }
+func Describe[T fmt.Stringer](v T) string { return "value=" + v.String() }
+func Same[T comparable](a, b T) bool { return a == b }
+
+type Wrapper[T any] struct{ V T }
+func MakeWrapper[T any](v T) Wrapper[T] { return Wrapper[T]{V: v} }
+func (w Wrapper[T]) Unwrap() T { return w.V }
+`)
+	put(t, filepath.Join(root, "go.mod"), `module example.org/localgeneric
+
+go 1.23
+
+require example.org/localhelper v0.0.0
+
+replace example.org/localhelper => ./helper
+`)
+	put(t, filepath.Join(root, "main.gofa"), `import "example.org/localhelper" as h
+
+struct User {
+    name: string
+    pub fn string() -> string => self.name
+}
+struct Point { x: int y: int }
+enum Color { Red Green }
+struct Box<T> { value: T }
+
+fn main() {
+    let u = User{name: "Ada"}
+    let users = h.Twice(u)
+    println(len(users), users[1].name)
+    println(h.Describe<User>(u))
+    println(h.Same<Point>(Point{x: 1, y: 2}, Point{x: 1, y: 2}))
+    println(h.Same<Color>(Color.Red, Color.Red))
+    let bx: Box<User> = Box<User>{value: u}
+    println(h.Twice<Box<User>>(bx)[0].value.name)
+    let w = h.MakeWrapper(bx)
+    println(w.Unwrap().value.name)
+}
+`)
+	p := runProject(t, root, false)
+	runGenerated(t, p, map[string]string{"main_test.go": `package main
+func Example() {
+ main()
+ // Output:
+ // 2 Ada
+ // value=Ada
+ // true
+ // true
+ // Ada
+ // Ada
+}
+`})
+}
+
 func TestGoGenericHelperModuleRuntime(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "helper/go.mod"), "module example.org/helper\n\ngo 1.23\n")

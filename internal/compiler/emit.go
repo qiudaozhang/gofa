@@ -21,6 +21,7 @@ import (
 )
 
 type signature struct {
+	callee   irExpr
 	name     string
 	result   Type
 	throws   bool
@@ -40,6 +41,14 @@ type compiler struct {
 	imports   map[string]string
 	imp       types.Importer
 	probe     *probeState
+	pathName  string
+	// Synthetic go/types view of declarations in the package being compiled.
+	// It is used only while type checking generic Go interoperability; the
+	// authoritative definitions are the generated Go source checked afterwards.
+	localPkg     *types.Package
+	localOrigins map[string]*types.Named
+	localTypes   map[string]types.Type
+	localErrors  map[string]error
 }
 
 func (f *function) key() string {
@@ -121,12 +130,17 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	defer recoverDiagnostic(&err)
 	c := &compiler{
 		local: map[string]bool{}, foreign: map[string]types.Type{}, aliases: map[string]string{},
-		packages:  make(map[string]*types.Package),
-		generated: make(map[string]string),
-		active:    make(map[string]bool),
-		imports:   make(map[string]string),
-		imp:       imp,
-		probe:     probe,
+		packages:     make(map[string]*types.Package),
+		generated:    make(map[string]string),
+		active:       make(map[string]bool),
+		imports:      make(map[string]string),
+		imp:          imp,
+		probe:        probe,
+		pathName:     pathName,
+		localPkg:     types.NewPackage(pathName, prog.name),
+		localOrigins: map[string]*types.Named{},
+		localTypes:   map[string]types.Type{},
+		localErrors:  map[string]error{},
 	}
 	for i, f := range prog.funcs {
 		if f.test != "" {
@@ -322,32 +336,34 @@ func (c *compiler) resolve(e *expr) signature {
 	name := e.atom
 	if f := c.syms.funcs[name]; f != nil {
 		if pkg, _, ok := strings.Cut(name, "."); ok && c.local[pkg] {
-			return signature{name: pkg + "." + f.goName(), result: f.result, throws: f.throws}
+			callName := pkg + "." + f.goName()
+			return signature{callee: qualifiedIRName(callName), name: callName, result: f.result, throws: f.throws}
 		}
 		if !f.explicit {
 			c.generate(f)
 		}
-		return signature{name: f.goName(), result: f.result, throws: f.throws}
+		callName := f.goName()
+		return signature{callee: irName{callName}, name: callName, result: f.result, throws: f.throws}
 	}
 	switch name {
 	case "close":
-		return signature{name: name}
+		return signature{callee: irName{name}, name: name}
 	case "println":
 		c.imports["fmt"] = "__gofaFmt"
-		return signature{name: "__gofaFmt.Println"}
+		return signature{callee: qualifiedIRName("__gofaFmt.Println"), name: "__gofaFmt.Println"}
 	case "error":
 		c.imports["errors"] = "__gofaErrors"
-		return signature{name: "__gofaErrors.New", result: typeBasic("error")}
+		return signature{callee: qualifiedIRName("__gofaErrors.New"), name: "__gofaErrors.New", result: typeBasic("error")}
 	case "wrap":
 		c.wrap = true
 		c.imports["fmt"] = "__gofaFmt"
-		return signature{name: "__gofaWrap", result: typeBasic("error")}
+		return signature{callee: irName{"__gofaWrap"}, name: "__gofaWrap", result: typeBasic("error")}
 	case "bytes":
-		return signature{name: "[]byte", result: typeList(typeBasic("byte"))}
+		return signature{callee: irName{"[]byte"}, name: "[]byte", result: typeList(typeBasic("byte"))}
 	case "string", "int", "bool":
-		return signature{name: name, result: typeBasic(name)}
+		return signature{callee: irName{name}, name: name, result: typeBasic(name)}
 	case "len":
-		return signature{name: name, result: typeBasic("int")}
+		return signature{callee: irName{name}, name: name, result: typeBasic("int")}
 	}
 	pkg, member, ok := strings.Cut(name, ".")
 	if !ok || c.packages[pkg] == nil {
@@ -361,13 +377,15 @@ func (c *compiler) resolve(e *expr) signature {
 	if !ok || !obj.Exported() {
 		fail(e.pos, "unknown Go function %s", name)
 	}
-	return c.goSignature(e, name, obj.Type().(*types.Signature))
+	sig := c.goSignature(e, name, obj.Type().(*types.Signature))
+	sig.callee = qualifiedIRName(name)
+	return sig
 }
 
-type generator struct {
+type lowerer struct {
 	*compiler
 	f                       *function
-	b                       strings.Builder
+	body                    *[]irStmt
 	vars                    map[string]Type
 	mutable, ref, iterating map[string]bool
 	cleanup                 bool
@@ -376,9 +394,29 @@ type generator struct {
 	inferred                bool
 }
 
-func (g *generator) line(format string, args ...any) { fmt.Fprintf(&g.b, format+"\n", args...) }
-func (g *generator) mark(p scanner.Position)         { g.line("//line %s:%d:%d", p.Filename, p.Line, p.Column) }
-func (g *generator) temp() string                    { g.seq++; return fmt.Sprintf("__gofa%d", g.seq) }
+func qualifiedIRName(name string) irExpr {
+	if pkg, member, ok := strings.Cut(name, "."); ok {
+		return irSelector{x: irName{pkg}, name: member}
+	}
+	return irName{name}
+}
+
+func (g *lowerer) emit(s irStmt) { *g.body = append(*g.body, s) }
+func (g *lowerer) mark(p scanner.Position) {
+	g.emit(irMark{pos: p})
+}
+func (g *lowerer) temp() string { g.seq++; return fmt.Sprintf("__gofa%d", g.seq) }
+
+// collect lowers a nested block into a fresh statement list while sharing the
+// lowerer's scopes and temporary counter.
+func (g *lowerer) collect(fn func()) []irStmt {
+	outer := g.body
+	var inner []irStmt
+	g.body = &inner
+	fn()
+	g.body = outer
+	return inner
+}
 
 // Infer callees on demand. An explicit result breaks recursive dependencies.
 func (c *compiler) generate(f *function) {
@@ -389,7 +427,8 @@ func (c *compiler) generate(f *function) {
 		fail(f.pos, "recursive inference requires an explicit return type for %s", f.name)
 	}
 	c.active[f.key()] = true
-	g := &generator{compiler: c, f: f, vars: map[string]Type{}, mutable: map[string]bool{}, ref: map[string]bool{}, iterating: map[string]bool{}}
+	var body []irStmt
+	g := &lowerer{compiler: c, f: f, body: &body, vars: map[string]Type{}, mutable: map[string]bool{}, ref: map[string]bool{}, iterating: map[string]bool{}}
 	receiver := ""
 	if f.owner != "" {
 		owner := f.owner
@@ -424,26 +463,21 @@ func (c *compiler) generate(f *function) {
 		fail(f.pos, "main cannot return a value")
 	}
 	// Missing-return analysis belongs to the semantic pass. Keeping the
-	// generator free of it lets terminating loops participate in that analysis
-	// while generated Go still gets the toolchain's final validation.
+	// lowering pass free of it lets terminating loops participate in that
+	// analysis while generated Go still gets the toolchain's final validation.
 	result := f.result.String()
 	if f.throws {
 		if result == "" {
 			result = "error"
 			if !ends {
-				g.line("return nil")
+				g.emit(irReturn{values: []irExpr{irLit{"nil"}}})
 			}
 		} else {
 			result = "(" + result + ",error)"
 		}
 	}
-	// Propagation may precede the first return that determines the result.
-	body := g.b.String()
-	errorReturn := "return "
-	if !f.result.IsZero() {
-		errorReturn = "var __gofaZero " + f.result.String() + "\nreturn __gofaZero,"
-	}
-	body = strings.ReplaceAll(body, "\x00", errorReturn)
-	c.generated[f.key()] = fmt.Sprintf("//line %s:%d:%d\nfunc %s(%s) %s {\n%s}\n", f.pos.Filename, f.pos.Line, f.pos.Column, receiver+f.goName()+f.genericDecl(), strings.Join(params, ","), result, body)
+	var rendered strings.Builder
+	renderIRBody(&rendered, body, "", f)
+	c.generated[f.key()] = fmt.Sprintf("//line %s:%d:%d\nfunc %s(%s) %s {\n%s}\n", f.pos.Filename, f.pos.Line, f.pos.Column, receiver+f.goName()+f.genericDecl(), strings.Join(params, ","), result, rendered.String())
 	delete(c.active, f.key())
 }

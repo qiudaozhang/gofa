@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -87,7 +88,7 @@ func (c *compiler) declareEnums(src *strings.Builder, p program) {
 		}
 	}
 }
-func (g *generator) enumValue(e *expr, d *enumeration) value {
+func (g *lowerer) enumValue(e *expr, d *enumeration) value {
 	v := d.find(e.atom)
 	if v.tag == 0 {
 		fail(e.pos, "unknown variant %s.%s", d.name, e.atom)
@@ -99,37 +100,49 @@ func (g *generator) enumValue(e *expr, d *enumeration) value {
 		fail(e.pos, "enum construction does not throw")
 	}
 	if pkg := enumPackage(d); pkg != "" {
-		var args []string
+		var args []irExpr
 		for i, a := range e.args {
 			args = append(args, g.expected(a, v.fields[i].typ).code)
 		}
-		return value{pkg + "." + enumConstructorName(d, v) + "(" + strings.Join(args, ",") + ")", typeNamed(d.name, nil)}
+		return value{irCallNamed(pkg+"."+enumConstructorName(d, v), args...), typeNamed(d.name, nil)}
 	}
-	parts := []string{fmt.Sprintf("tag:%d", v.tag)}
+	fields := []irField{{key: "tag", value: irLit{strconv.Itoa(v.tag)}}}
 	for i, a := range e.args {
-		parts = append(parts, v.slot(i)+":"+g.expected(a, v.fields[i].typ).code)
+		fields = append(fields, irField{key: v.slot(i), value: g.expected(a, v.fields[i].typ).code})
 	}
-	return value{d.name + "{" + strings.Join(parts, ",") + "}", typeNamed(d.name, nil)}
+	return value{irComposite{typ: d.name, fields: fields}, typeNamed(d.name, nil)}
 }
-func (g *generator) matchValue(e *expr, expected Type) value {
+func (g *lowerer) matchValue(e *expr, expected Type) value {
 	input := g.eval(e.base)
 	d := g.syms.lookupEnum(input.typ.String())
 	if len(e.arms) == 0 {
 		fail(e.pos, "empty match")
 	}
 	subject, result := g.temp(), g.temp()
-	g.line("%s := %s\n_ = %s", subject, input.code, subject)
-	tag := subject + ".tag"
+	g.emit(irOne(":=", irIdent(subject), input.code))
+	g.emit(irOne("=", irIdent("_"), irIdent(subject)))
+	tag := irExpr(irSel(irIdent(subject), "tag"))
 	importedEnum := d != nil && enumPackage(d) != ""
 	if importedEnum {
-		tag = subject + ".GofaTag()"
+		tag = irCallExpr(irSel(irIdent(subject), "GofaTag"))
 	}
 	if d != nil {
-		g.line("if %s<1 || %s>%d { panic(%q) }", tag, tag, len(d.variants), "invalid "+d.name+" tag")
+		cond := irBinary{
+			op: "||", bare: true,
+			x: irBinary{op: "<", x: tag, y: irLit{"1"}, bare: true},
+			y: irBinary{op: ">", x: tag, y: irLit{strconv.Itoa(len(d.variants))}, bare: true},
+		}
+		panicStmt := irExprStmt{irCallNamed("panic", irLit{strconv.Quote("invalid " + d.name + " tag")})}
+		g.emit(irIf{cond: cond, body: []irStmt{panicStmt}})
 	}
 	// Use an ordinary switch so break leaves the match while try can still
 	// return from the enclosing Gofa function.
-	sub := &generator{compiler: g.compiler, f: g.f, vars: g.vars, mutable: g.mutable, ref: g.ref, iterating: g.iterating, seq: g.seq, cleanup: g.cleanup}
+	var body []irStmt
+	sub := &lowerer{
+		compiler: g.compiler, f: g.f, body: &body,
+		vars: g.vars, mutable: g.mutable, ref: g.ref, iterating: g.iterating,
+		seq: g.seq, cleanup: g.cleanup,
+	}
 	seen := map[string]bool{}
 	exhaustive := false
 	typ := expected
@@ -139,6 +152,8 @@ func (g *generator) matchValue(e *expr, expected Type) value {
 		}
 		restore := sub.scope()
 		sub.mark(arm.pos)
+		var armCond irExpr
+		blockForm := false
 		switch {
 		case arm.owner != "":
 			if d == nil || arm.owner != input.typ.String() {
@@ -154,45 +169,72 @@ func (g *generator) matchValue(e *expr, expected Type) value {
 			if arm.guard == nil {
 				seen[arm.variant] = true
 			}
-			sub.line("if %s==%d {", tag, v.tag)
-			for i, name := range arm.names {
-				if name == "_" {
-					continue
-				}
-				field := subject + "." + v.slot(i)
-				if importedEnum {
-					field = subject + "." + enumGetterName(v, i) + "()"
-				}
-				sub.line("%s := %s\n_ = %s", name, field, name)
-				sub.bind(name, v.fields[i].typ, false)
-			}
+			armCond = irBinary{op: "==", x: tag, y: irLit{strconv.Itoa(v.tag)}, bare: true}
 		case len(arm.literals) > 0:
-			var tests []string
+			var tests []irExpr
 			for _, lit := range arm.literals {
-				tests = append(tests, subject+"=="+lit)
+				tests = append(tests, irBinary{op: "==", x: irIdent(subject), y: irLit{lit}, bare: true})
 			}
-			sub.line("if %s {", strings.Join(tests, "||"))
+			if len(tests) == 1 {
+				armCond = tests[0]
+			} else {
+				armCond = tests[0]
+				for _, t := range tests[1:] {
+					armCond = irBinary{op: "||", x: armCond, y: t, bare: true}
+				}
+			}
 		default:
-			sub.line("{")
+			blockForm = true
 			if arm.binding != "_" {
 				sub.bind(arm.binding, input.typ, false)
-				sub.line("%s := %s\n_ = %s", arm.binding, subject, arm.binding)
 			}
 			exhaustive = arm.guard == nil
 		}
-		if arm.guard != nil {
-			cond := sub.eval(arm.guard)
-			sub.line("if %s {", cond.code)
+		armBody := sub.collect(func() {
+			switch {
+			case arm.owner != "":
+				v := d.find(arm.variant)
+				for i, name := range arm.names {
+					if name == "_" {
+						continue
+					}
+					var field irExpr
+					if importedEnum {
+						field = irCallExpr(irSel(irIdent(subject), enumGetterName(v, i)))
+					} else {
+						field = irSel(irIdent(subject), v.slot(i))
+					}
+					sub.emit(irOne(":=", irIdent(name), field))
+					sub.emit(irOne("=", irIdent("_"), irIdent(name)))
+					sub.bind(name, v.fields[i].typ, false)
+				}
+			case blockForm:
+				if arm.binding != "_" {
+					sub.emit(irOne(":=", irIdent(arm.binding), irIdent(subject)))
+					sub.emit(irOne("=", irIdent("_"), irIdent(arm.binding)))
+				}
+			}
+			finish := func() {
+				v := sub.expected(arm.result, typ)
+				if typ.IsZero() {
+					typ = v.typ
+				}
+				sub.emit(irOne("=", irIdent(result), v.code))
+				sub.emit(irBranch{kind: "break"})
+			}
+			if arm.guard != nil {
+				cond := sub.eval(arm.guard)
+				guardBody := sub.collect(finish)
+				sub.emit(irIf{cond: cond.code, body: guardBody})
+			} else {
+				finish()
+			}
+		})
+		if blockForm {
+			sub.emit(irBlock{body: armBody})
+		} else {
+			sub.emit(irIf{cond: armCond, body: armBody})
 		}
-		v := sub.expected(arm.result, typ)
-		if typ.IsZero() {
-			typ = v.typ
-		}
-		sub.line("%s = %s\nbreak", result, v.code)
-		if arm.guard != nil {
-			sub.line("}")
-		}
-		sub.line("}")
 		restore()
 	}
 	if !exhaustive {
@@ -210,6 +252,7 @@ func (g *generator) matchValue(e *expr, expected Type) value {
 		}
 	}
 	g.seq = sub.seq
-	g.line("var %s %s\nswitch { default:\n%s}", result, typ.String(), sub.b.String())
-	return value{result, typ}
+	g.emit(irVar{name: result, typ: typ.String()})
+	g.emit(irSwitch{clauses: []irClause{{defaultCase: true, body: *sub.body}}})
+	return value{irIdent(result), typ}
 }

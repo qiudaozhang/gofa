@@ -1,17 +1,35 @@
 package compiler
 
 import (
+	"strconv"
 	"strings"
 )
 
 type value struct {
-	code string
+	code irExpr
 	typ  Type
+}
+
+func irIdent(name string) irExpr         { return irName{name} }
+func irLitExpr(text string) irExpr       { return irLit{text} }
+func irSel(x irExpr, name string) irExpr { return irSelector{x: x, name: name} }
+func irCallExpr(callee irExpr, args ...irExpr) irExpr {
+	return irCall{callee: callee, args: args}
+}
+func irCallNamed(name string, args ...irExpr) irExpr {
+	return irCallName{name: name, args: args}
+}
+func irNot(x irExpr) irExpr { return irUnary{op: "!", x: x} }
+func irAssign(op string, lhs, rhs []irExpr) *irSimple {
+	return &irSimple{lhs: lhs, op: op, rhs: rhs}
+}
+func irOne(op string, lhs, rhs irExpr) *irSimple {
+	return irAssign(op, []irExpr{lhs}, []irExpr{rhs})
 }
 
 // A catch block either exits the surrounding function or yields its last
 // expression into the success slot. No closure or panic is involved.
-func (g *generator) block(body []statement, yield *value) bool {
+func (g *lowerer) block(body []statement, yield *value) bool {
 	defer g.scope()()
 	ends := false
 	for i, s := range body {
@@ -34,7 +52,9 @@ func (g *generator) block(body []statement, yield *value) bool {
 			}
 			cond := g.eval(s.value)
 			g.imports["errors"] = "__gofaErrors"
-			g.line("if !(%s){return __gofaErrors.New(%q)}", cond.code, s.pos.String()+": assertion failed: "+s.name)
+			msg := strconv.Quote(s.pos.String() + ": assertion failed: " + s.name)
+			ret := irReturn{values: []irExpr{irCallNamed("__gofaErrors.New", irLit{msg})}}
+			g.emit(irIf{cond: irUnary{op: "!", x: irParen{cond.code}}, body: []irStmt{ret}})
 		case "defer":
 			if s.value.args == nil || s.value.kind != "" || g.cleanup {
 				fail(s.pos, "defer requires a call")
@@ -45,7 +65,7 @@ func (g *generator) block(body []statement, yield *value) bool {
 			if g.loops == 0 {
 				fail(s.pos, "expected loop")
 			}
-			g.line("%s", s.kind)
+			g.emit(irBranch{kind: s.kind})
 		case "for":
 			if s.target != nil {
 				g.rangeLoop(s)
@@ -63,20 +83,37 @@ func (g *generator) block(body []statement, yield *value) bool {
 					fail(s.pos, "if let requires optional value")
 				}
 				t := g.temp()
-				g.line("if %s := %s; %s.ok {", t, cond.code, t)
-				g.line("%s := %s.item", s.name, t)
 				g.bind(s.name, typ, false)
-			} else {
-				g.line("if %s {", cond.code)
+				yesEnds := false
+				yes := g.collect(func() {
+					g.emit(irOne(":=", irIdent(s.name), irSel(irIdent(t), "item")))
+					yesEnds = g.block(s.body, nil)
+				})
+				restore()
+				var no []irStmt
+				hasElse := s.other != nil
+				noEnds := false
+				if hasElse {
+					no = g.collect(func() { noEnds = g.block(s.other, nil) })
+					ends = yesEnds && noEnds
+				}
+				g.emit(irIf{
+					init: irOne(":=", irIdent(t), cond.code), cond: irSel(irIdent(t), "ok"),
+					body: yes, other: no, hasElse: hasElse,
+				})
+				continue
 			}
-			yes := g.block(s.body, nil)
+			yesEnds := false
+			yes := g.collect(func() { yesEnds = g.block(s.body, nil) })
 			restore()
-			if s.other != nil {
-				g.line("} else {")
-				no := g.block(s.other, nil)
-				ends = yes && no
+			var no []irStmt
+			hasElse := s.other != nil
+			noEnds := false
+			if hasElse {
+				no = g.collect(func() { noEnds = g.block(s.other, nil) })
+				ends = yesEnds && noEnds
 			}
-			g.line("}")
+			g.emit(irIf{cond: cond.code, body: yes, other: no, hasElse: hasElse})
 		case "let":
 			if len(s.names) > 1 {
 				g.destructure(s)
@@ -85,10 +122,10 @@ func (g *generator) block(body []statement, yield *value) bool {
 			v := g.expected(s.value, s.typ)
 			g.mark(s.pos)
 			if !s.typ.IsZero() {
-				g.line("var %s %s = %s", s.name, s.typ.String(), v.code)
+				g.emit(irVar{name: s.name, typ: s.typ.String(), init: v.code})
 				v.typ = s.typ
 			} else {
-				g.line("%s := %s", s.name, v.code)
+				g.emit(irOne(":=", irIdent(s.name), v.code))
 			}
 			g.bind(s.name, v.typ, s.mutable)
 		case "return", "arrow":
@@ -109,25 +146,26 @@ func (g *generator) block(body []statement, yield *value) bool {
 				fail(s.pos, "inconsistent return in %s", g.f.name)
 			}
 			g.mark(s.pos)
-			if g.f.throws {
-				if v.code != "" {
-					v.code += ","
-				}
-				v.code += "nil"
+			var values []irExpr
+			if v.code != nil {
+				values = append(values, v.code)
 			}
-			g.line("return %s", v.code)
+			if g.f.throws {
+				values = append(values, irLit{"nil"})
+			}
+			g.emit(irReturn{values: values})
 			ends = true
 		case "throw":
 			if g.cleanup || !g.f.throws {
 				fail(s.pos, "throw requires throws on %s", g.f.name)
 			}
 			v := g.eval(s.value)
-			g.line("{\n\x00%s\n}", v.code)
+			g.emit(irBlock{body: []irStmt{irPropagate{err: v.code}}})
 			ends = true
 		case "discard", "expr":
 			if yield != nil && i == len(body)-1 && s.kind == "expr" {
 				v := g.eval(s.value)
-				g.line("%s = %s", yield.code, v.code)
+				g.emit(irOne("=", yield.code, v.code))
 				return false
 			}
 			if s.value.args == nil {
@@ -142,7 +180,7 @@ func (g *generator) block(body []statement, yield *value) bool {
 	return ends
 }
 
-func (g *generator) eval(e *expr) value {
+func (g *lowerer) eval(e *expr) value {
 	if d, ok := g.enumConstructor(e); ok {
 		return g.enumValue(e, d)
 	}
@@ -159,14 +197,14 @@ func (g *generator) eval(e *expr) value {
 		typ := g.vars[e.atom]
 		switch {
 		case e.atom == "true" || e.atom == "false":
-			typ = typeBasic("bool")
+			return value{irLit{e.atom}, typeBasic("bool")}
 		case strings.HasPrefix(e.atom, "\""):
 			if strings.Contains(e.atom, "${") {
 				return g.interpolate(e)
 			}
-			typ = typeBasic("string")
+			return value{irLit{e.atom}, typeBasic("string")}
 		case e.atom[0] >= '0' && e.atom[0] <= '9':
-			typ = typeBasic("int")
+			return value{irLit{e.atom}, typeBasic("int")}
 		case typ.IsZero():
 			if f := g.syms.lookupFunction(e.atom); f != nil {
 				if !f.explicit {
@@ -180,51 +218,55 @@ func (g *generator) eval(e *expr) value {
 					}
 					params = append(params, paramType)
 				}
-				return value{g.callback(f), typeFunc(params, f.result)}
+				return value{irIdent(g.callback(f)), typeFunc(params, f.result)}
 			}
 			fail(e.pos, "unknown value %s", e.atom)
 		}
 		if g.ref[e.atom] {
-			return value{"(*" + e.atom + ")", typ}
+			return value{irUnary{op: "*", x: irIdent(e.atom), paren: true}, typ}
 		}
-		return value{e.atom, typ}
+		return value{irIdent(e.atom), typ}
 	}
 	if e.left == nil {
 		right := g.eval(e.right)
-		return value{"(" + e.atom + right.code + ")", right.typ}
+		return value{irUnary{op: e.atom, x: right.code, paren: true}, right.typ}
 	}
 	left := g.eval(e.left)
 	if e.atom == "??" {
 		return g.coalesce(e, left)
 	}
 	if _, optional := left.typ.OptionalElem(); optional && e.right.atom == "nil" && (e.atom == "==" || e.atom == "!=") {
-		code := left.code + ".ok"
+		code := irExpr(irSel(left.code, "ok"))
 		if e.atom == "==" {
-			code = "!" + code
+			code = irNot(code)
 		}
 		return value{code, typeBasic("bool")}
 	}
 	// Keep calls, try and catch on the conditional side of && and ||.
 	if e.atom == "&&" || e.atom == "||" {
 		t := g.temp()
-		g.line("%s := %s", t, left.code)
-		test := t
+		g.emit(irOne(":=", irIdent(t), left.code))
+		test := irExpr(irIdent(t))
 		if e.atom == "||" {
-			test = "!" + t
+			test = irNot(test)
 		}
-		g.line("if %s {", test)
-		right := g.eval(e.right)
-		g.line("%s = %s\n}", t, right.code)
-		return value{t, typeBasic("bool")}
+		var right value
+		body := g.collect(func() {
+			right = g.eval(e.right)
+			g.emit(irOne("=", irIdent(t), right.code))
+		})
+		g.emit(irIf{cond: test, body: body})
+		return value{irIdent(t), typeBasic("bool")}
 	}
 	right := g.eval(e.right)
 	typ := left.typ
 	if precedence[e.atom] == 3 {
 		typ = typeBasic("bool")
 	}
-	return value{"(" + left.code + " " + e.atom + " " + right.code + ")", typ}
+	return value{irBinary{op: e.atom, x: left.code, y: right.code}, typ}
 }
-func (g *generator) call(e *expr, statement, discard bool) value {
+
+func (g *lowerer) call(e *expr, statement, discard bool) value {
 	if d, ok := g.enumConstructor(e); ok {
 		return g.enumValue(e, d)
 	}
@@ -235,7 +277,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 	var f *function
 	foreign := false
 	if _, result, ok := g.vars[e.atom].Func(); e.base == nil && ok {
-		sig = signature{name: e.atom, result: result}
+		sig = signature{callee: irIdent(e.atom), name: e.atom, result: result}
 	} else if e.base == nil || g.isPackage(e) {
 		foreign = e.base != nil && !g.local[e.base.atom]
 		name := e.atom
@@ -245,6 +287,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 		if e.goInst != nil {
 			sig = g.goSignature(e, name, e.goInst.sig)
 			sig.name = name + g.renderGoTypeArgs(e.goInst.typeArgs)
+			sig.callee = irName{sig.name}
 		} else {
 			copy := *e
 			copy.atom = name
@@ -263,7 +306,8 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 		if f == nil {
 			if fn := g.method(receiver.typ, e.atom); fn != nil {
 				foreign = true
-				sig = g.goSignature(e, receiver.code+"."+e.atom, fn)
+				sig = g.goSignature(e, renderIRExpr(receiver.code)+"."+e.atom, fn)
+				sig.callee = irSel(receiver.code, e.atom)
 			} else {
 				if e.async {
 					fail(e.pos, "go requires a void function")
@@ -289,7 +333,8 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 				method.result = b.apply(f.result)
 				f = &method
 			}
-			sig = signature{name: receiver.code + "." + f.goName(), result: f.result, throws: f.throws}
+			callName := renderIRExpr(receiver.code) + "." + f.goName()
+			sig = signature{callee: irSel(receiver.code, f.goName()), name: callName, result: f.result, throws: f.throws}
 		}
 	}
 	if e.async && (sig.throws || !sig.result.IsZero()) {
@@ -307,7 +352,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 	if !statement && sig.result.IsZero() {
 		fail(e.pos, "%s has no value", e.atom)
 	}
-	var args []string
+	var args []irExpr
 	if f != nil && f.owner == "" && len(f.generic) > 0 {
 		args = g.genericArgs(e, f, &sig)
 	} else {
@@ -332,84 +377,98 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 			}
 			if a.mutable {
 				g.requireMutable(a)
-				args = append(args, "&"+g.eval(a).code)
+				args = append(args, irUnary{op: "&", x: g.eval(a).code})
 			} else {
 				if foreign && a.atom == "nil" {
-					args = append(args, "nil")
+					args = append(args, irLit{"nil"})
 				} else {
 					args = append(args, g.expected(a, p.typ).code)
 				}
 			}
 		}
 	}
+	if sig.callee == nil {
+		sig.callee = qualifiedIRName(sig.name)
+	}
 	if e.async {
-		g.line("go %s(%s)", sig.name, strings.Join(args, ","))
+		g.emit(irGo{call: irCallExpr(sig.callee, args...)})
 		return value{}
 	}
 	if e.deferred {
 		if !sig.throws {
-			g.line("defer %s(%s)", sig.name, strings.Join(args, ","))
+			g.emit(irDefer{call: irCallExpr(sig.callee, args...)})
 			return value{}
 		}
 		// Evaluate the method value and every argument now, even if locals change later.
 		delayed := g.temp()
-		g.line("%s := %s", delayed, sig.name)
+		g.emit(irOne(":=", irIdent(delayed), sig.callee))
 		for i, arg := range args {
-			if arg == "nil" {
+			if lit, ok := arg.(irLit); ok && lit.text == "nil" {
 				continue
 			}
 			t := g.temp()
-			g.line("%s := %s", t, arg)
-			args[i] = t
+			g.emit(irOne(":=", irIdent(t), arg))
+			args[i] = irIdent(t)
 		}
+		sig.callee = irIdent(delayed)
 		sig.name = delayed
-		g.line("defer func(){")
+		outer := g.body
+		var deferredBody []irStmt
+		g.body = &deferredBody
 		g.cleanup = true
-		defer func() { g.cleanup = false; g.line("}()") }()
+		defer func() {
+			g.cleanup = false
+			g.body = outer
+			g.emit(irDeferFunc{body: deferredBody})
+		}()
 	}
-	call := sig.name + "(" + strings.Join(args, ",") + ")"
+	call := irCallExpr(sig.callee, args...)
 	g.mark(e.pos)
 	if !e.attempt {
 		if statement {
-			g.line("%s", call)
+			g.emit(irExprStmt{call})
 			return value{}
 		}
 		t := g.temp()
-		g.line("%s := %s", t, call)
+		g.emit(irOne(":=", irIdent(t), call))
 		if e.base != nil && g.isPackage(e) && g.local[e.base.atom] {
 			if _, ok := sig.result.OptionalElem(); ok {
-				return g.localOptional(t, sig.result)
+				return g.localOptional(irIdent(t), sig.result)
 			}
 		}
 		if foreign {
-			return g.foreignResult(t, sig.result)
+			return g.foreignResult(irIdent(t), sig.result)
 		}
-		return value{t, sig.result}
+		return value{irIdent(t), sig.result}
 	}
 	errName := g.temp()
-	lhs := errName
+	lhs := []irExpr{irIdent(errName)}
 	var result *value
 	if !sig.result.IsZero() {
-		result = &value{g.temp(), sig.result}
-		lhs = result.code + "," + lhs
+		r := g.temp()
+		result = &value{irIdent(r), sig.result}
+		lhs = append([]irExpr{irIdent(r)}, lhs...)
 	}
-	g.line("%s := %s", lhs, call)
-	g.line("if %s != nil {", errName)
+	g.emit(irAssign(":=", lhs, []irExpr{call}))
+	var handlerStmts []irStmt
 	if e.handler != "" {
 		restore := g.scope()
 		g.bind(e.handler, typeBasic("error"), false)
-		g.line("%s := %s\n_ = %s", e.handler, errName, e.handler)
-		g.block(e.recovery, result)
+		handlerStmts = g.collect(func() {
+			g.emit(irOne(":=", irIdent(e.handler), irIdent(errName)))
+			g.emit(irOne("=", irIdent("_"), irIdent(e.handler)))
+			g.block(e.recovery, result)
+		})
 		restore()
 	} else {
-		g.line("\x00%s", errName)
+		handlerStmts = []irStmt{irPropagate{err: irIdent(errName)}}
 	}
-	g.line("}")
+	g.emit(irIf{cond: irBinary{op: "!=", x: irIdent(errName), y: irLit{"nil"}}, body: handlerStmts})
 	if result == nil {
 		return value{}
 	}
 	if statement {
-		g.line("_ = %s", result.code)
+		g.emit(irOne("=", irIdent("_"), result.code))
 	}
 	if !statement && g.isPackage(e) && g.local[e.base.atom] {
 		if _, ok := result.typ.OptionalElem(); ok {
@@ -422,9 +481,13 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 	return *result
 }
 
-func (g *generator) localOptional(tmp string, typ Type) value {
+func (g *lowerer) localOptional(tmp irExpr, typ Type) value {
 	v := g.temp()
-	g.line("var %s %s", v, typ.String())
-	g.line("%s.item,%s.ok = %s.GofaUnwrap()", v, v, tmp)
-	return value{v, typ}
+	g.emit(irVar{name: v, typ: typ.String()})
+	g.emit(irSimple{
+		lhs: []irExpr{irSel(irIdent(v), "item"), irSel(irIdent(v), "ok")},
+		op:  "=",
+		rhs: []irExpr{irCall{callee: irSel(tmp, "GofaUnwrap")}},
+	})
+	return value{irIdent(v), typ}
 }

@@ -49,7 +49,7 @@ func hasOptional(src map[string]string) bool {
 	}
 	return false
 }
-func (g *generator) scope() func() {
+func (g *lowerer) scope() func() {
 	vars, mut, refs, iter := g.vars, g.mutable, g.ref, g.iterating
 	g.vars = maps.Clone(vars)
 	g.mutable = maps.Clone(mut)
@@ -57,12 +57,12 @@ func (g *generator) scope() func() {
 	g.iterating = maps.Clone(iter)
 	return func() { g.vars = vars; g.mutable = mut; g.ref = refs; g.iterating = iter }
 }
-func (g *generator) bind(name string, typ Type, mut bool) {
+func (g *lowerer) bind(name string, typ Type, mut bool) {
 	g.vars[name] = typ
 	g.mutable[name] = mut
 	g.ref[name] = false
 }
-func (g *generator) requireMutable(e *expr) {
+func (g *lowerer) requireMutable(e *expr) {
 	for e.base != nil {
 		if e.args != nil || e.safe {
 			fail(e.pos, "expected mutable target")
@@ -73,7 +73,7 @@ func (g *generator) requireMutable(e *expr) {
 		fail(e.pos, "expected mutable target, use var or mut for %s", e.atom)
 	}
 }
-func (g *generator) expected(e *expr, typ Type) value {
+func (g *lowerer) expected(e *expr, typ Type) value {
 	if e.kind == "match" {
 		return g.matchValue(e, typ)
 	}
@@ -85,7 +85,7 @@ func (g *generator) expected(e *expr, typ Type) value {
 		if !optional {
 			fail(e.pos, "nil requires an optional type")
 		}
-		return value{typ.String() + "{}", typ}
+		return value{irComposite{typ: typ.String()}, typ}
 	}
 	var v value
 	if e.kind == "list" || e.kind == "map" {
@@ -98,11 +98,11 @@ func (g *generator) expected(e *expr, typ Type) value {
 		v = g.eval(e)
 	}
 	if optional && !v.typ.IsOptional() {
-		return value{typ.String() + "{item:" + v.code + ",ok:true}", typ}
+		return value{irComposite{typ: typ.String(), fields: []irField{{key: "item", value: v.code}, {key: "ok", value: irLit{"true"}}}}, typ}
 	}
 	return v
 }
-func (g *generator) special(e *expr, typ Type) value {
+func (g *lowerer) special(e *expr, typ Type) value {
 	switch e.kind {
 	case "match":
 		return g.matchValue(e, typ)
@@ -119,13 +119,13 @@ func (g *generator) special(e *expr, typ Type) value {
 			}
 			fields[f.name] = f
 		}
-		var parts []string
+		var parts []irField
 		for i, name := range e.names {
 			f, ok := fields[name]
 			if !ok {
 				fail(e.pos, "unknown or repeated field %s", name)
 			}
-			parts = append(parts, f.goName()+":"+g.expected(e.args[i], b.apply(f.typ)).code)
+			parts = append(parts, irField{key: f.goName(), value: g.expected(e.args[i], b.apply(f.typ)).code})
 			delete(fields, name)
 		}
 		for _, f := range r.fields {
@@ -140,37 +140,37 @@ func (g *generator) special(e *expr, typ Type) value {
 				fail(f.initial.pos, "recursive field default for %s", f.name)
 			}
 			g.active[key] = true
-			parts = append(parts, f.goName()+":"+g.expected(f.initial, b.apply(f.typ)).code)
+			parts = append(parts, irField{key: f.goName(), value: g.expected(f.initial, b.apply(f.typ)).code})
 			delete(g.active, key)
 		}
-		return value{recordType.String() + "{" + strings.Join(parts, ",") + "}", recordType}
+		return value{irComposite{typ: recordType.String(), fields: parts}, recordType}
 	case "list", "map":
 		return g.literal(e, typ)
 	case "slice":
 		base := g.eval(e.base)
 		lo := g.eval(e.index)
 		hi := g.eval(e.right)
-		return value{base.code + "[" + lo.code + ":" + hi.code + "]", base.typ}
+		return value{irSlice{x: base.code, low: lo.code, high: hi.code}, base.typ}
 	case "index":
 		return g.index(e, false)
 	}
 	fail(e.pos, "unexpected %s expression", e.kind)
 	return value{}
 }
-func (g *generator) field(e *expr) value {
+func (g *lowerer) field(e *expr) value {
 	if g.isPackage(e) {
 		obj := g.packages[e.base.atom].Scope().Lookup(e.atom)
 		if obj == nil || !obj.Exported() {
 			fail(e.pos, "unknown Go symbol %s", e.atom)
 		}
-		return value{e.base.atom + "." + e.atom, g.goType(obj.Type())}
+		return value{irSelector{x: irIdent(e.base.atom), name: e.atom}, g.goType(obj.Type())}
 	}
 	v := g.eval(e.base)
 	typ := v.typ
 	if t := g.lookupType(typ); t != nil {
 		obj, _, _ := types.LookupFieldOrMethod(t, true, nil, e.atom)
 		if obj != nil && obj.Exported() {
-			return value{v.code + "." + e.atom, g.goType(obj.Type())}
+			return value{irSel(v.code, e.atom), g.goType(obj.Type())}
 		}
 	}
 	if e.safe {
@@ -188,52 +188,59 @@ func (g *generator) field(e *expr) value {
 				}
 				f.typ = b.apply(f.typ)
 				if !e.safe {
-					return value{v.code + "." + f.goName(), f.typ}
+					return value{irSel(v.code, f.goName()), f.typ}
 				}
 				result := f.typ
-				rhs := v.code + ".item." + f.goName()
+				rhs := irExpr(irSel(irSel(v.code, "item"), f.goName()))
 				if !result.IsOptional() {
 					result = typeOptional(result)
-					rhs = result.String() + "{item:" + rhs + ",ok:true}"
+					rhs = irComposite{typ: result.String(), fields: []irField{
+						{key: "item", value: rhs},
+						{key: "ok", value: irLit{"true"}},
+					}}
 				}
 				t := g.temp()
-				g.line("var %s %s\nif %s.ok { %s = %s }", t, result.String(), v.code, t, rhs)
-				return value{t, result}
+				g.emit(irVar{name: t, typ: result.String()})
+				g.emit(irIf{cond: irSel(v.code, "ok"), body: []irStmt{irOne("=", irIdent(t), rhs)}})
+				return value{irIdent(t), result}
 			}
 		}
 	}
 	fail(e.pos, "unknown field %s on %s", e.atom, typ.String())
 	return value{}
 }
-func (g *generator) coalesce(e *expr, v value) value {
+func (g *lowerer) coalesce(e *expr, v value) value {
 	typ, ok := v.typ.OptionalElem()
 	if !ok {
 		fail(e.pos, "?? requires optional value")
 	}
 	t := g.temp()
-	g.line("%s := %s.item\nif !%s.ok {", t, v.code, v.code)
-	if e.right.kind == "raise" {
-		if !g.f.throws {
-			fail(e.pos, "throw requires throws")
+	g.emit(irOne(":=", irIdent(t), irSel(v.code, "item")))
+	body := g.collect(func() {
+		if e.right.kind == "raise" {
+			if !g.f.throws {
+				fail(e.pos, "throw requires throws")
+			}
+			err := g.eval(e.right.right)
+			g.emit(irPropagate{err: err.code})
+		} else {
+			rhs := g.expected(e.right, typ)
+			g.emit(irOne("=", irIdent(t), rhs.code))
 		}
-		err := g.eval(e.right.right)
-		g.line("\x00%s", err.code)
-	} else {
-		g.line("%s = %s", t, g.expected(e.right, typ).code)
-	}
-	g.line("}")
-	return value{t, typ}
+	})
+	g.emit(irIf{cond: irNot(irSel(v.code, "ok")), body: body})
+	return value{irIdent(t), typ}
 }
-func (g *generator) interpolate(e *expr) value {
+func (g *lowerer) interpolate(e *expr) value {
 	text, err := strconv.Unquote(e.atom)
 	if err != nil {
 		fail(e.pos, "invalid string")
 	}
-	var args []string
+	var parts []irExpr
 	for {
 		literal, rest, found := strings.Cut(text, "${")
 		if literal != "" {
-			args = append(args, strconv.Quote(literal))
+			parts = append(parts, irLit{strconv.Quote(literal)})
 		}
 		if !found {
 			break
@@ -254,16 +261,16 @@ func (g *generator) interpolate(e *expr) value {
 		}
 		x.pos = e.pos
 		v := g.eval(x)
-		args = append(args, "__gofaFmt.Sprint("+v.code+")")
+		parts = append(parts, irCallNamed("__gofaFmt.Sprint", v.code))
 		text = tail
 	}
 	g.imports["fmt"] = "__gofaFmt"
-	return value{"(" + strings.Join(args, " + ") + ")", typeBasic("string")}
+	return value{irConcat{parts: parts}, typeBasic("string")}
 }
-func (g *generator) isPackage(e *expr) bool {
+func (g *lowerer) isPackage(e *expr) bool {
 	return e.base != nil && e.base.base == nil && e.base.args == nil && g.vars[e.base.atom].IsZero() && g.packages[e.base.atom] != nil
 }
-func (g *generator) destructure(s statement) {
+func (g *lowerer) destructure(s statement) {
 	e := s.value
 	if e.raw {
 		g.rawResults(s)
@@ -276,7 +283,11 @@ func (g *generator) destructure(s statement) {
 			fail(e.pos, "getEntry requires Map")
 		}
 		key := g.expected(e.args[0], k)
-		g.line("%s,%s := %s[%s]", s.names[0], s.names[1], v.code, key.code)
+		g.emit(irSimple{
+			lhs: []irExpr{irIdent(s.names[0]), irIdent(s.names[1])},
+			op:  ":=",
+			rhs: []irExpr{irIndex{x: v.code, index: key.code}},
+		})
 		g.bind(s.names[0], t, s.mutable)
 		g.bind(s.names[1], typeBasic("bool"), s.mutable)
 		return
@@ -301,11 +312,15 @@ func (g *generator) destructure(s statement) {
 	if types.Identical(results.At(results.Len()-1).Type(), types.Universe.Lookup("error").Type()) {
 		fail(e.pos, "cannot destructure unhandled error")
 	}
-	var args []string
+	var args []irExpr
 	for _, a := range e.args {
 		args = append(args, g.eval(a).code)
 	}
-	g.line("%s := %s(%s)", strings.Join(s.names, ","), name, strings.Join(args, ","))
+	var lhs []irExpr
+	for _, n := range s.names {
+		lhs = append(lhs, irIdent(n))
+	}
+	g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{irCallNamed(name, args...)}})
 	for i, n := range s.names {
 		g.bind(n, g.goType(results.At(i).Type()), s.mutable)
 	}

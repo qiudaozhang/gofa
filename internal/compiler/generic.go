@@ -35,7 +35,7 @@ func (f *function) constraint(typ Type) Type {
 	return typ
 }
 
-func (g *generator) genericArgs(e *expr, f *function, sig *signature) []string {
+func (g *lowerer) genericArgs(e *expr, f *function, sig *signature) []irExpr {
 	if len(e.args) != len(f.params) {
 		fail(e.pos, "expected %d arguments for %s", len(f.params), f.name)
 	}
@@ -50,7 +50,7 @@ func (g *generator) genericArgs(e *expr, f *function, sig *signature) []string {
 			bind[t.name] = Type{}
 		}
 	}
-	var args []string
+	var args []irExpr
 	for i, a := range e.args {
 		p := f.params[i]
 		if p.mutable != a.mutable {
@@ -67,7 +67,7 @@ func (g *generator) genericArgs(e *expr, f *function, sig *signature) []string {
 		bind.infer(p.typ, v.typ)
 		if a.mutable {
 			g.requireMutable(a)
-			v.code = "&" + v.code
+			v.code = irUnary{op: "&", x: v.code}
 		}
 		args = append(args, v.code)
 	}
@@ -79,6 +79,9 @@ func (g *generator) genericArgs(e *expr, f *function, sig *signature) []string {
 		concrete = append(concrete, bind[t.name].String())
 	}
 	sig.name += "[" + strings.Join(concrete, ",") + "]"
+	if sig.callee != nil {
+		sig.callee = irTypeApply{base: sig.callee, args: concrete}
+	}
 	sig.result = bind.apply(sig.result)
 	if elem, ok := sig.result.OptionalElem(); ok {
 		if _, nested := elem.OptionalElem(); nested {

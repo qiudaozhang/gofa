@@ -2261,18 +2261,17 @@ func (tc *typeChecker) goAssignableToTarget(actual Type, targetGo types.Type) bo
 		return true
 	}
 	if actualGo := tc.goTypeOf(actual); actualGo != nil {
-		return types.AssignableTo(actualGo, targetGo)
+		if types.AssignableTo(actualGo, targetGo) {
+			return true
+		}
 	}
 	if iface, ok := targetGo.Underlying().(*types.Interface); ok {
-		if rec, _ := tc.c.recordType(actual); rec != nil {
-			ok, _ := tc.gofaImplementsGoInterface(actual, iface)
-			return ok
+		if ok, _ := tc.gofaImplementsGoInterface(actual, iface); ok {
+			return true
 		}
 		if actual.kind == kindPointer && actual.elem != nil {
-			if rec, _ := tc.c.recordType(*actual.elem); rec != nil {
-				ok, _ := tc.gofaImplementsGoInterface(*actual.elem, iface)
-				return ok
-			}
+			ok, _ := tc.gofaImplementsGoInterface(*actual.elem, iface)
+			return ok
 		}
 		return false
 	}

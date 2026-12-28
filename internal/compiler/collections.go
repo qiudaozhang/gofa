@@ -1,10 +1,6 @@
 package compiler
 
-import (
-	"fmt"
-	"maps"
-	"strings"
-)
+import "maps"
 
 // Emit only the generic helpers actually used by the program.
 var helpers = []struct{ name, src string }{
@@ -39,8 +35,8 @@ var helpers = []struct{ name, src string }{
  }`},
 }
 
-func (g *generator) literal(e *expr, typ Type) value {
-	var parts []string
+func (g *lowerer) literal(e *expr, typ Type) value {
+	var fields []irField
 	if e.kind == "list" {
 		var elem Type
 		if !typ.IsZero() {
@@ -55,7 +51,7 @@ func (g *generator) literal(e *expr, typ Type) value {
 			if elem.IsZero() {
 				elem = v.typ
 			}
-			parts = append(parts, v.code)
+			fields = append(fields, irField{value: v.code})
 		}
 		if elem.IsZero() {
 			fail(e.pos, "empty list needs a type")
@@ -76,22 +72,22 @@ func (g *generator) literal(e *expr, typ Type) value {
 			if key.IsZero() {
 				key, val = k.typ, v.typ
 			}
-			parts = append(parts, k.code+":"+v.code)
+			fields = append(fields, irField{key: renderIRExpr(k.code), value: v.code})
 		}
 		if key.IsZero() {
 			fail(e.pos, "empty map needs a type")
 		}
 		typ = typeMap(key, val)
 	}
-	return value{typ.String() + "{" + strings.Join(parts, ",") + "}", typ}
+	return value{irComposite{typ: typ.String(), fields: fields}, typ}
 }
-func (g *generator) index(e *expr, write bool) value {
+func (g *lowerer) index(e *expr, write bool) value {
 	base := g.eval(e.base)
 	if t := g.lookupType(base.typ); t != nil {
 		base.typ = g.goType(t.Underlying())
 	}
 	idx := g.eval(e.index)
-	code := base.code + "[" + idx.code + "]"
+	code := irIndex{x: base.code, index: idx.code}
 	if elem, ok := base.typ.ListElem(); ok {
 		return value{code, elem}
 	}
@@ -106,13 +102,23 @@ func (g *generator) index(e *expr, write bool) value {
 		fail(e.pos, "use getEntry for optional map values")
 	}
 	item, found := g.temp(), g.temp()
-	g.line("%s,%s := %s", item, found, code)
+	g.emit(irSimple{
+		lhs: []irExpr{irIdent(item), irIdent(found)},
+		op:  ":=",
+		rhs: []irExpr{code},
+	})
 	t := g.temp()
 	opt := typeOptional(elem)
-	g.line("%s := %s{%s,%s}", t, opt, item, found)
-	return value{t, opt}
+	g.emit(irOne(":=", irIdent(t), irComposite{
+		typ: opt.String(),
+		fields: []irField{
+			{value: irIdent(item)},
+			{value: irIdent(found)},
+		},
+	}))
+	return value{irIdent(t), opt}
 }
-func (g *generator) assign(s statement) {
+func (g *lowerer) assign(s statement) {
 	g.requireMutable(s.target)
 	var to value
 	if s.target.kind == "index" {
@@ -120,13 +126,13 @@ func (g *generator) assign(s statement) {
 	} else {
 		to = g.eval(s.target)
 	}
-	if g.iterating[to.code] {
+	if g.iterating[renderIRExpr(to.code)] {
 		fail(s.pos, "cannot replace list during mutable iteration")
 	}
 	rhs := g.expected(s.value, to.typ)
-	g.line("%s %s %s", to.code, s.op, rhs.code)
+	g.emit(irSimple{lhs: []irExpr{to.code}, op: s.op, rhs: []irExpr{rhs.code}})
 }
-func (g *generator) loop(s statement) {
+func (g *lowerer) loop(s statement) {
 	defer g.scope()()
 	e := s.value
 	indexed := e.base != nil && e.atom == "enumerated" && e.args != nil
@@ -143,7 +149,13 @@ func (g *generator) loop(s statement) {
 			fail(s.pos, "channel iteration needs one immutable binding")
 		}
 		g.bind(n[0], elem, false)
-		g.line("for %s := range %s {", n[0], v.code)
+		body := g.collect(func() {
+			g.loops++
+			g.block(s.body, nil)
+			g.loops--
+		})
+		g.emit(irFor{rangeLHS: []string{n[0]}, rangeX: v.code, body: body})
+		return
 	} else if elem, ok := v.typ.ListElem(); ok {
 		if len(n) != 1 && !indexed || indexed && len(n) != 2 {
 			fail(s.pos, "use two bindings with enumerated() or one without")
@@ -154,42 +166,70 @@ func (g *generator) loop(s statement) {
 			index = n[0]
 			g.bind(index, typeBasic("int"), false)
 		}
+		var body []irStmt
 		if s.mutable {
 			g.requireMutable(e)
-			g.iterating[v.code] = true
+			g.iterating[renderIRExpr(v.code)] = true
 			if index == "_" {
 				index = g.temp()
 			}
 			tmp := g.temp()
-			g.line("%s := %s\nfor %s := range %s {\n%s := &%s[%s]", tmp, v.code, index, tmp, item, tmp, index)
-		} else {
-			g.line("for %s,%s := range %s {", index, item, v.code)
+			g.emit(irOne(":=", irIdent(tmp), v.code))
+			g.bind(item, elem, s.mutable)
+			g.ref[item] = s.mutable
+			body = g.collect(func() {
+				g.emit(irOne(":=", irIdent(item), irUnary{op: "&", x: irIndex{x: irIdent(tmp), index: irIdent(index)}}))
+				g.loops++
+				g.block(s.body, nil)
+				g.loops--
+			})
+			g.emit(irFor{rangeLHS: []string{index}, rangeX: irIdent(tmp), body: body})
+			return
 		}
 		g.bind(item, elem, s.mutable)
 		g.ref[item] = s.mutable
+		body = g.collect(func() {
+			g.loops++
+			g.block(s.body, nil)
+			g.loops--
+		})
+		g.emit(irFor{rangeLHS: []string{index, item}, rangeX: v.code, body: body})
+		return
 	} else if k, t, ok := v.typ.MapKeyVal(); ok && len(n) == 2 && !s.mutable && !indexed {
-		g.line("for %s,%s := range %s {", n[0], n[1], v.code)
 		g.bind(n[0], k, false)
 		g.bind(n[1], t, false)
-	} else {
-		fail(s.pos, "expected List or key/value Map iteration")
+		body := g.collect(func() {
+			g.loops++
+			g.block(s.body, nil)
+			g.loops--
+		})
+		g.emit(irFor{rangeLHS: []string{n[0], n[1]}, rangeX: v.code, body: body})
+		return
 	}
-	g.loops++
-	g.block(s.body, nil)
-	g.loops--
-	g.line("}")
+	fail(s.pos, "expected List or key/value Map iteration")
 }
-func (g *generator) lambda(e *expr, elem Type) value {
+func (g *lowerer) lambda(e *expr, elem Type) value {
 	if e.kind != "lambda" {
 		fail(e.pos, "expected arrow lambda")
 	}
-	sub := &generator{compiler: g.compiler, f: &function{name: "lambda", generic: g.f.generic}, vars: maps.Clone(g.vars), mutable: maps.Clone(g.mutable), ref: maps.Clone(g.ref), iterating: maps.Clone(g.iterating), seq: g.seq}
+	var body []irStmt
+	sub := &lowerer{
+		compiler: g.compiler, f: &function{name: "lambda", generic: g.f.generic},
+		body: &body, vars: maps.Clone(g.vars), mutable: maps.Clone(g.mutable),
+		ref: maps.Clone(g.ref), iterating: maps.Clone(g.iterating), seq: g.seq,
+	}
 	sub.bind(e.atom, elem, false)
 	result := sub.eval(e.right)
+	body = append(body, irReturn{values: []irExpr{result.code}})
 	g.seq = sub.seq
-	return value{fmt.Sprintf("func(%s %s) %s {\n%sreturn %s\n}", e.atom, elem.String(), result.typ.String(), sub.b.String(), result.code), result.typ}
+	fn := irFuncLit{
+		params: []irParam{{name: e.atom, typ: elem.String()}},
+		result: result.typ.String(),
+		body:   body,
+	}
+	return value{fn, result.typ}
 }
-func (g *generator) collection(v value, e *expr, statement bool) value {
+func (g *lowerer) collection(v value, e *expr, statement bool) value {
 	if e.attempt || e.safe {
 		fail(e.pos, "invalid collection call")
 	}
@@ -205,38 +245,46 @@ func (g *generator) collection(v value, e *expr, statement bool) value {
 	if !list && !isMap && !v.typ.IsString() {
 		fail(e.pos, "unknown method %s on %s", e.atom, v.typ.String())
 	}
-	var code string
+	var code irExpr
 	typ := v.typ
 	switch {
 	case e.atom == "len":
-		code = "len(" + v.code + ")"
+		code = irCallNamed("len", v.code)
 		typ = typeBasic("int")
 	case isMap && e.atom == "remove":
 		g.requireMutable(e.base)
 		if !statement {
 			fail(e.pos, "remove has no value")
 		}
-		g.line("delete(%s,%s)", v.code, g.eval(e.args[0]).code)
+		g.emit(irExprStmt{irCallNamed("delete", v.code, g.eval(e.args[0]).code)})
 		return value{}
 	case isMap && e.atom == "clone":
 		g.imports["maps"] = "__gofaMaps"
-		code = "__gofaMaps.Clone(" + v.code + ")"
+		code = irCallNamed("__gofaMaps.Clone", v.code)
 	case !list:
 		fail(e.pos, "unknown method %s", e.atom)
 	default:
 		switch e.atom {
 		case "push":
 			g.requireMutable(e.base)
-			if g.iterating[v.code] {
+			if g.iterating[renderIRExpr(v.code)] {
 				fail(e.pos, "cannot push during mutable iteration")
 			}
 			if !statement {
 				fail(e.pos, "push has no value")
 			}
-			g.line("%s = append(%s,%s)", v.code, v.code, g.expected(e.args[0], elem).code)
+			g.emit(irSimple{
+				lhs: []irExpr{v.code},
+				op:  "=",
+				rhs: []irExpr{irCallNamed("append", v.code, g.expected(e.args[0], elem).code)},
+			})
 			return value{}
 		case "clone":
-			code = "append(" + typ.String() + "{}, " + v.code + "...)"
+			code = irCallNamed("append", irComposite{typ: typ.String()}, v.code)
+			if call, ok := code.(irCallName); ok {
+				call.ellipsis = true
+				code = call
+			}
 		case "get", "take":
 			g.helpers[e.atom] = true
 			arg := g.eval(e.args[0])
@@ -246,9 +294,9 @@ func (g *generator) collection(v value, e *expr, statement bool) value {
 				}
 				g.helpers["option"] = true
 				typ = typeOptional(elem)
-				code = "__gofaGet(" + v.code + "," + arg.code + ")"
+				code = irCallNamed("__gofaGet", v.code, arg.code)
 			} else {
-				code = "__gofaTake(" + v.code + "," + arg.code + ")"
+				code = irCallNamed("__gofaTake", v.code, arg.code)
 			}
 		case "sortedBy", "filter", "map":
 			g.helpers[e.atom] = true
@@ -263,15 +311,15 @@ func (g *generator) collection(v value, e *expr, statement bool) value {
 				name = "__gofaMap"
 				typ = typeList(lambda.typ)
 			}
-			code = name + "(" + v.code + "," + lambda.code + ")"
+			code = irCallNamed(name, v.code, lambda.code)
 		default:
 			fail(e.pos, "unknown list method %s", e.atom)
 		}
 	}
 	t := g.temp()
-	g.line("%s := %s", t, code)
+	g.emit(irOne(":=", irIdent(t), code))
 	if statement {
-		g.line("_ = %s", t)
+		g.emit(irOne("=", irIdent("_"), irIdent(t)))
 	}
-	return value{t, typ}
+	return value{irIdent(t), typ}
 }

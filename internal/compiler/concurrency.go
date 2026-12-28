@@ -1,134 +1,152 @@
 package compiler
 
-import (
-	"fmt"
-	"strings"
-)
-
 var channelType = map[string]chanDir{"Channel": chanBoth, "Send": chanSend, "Recv": chanRecv}
 
-func (g *generator) channel(e *expr) value {
+func (g *lowerer) channel(e *expr) value {
 	if len(e.types) != 1 || len(e.args) > 1 || e.async || e.deferred || e.attempt {
 		fail(e.pos, "expected channel<T>(capacity)")
 	}
-	capacity := "0"
+	capacity := irExpr(irLit{"0"})
 	if len(e.args) == 1 {
 		capacity = g.eval(e.args[0]).code
 	}
 	typ := typeChan(chanBoth, e.types[0])
 	temp := g.temp()
-	g.line("%s := make(%s,%s)", temp, typ, capacity)
-	return value{temp, typ}
+	g.emit(irOne(":=", irIdent(temp), irCallNamed("make", irName{typ.String()}, capacity)))
+	return value{irIdent(temp), typ}
 }
-func (g *generator) rangeLoop(s statement) {
+func (g *lowerer) rangeLoop(s statement) {
 	if len(s.names) != 1 || s.mutable {
 		fail(s.pos, "range requires one immutable binding")
 	}
 	defer g.scope()()
 	start, end, idx, done := g.temp(), g.temp(), g.temp(), g.temp()
-	g.line("%s := %s", start, g.eval(s.value).code)
-	g.line("%s := %s", end, g.eval(s.target).code)
+	startValue := g.eval(s.value).code
+	g.emit(irOne(":=", irIdent(start), startValue))
+	endValue := g.eval(s.target).code
+	g.emit(irOne(":=", irIdent(end), endValue))
+	name := s.names[0]
+	g.bind(name, typeBasic("int"), false)
+	var body []irStmt
+	body = g.collect(func() {
+		g.emit(irOne(":=", irIdent(name), irIdent(idx)))
+		g.emit(irOne("=", irIdent("_"), irIdent(name)))
+		g.loops++
+		g.block(s.body, nil)
+		g.loops--
+	})
 	if s.op == "=" {
 		// Remember the final iteration so overflow at MaxInt cannot restart the loop.
-		g.line("for %s,%s := %s,false; !%s && %s<=%s; %s,%s = %s+1,%s==%s {", idx, done, start, done, idx, end, idx, done, idx, idx, end)
+		init := irAssign(":=", []irExpr{irIdent(idx), irIdent(done)}, []irExpr{irIdent(start), irLit{"false"}})
+		cond := irBinary{op: "&&", x: irNot(irIdent(done)), y: irBinary{op: "<=", x: irIdent(idx), y: irIdent(end), bare: true}, bare: true}
+		post := irAssign("=", []irExpr{irIdent(idx), irIdent(done)}, []irExpr{
+			irBinary{op: "+", x: irIdent(idx), y: irLit{"1"}, bare: true},
+			irBinary{op: "==", x: irIdent(idx), y: irIdent(end), bare: true},
+		})
+		g.emit(irFor{init: init, cond: cond, post: post, body: body})
 	} else {
-		g.line("for %s:=%s; %s<%s; %s++ {", idx, start, idx, end, idx)
+		init := irOne(":=", irIdent(idx), irIdent(start))
+		cond := irBinary{op: "<", x: irIdent(idx), y: irIdent(end), bare: true}
+		g.emit(irFor{init: init, cond: cond, postfix: "++", postExpr: irIdent(idx), body: body})
 	}
-	name := s.names[0]
-	g.line("%s := %s\n_ = %s", name, idx, name)
-	g.bind(name, typeBasic("int"), false)
-	g.loops++
-	g.block(s.body, nil)
-	g.loops--
-	g.line("}")
 }
-func (g *generator) send(s statement) (string, string) {
+func (g *lowerer) send(s statement) (irExpr, irExpr) {
 	ch := g.eval(s.target)
 	dir, elem, ok := ch.typ.ChanInfo()
 	if !ok || dir == chanRecv {
 		fail(s.pos, "send requires a writable channel")
 	}
 	tmp := g.temp()
-	g.line("%s := %s", tmp, ch.code)
+	g.emit(irOne(":=", irIdent(tmp), ch.code))
 	rhs := g.expected(s.value, elem)
-	return tmp, rhs.code
+	return irIdent(tmp), rhs.code
 }
-func (g *generator) receive(s statement) (string, Type) {
+func (g *lowerer) receiveExpr(s statement) (irExpr, Type) {
 	ch := g.eval(s.value)
 	dir, elem, ok := ch.typ.ChanInfo()
 	if !ok || dir == chanSend {
 		fail(s.pos, "receive requires a readable channel")
 	}
-	if len(s.names) == 0 {
-		return "<-" + ch.code, elem
-	}
-	if len(s.names) != 2 {
+	if len(s.names) != 0 && len(s.names) != 2 {
 		fail(s.pos, "receive requires (value, ok)")
 	}
-	return strings.Join(s.names, ",") + " := <-" + ch.code, elem
+	return irUnary{op: "<-", x: ch.code}, elem
 }
-func (g *generator) bindReceive(s statement, elem Type) {
+func (g *lowerer) bindReceive(s statement, elem Type) {
 	if len(s.names) == 0 {
 		return
 	}
 	g.bind(s.names[0], elem, s.mutable)
 	g.bind(s.names[1], typeBasic("bool"), s.mutable)
 }
-func (g *generator) concurrent(s statement) {
+func (g *lowerer) concurrent(s statement) {
 	switch s.kind {
 	case "loop":
-		g.line("for {")
-		g.loops++
-		g.block(s.body, nil)
-		g.loops--
-		g.line("}")
+		var body []irStmt
+		body = g.collect(func() {
+			g.loops++
+			g.block(s.body, nil)
+			g.loops--
+		})
+		g.emit(irFor{body: body})
 	case "send":
 		ch, v := g.send(s)
-		g.line("%s <- %s", ch, v)
+		g.emit(irSend{ch: ch, val: v})
 	case "receive":
-		code, typ := g.receive(s)
-		g.line("%s", code)
-		g.bindReceive(s, typ)
+		recv, elem := g.receiveExpr(s)
+		if len(s.names) == 0 {
+			g.emit(irExprStmt{recv})
+		} else {
+			g.emit(irAssign(":=", []irExpr{irIdent(s.names[0]), irIdent(s.names[1])}, []irExpr{recv}))
+			g.bindReceive(s, elem)
+		}
 	case "select":
 		// Materialize channel and send expressions once in source order. Only the
 		// chosen arm introduces bindings and executes its body.
-		heads := make([]string, len(s.body))
-		types := make([]Type, len(s.body))
+		type armInfo struct {
+			clause  irSelectClause
+			recvTyp Type
+			arm     statement
+		}
+		infos := make([]armInfo, len(s.body))
 		for i, arm := range s.body {
 			switch arm.kind {
 			case "default":
-				heads[i] = "default"
+				infos[i].clause.kind = "default"
 			case "send":
 				ch, v := g.send(arm)
 				t := g.temp()
-				g.line("%s := %s", t, v)
-				heads[i] = "case " + ch + " <- " + t
+				g.emit(irOne(":=", irIdent(t), v))
+				infos[i].clause = irSelectClause{kind: "send", ch: ch, sendVal: irIdent(t)}
 			case "receive":
 				ch := g.eval(arm.value)
 				dir, elem, ok := ch.typ.ChanInfo()
 				if !ok || dir == chanSend {
 					fail(arm.pos, "receive requires a readable channel")
 				}
-				types[i] = elem
+				infos[i].recvTyp = elem
 				t := g.temp()
-				g.line("%s := %s", t, ch.code)
-				lhs := ""
-				if len(arm.names) > 0 {
-					lhs = strings.Join(arm.names, ",") + " := "
+				g.emit(irOne(":=", irIdent(t), ch.code))
+				var lhs []irExpr
+				for _, n := range arm.names {
+					lhs = append(lhs, irIdent(n))
 				}
-				heads[i] = fmt.Sprintf("case %s<-%s", lhs, t)
+				infos[i].clause = irSelectClause{kind: "receive", ch: irIdent(t), lhs: lhs, recvNoValue: len(arm.names) == 0}
 			}
+			infos[i].arm = arm
 		}
-		g.line("select {")
-		for i, arm := range s.body {
-			g.line("%s:", heads[i])
+		clauses := make([]irSelectClause, len(s.body))
+		for i, info := range infos {
+			arm := info.arm
 			restore := g.scope()
 			if arm.kind == "receive" {
-				g.bindReceive(arm, types[i])
+				g.bindReceive(arm, info.recvTyp)
 			}
-			g.block(arm.body, nil)
+			clause := info.clause
+			clause.body = g.collect(func() { g.block(arm.body, nil) })
 			restore()
+			clauses[i] = clause
 		}
-		g.line("}")
+		g.emit(irSelect{clauses: clauses})
 	}
 }

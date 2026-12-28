@@ -41,6 +41,9 @@ func (c *compiler) declareInterfaces(b *strings.Builder, p program) {
 	}
 }
 func (c *compiler) qualifier(p *types.Package) string {
+	if p == c.localPkg || (c.pathName != "" && p.Path() == c.pathName) {
+		return ""
+	}
 	if alias := c.aliases[p.Path()]; alias != "" {
 		return alias
 	}
@@ -67,17 +70,11 @@ func (c *compiler) convertGoType(t types.Type) Type {
 		return typeBasic(u.Name())
 	case *types.Alias:
 		obj := u.Obj()
-		name := obj.Name()
-		if obj.Pkg() != nil {
-			name = c.qualifier(obj.Pkg()) + "." + name
-		}
+		name := qualifyTypeName(c, obj)
 		return typeNamed(name, c.goTypeList(u.TypeArgs()))
 	case *types.Named:
 		obj := u.Obj()
-		name := obj.Name()
-		if obj.Pkg() != nil {
-			name = c.qualifier(obj.Pkg()) + "." + name
-		}
+		name := qualifyTypeName(c, obj)
 		return typeNamed(name, c.goTypeList(u.TypeArgs()))
 	case *types.Pointer:
 		return typePointer(c.convertGoType(u.Elem()))
@@ -120,6 +117,17 @@ func (c *compiler) convertGoType(t types.Type) Type {
 		return typeNamed(types.TypeString(t, c.qualifier), nil)
 	}
 }
+func qualifyTypeName(c *compiler, obj *types.TypeName) string {
+	if obj.Pkg() == nil {
+		return obj.Name()
+	}
+	q := c.qualifier(obj.Pkg())
+	if q == "" {
+		return obj.Name()
+	}
+	return q + "." + obj.Name()
+}
+
 func (c *compiler) lookupType(typ Type) types.Type {
 	key := typ.String()
 	if key == "" {
@@ -140,6 +148,12 @@ func (c *compiler) lookupType(typ Type) types.Type {
 	name, args, ok := typ.Instance()
 	if !ok {
 		return nil
+	}
+	if !strings.Contains(name, ".") {
+		if t := c.localGoTypeByType(typ); t != nil {
+			c.foreign[key] = t
+			return t
+		}
 	}
 	obj, ok := c.importedType(name)
 	if !ok {
@@ -181,8 +195,17 @@ func (c *compiler) importedType(name string) (*types.TypeName, bool) {
 // goTypeFromGofa converts a Gofa type expression into its Go type. It is
 // used when instantiating Go generic functions and imported generic types.
 func (c *compiler) goTypeFromGofa(t Type) (types.Type, error) {
+	return c.goTypeSubst(t, nil)
+}
+
+func (c *compiler) goTypeSubst(t Type, subst map[string]types.Type) (types.Type, error) {
 	switch t.kind {
 	case kindNamed:
+		if len(t.args) == 0 {
+			if gt, ok := subst[t.name]; ok && gt != nil {
+				return gt, nil
+			}
+		}
 		if t.name == "error" {
 			return types.Universe.Lookup("error").Type(), nil
 		}
@@ -195,6 +218,9 @@ func (c *compiler) goTypeFromGofa(t Type) (types.Type, error) {
 			}
 			return types.Typ[kind], nil
 		}
+		if !strings.Contains(t.name, ".") && c.localTypeDecl(t.name) {
+			return c.localInstantiate(t, subst)
+		}
 		if gt := c.lookupType(t); gt != nil {
 			return gt, nil
 		}
@@ -203,7 +229,7 @@ func (c *compiler) goTypeFromGofa(t Type) (types.Type, error) {
 		if t.elem == nil {
 			return nil, fmt.Errorf("invalid list type")
 		}
-		elem, err := c.goTypeFromGofa(*t.elem)
+		elem, err := c.goTypeSubst(*t.elem, subst)
 		if err != nil {
 			return nil, err
 		}
@@ -212,11 +238,11 @@ func (c *compiler) goTypeFromGofa(t Type) (types.Type, error) {
 		if t.key == nil || t.val == nil {
 			return nil, fmt.Errorf("invalid map type")
 		}
-		key, err := c.goTypeFromGofa(*t.key)
+		key, err := c.goTypeSubst(*t.key, subst)
 		if err != nil {
 			return nil, err
 		}
-		val, err := c.goTypeFromGofa(*t.val)
+		val, err := c.goTypeSubst(*t.val, subst)
 		if err != nil {
 			return nil, err
 		}
@@ -225,7 +251,7 @@ func (c *compiler) goTypeFromGofa(t Type) (types.Type, error) {
 		if t.elem == nil {
 			return nil, fmt.Errorf("invalid channel type")
 		}
-		elem, err := c.goTypeFromGofa(*t.elem)
+		elem, err := c.goTypeSubst(*t.elem, subst)
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +267,7 @@ func (c *compiler) goTypeFromGofa(t Type) (types.Type, error) {
 		if t.elem == nil {
 			return nil, fmt.Errorf("invalid pointer type")
 		}
-		elem, err := c.goTypeFromGofa(*t.elem)
+		elem, err := c.goTypeSubst(*t.elem, subst)
 		if err != nil {
 			return nil, err
 		}
@@ -249,7 +275,7 @@ func (c *compiler) goTypeFromGofa(t Type) (types.Type, error) {
 	case kindFunc:
 		vars := make([]*types.Var, len(t.params))
 		for i, p := range t.params {
-			gt, err := c.goTypeFromGofa(p)
+			gt, err := c.goTypeSubst(p, subst)
 			if err != nil {
 				return nil, err
 			}
@@ -257,7 +283,7 @@ func (c *compiler) goTypeFromGofa(t Type) (types.Type, error) {
 		}
 		results := types.NewTuple()
 		if t.result != nil {
-			gt, err := c.goTypeFromGofa(*t.result)
+			gt, err := c.goTypeSubst(*t.result, subst)
 			if err != nil {
 				return nil, err
 			}
@@ -327,23 +353,30 @@ func (c *compiler) goSignature(e *expr, name string, fn *types.Signature) signat
 	}
 	return sig
 }
-func (g *generator) foreignResult(t string, typ Type) value {
+func (g *lowerer) foreignResult(t irExpr, typ Type) value {
 	if elem, ok := typ.OptionalElem(); ok {
 		if _, ok := g.foreign[elem.String()]; ok {
 			dest := g.temp()
-			g.line("%s := %s{item:%s,ok:%s!=nil}", dest, typ.String(), t, t)
-			return value{dest, typ}
+			g.emit(irOne(":=", irIdent(dest), irComposite{
+				typ: typ.String(),
+				fields: []irField{
+					{key: "item", value: t},
+					{key: "ok", value: irBinary{op: "!=", x: t, y: irLit{"nil"}}},
+				},
+			}))
+			return value{irIdent(dest), typ}
 		}
 	}
 	return value{t, typ}
 }
-func (g *generator) rawResults(s statement) {
+func (g *lowerer) rawResults(s statement) {
 	e := s.value
 	if e.base == nil || e.args == nil || e.attempt {
 		fail(e.pos, "raw requires a direct Go call")
 	}
 	var fn *types.Signature
-	var name string
+	var callee irExpr
+	name := ""
 	if g.isPackage(e) {
 		pkg := e.base.atom
 		if g.local[pkg] {
@@ -354,10 +387,11 @@ func (g *generator) rawResults(s statement) {
 			fn = obj.Type().(*types.Signature)
 		}
 		name = pkg + "." + e.atom
+		callee = qualifiedIRName(name)
 	} else {
 		v := g.eval(e.base)
 		fn = g.method(v.typ, e.atom)
-		name = v.code + "." + e.atom
+		callee = irSel(v.code, e.atom)
 	}
 	if fn == nil || !endsInError(fn.Results()) || fn.Results().Len() != len(s.names) {
 		fail(e.pos, "raw requires matching Go results ending in error")
@@ -365,8 +399,9 @@ func (g *generator) rawResults(s statement) {
 	if e.goInst != nil && e.base != nil && g.isPackage(e) {
 		fn = e.goInst.sig
 		name += g.renderGoTypeArgs(e.goInst.typeArgs)
+		callee = irName{name}
 	}
-	var args []string
+	var args []irExpr
 	for _, a := range e.args {
 		args = append(args, g.eval(a).code)
 	}
@@ -374,8 +409,18 @@ func (g *generator) rawResults(s statement) {
 	last := len(names) - 1
 	tmp := g.temp()
 	names[last] = tmp
-	g.line("%s := %s(%s)", strings.Join(names, ","), name, strings.Join(args, ","))
-	g.line("%s := __gofaOption[error]{%s,%s!=nil}", s.names[last], tmp, tmp)
+	var lhs []irExpr
+	for _, n := range names {
+		lhs = append(lhs, irIdent(n))
+	}
+	g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{irCallExpr(callee, args...)}})
+	g.emit(irOne(":=", irIdent(s.names[last]), irComposite{
+		typ: "__gofaOption[error]",
+		fields: []irField{
+			{value: irIdent(tmp)},
+			{value: irBinary{op: "!=", x: irIdent(tmp), y: irLit{"nil"}}},
+		},
+	}))
 	for i, n := range s.names {
 		typ := g.goType(fn.Results().At(i).Type())
 		if i == last {
@@ -386,7 +431,7 @@ func (g *generator) rawResults(s statement) {
 }
 
 // Adapt only the documented HandlerFunc boundary, without copying Request.
-func (g *generator) callback(f *function) string {
+func (g *lowerer) callback(f *function) string {
 	if len(f.params) != 2 || f.throws || !f.result.IsZero() {
 		return f.goName()
 	}
@@ -402,7 +447,7 @@ func (g *generator) callback(f *function) string {
 	}
 	return fmt.Sprintf("func(w %s.ResponseWriter,r *%s.Request){if w==nil||r==nil{return};%s(w,r)}", alias, alias, f.goName())
 }
-func (g *generator) closure(e *expr, typ Type) value {
+func (g *lowerer) closure(e *expr, typ Type) value {
 	params, result, ok := typ.Func()
 	names := e.names
 	if len(names) == 0 && e.atom != "" {
@@ -411,13 +456,18 @@ func (g *generator) closure(e *expr, typ Type) value {
 	if !ok || len(params) != len(names) {
 		fail(e.pos, "lambda requires a matching fn type")
 	}
-	sub := &generator{compiler: g.compiler, f: &function{name: "lambda"}, vars: maps.Clone(g.vars), mutable: maps.Clone(g.mutable), ref: maps.Clone(g.ref), iterating: maps.Clone(g.iterating), seq: g.seq}
-	var decl []string
+	var body []irStmt
+	sub := &lowerer{
+		compiler: g.compiler, f: &function{name: "lambda"}, body: &body,
+		vars: maps.Clone(g.vars), mutable: maps.Clone(g.mutable), ref: maps.Clone(g.ref), iterating: maps.Clone(g.iterating), seq: g.seq,
+	}
+	var decl []irParam
 	for i, n := range names {
 		sub.bind(n, params[i], false)
-		decl = append(decl, n+" "+params[i].String())
+		decl = append(decl, irParam{name: n, typ: params[i].String()})
 	}
 	v := sub.expected(e.right, result)
+	body = append(body, irReturn{values: []irExpr{v.code}})
 	g.seq = sub.seq
-	return value{fmt.Sprintf("func(%s) %s {\n%sreturn %s\n}", strings.Join(decl, ","), result.String(), sub.b.String(), v.code), typ}
+	return value{irFuncLit{params: decl, result: result.String(), body: body}, typ}
 }
