@@ -1070,6 +1070,7 @@ func (tc *typeChecker) expr(e *expr, scope *typedScope, want Type) Type {
 
 func (tc *typeChecker) exprInner(e *expr, scope *typedScope, want Type) Type {
 	if d, ok := tc.c.enumConstructor(e); ok {
+		e.enumType = d
 		return tc.enumExpr(e, scope, d)
 	}
 	if e.kind != "" {
@@ -1180,6 +1181,7 @@ func (tc *typeChecker) enumExpr(e *expr, scope *typedScope, d *enumeration) Type
 		return Type{}
 	}
 	v := d.find(e.atom)
+	e.enumVariant = v
 	if v.tag == 0 {
 		tc.diags.reportCode(e.pos, "E0103", "unknown variant %s.%s", d.name, e.atom)
 		for _, a := range e.args {
@@ -1469,11 +1471,13 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 	if !subject.IsZero() {
 		enum = tc.c.syms.lookupEnum(subject.String())
 	}
+	e.enumType = enum
 	seen := map[string]bool{}
 	exhaustive := false
 	patternError := false
 	result := want
-	for _, arm := range e.arms {
+	for i := range e.arms {
+		arm := &e.arms[i]
 		child := newTypedScope(scope)
 		for _, name := range arm.names {
 			child.declare(name, Type{}, false)
@@ -1492,6 +1496,7 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 					patternError = true
 				} else {
 					v := enum.find(arm.variant)
+					arm.resolvedVariant = v
 					if v.tag == 0 || len(v.fields) != len(arm.names) {
 						tc.diags.reportCode(arm.pos, "E0103", "invalid pattern %s.%s", enum.name, arm.variant)
 						patternError = true

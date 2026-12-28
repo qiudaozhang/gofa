@@ -181,8 +181,8 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 }
 
 func (g *lowerer) eval(e *expr) value {
-	if d, ok := g.enumConstructor(e); ok {
-		return g.enumValue(e, d)
+	if e.enumType != nil {
+		return g.enumValue(e)
 	}
 	if e.kind != "" {
 		return g.special(e, Type{})
@@ -295,8 +295,8 @@ func (g *lowerer) appendCallArgs(o *operands, e *expr) {
 }
 
 func (g *lowerer) call(e *expr, statement, discard bool) value {
-	if d, ok := g.enumConstructor(e); ok {
-		return g.enumValue(e, d)
+	if e.enumType != nil {
+		return g.enumValue(e)
 	}
 	if e.base == nil && e.atom == "channel" {
 		return g.channel(e)

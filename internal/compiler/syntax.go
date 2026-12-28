@@ -18,6 +18,7 @@ type variant struct {
 }
 type matchArm struct {
 	scopeStart, scopeEnd    int
+	resolvedVariant         variant
 	bindingPos              []scanner.Position
 	pos, ownerPos           scanner.Position
 	owner, variant, binding string

@@ -75,6 +75,10 @@ type statement struct {
 }
 type expr struct {
 	scopeStart, scopeEnd, recoveryStart, recoveryEnd int
+	// Enum constructors and match subjects are resolved by the type checker
+	// before lowering.
+	enumType    *enumeration
+	enumVariant variant
 	// Free calls and function references are resolved by the type checker
 	// before lowering.
 	target              *function

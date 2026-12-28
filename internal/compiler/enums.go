@@ -88,16 +88,11 @@ func (c *compiler) declareEnums(src *strings.Builder, p program) {
 		}
 	}
 }
-func (g *lowerer) enumValue(e *expr, d *enumeration) value {
-	v := d.find(e.atom)
-	if v.tag == 0 {
-		fail(e.pos, "unknown variant %s.%s", d.name, e.atom)
-	}
-	if len(e.args) != len(v.fields) {
-		fail(e.pos, "%s.%s requires %d values", d.name, e.atom, len(v.fields))
-	}
-	if e.attempt {
-		fail(e.pos, "enum construction does not throw")
+func (g *lowerer) enumValue(e *expr) value {
+	d := e.enumType
+	v := e.enumVariant
+	if d == nil || v.tag == 0 {
+		fail(e.pos, "missing enum resolution")
 	}
 	o := operands{g: g}
 	for i, a := range e.args {
@@ -114,7 +109,7 @@ func (g *lowerer) enumValue(e *expr, d *enumeration) value {
 }
 func (g *lowerer) matchValue(e *expr, expected Type) value {
 	input := g.eval(e.base)
-	d := g.syms.lookupEnum(input.typ.String())
+	d := e.enumType
 	if len(e.arms) == 0 {
 		fail(e.pos, "empty match")
 	}
@@ -143,31 +138,17 @@ func (g *lowerer) matchValue(e *expr, expected Type) value {
 		vars: g.vars, mutable: g.mutable, ref: g.ref, iterating: g.iterating,
 		seq: g.seq, cleanup: g.cleanup,
 	}
-	seen := map[string]bool{}
-	exhaustive := false
 	typ := expected
 	for _, arm := range e.arms {
-		if exhaustive {
-			fail(arm.pos, "unreachable match arm")
-		}
 		restore := sub.scope()
 		sub.mark(arm.pos)
+		v := arm.resolvedVariant
 		var armCond irExpr
 		blockForm := false
 		switch {
 		case arm.owner != "":
-			if d == nil || arm.owner != input.typ.String() {
-				fail(arm.pos, "expected pattern for %s", input.typ.String())
-			}
-			v := d.find(arm.variant)
-			if v.tag == 0 || len(v.fields) != len(arm.names) {
-				fail(arm.pos, "invalid pattern %s.%s", d.name, arm.variant)
-			}
-			if seen[arm.variant] {
-				fail(arm.pos, "unreachable variant %s", arm.variant)
-			}
-			if arm.guard == nil {
-				seen[arm.variant] = true
+			if v.tag == 0 {
+				fail(arm.pos, "missing match resolution")
 			}
 			armCond = irBinary{op: "==", x: tag, y: irLit{strconv.Itoa(v.tag)}, bare: true}
 		case len(arm.literals) > 0:
@@ -188,12 +169,10 @@ func (g *lowerer) matchValue(e *expr, expected Type) value {
 			if arm.binding != "_" {
 				sub.bind(arm.binding, input.typ, false)
 			}
-			exhaustive = arm.guard == nil
 		}
 		armBody := sub.collect(func() {
 			switch {
 			case arm.owner != "":
-				v := d.find(arm.variant)
 				for i, name := range arm.names {
 					if name == "_" {
 						continue
@@ -236,20 +215,6 @@ func (g *lowerer) matchValue(e *expr, expected Type) value {
 			sub.emit(irIf{cond: armCond, body: armBody})
 		}
 		restore()
-	}
-	if !exhaustive {
-		if d == nil {
-			fail(e.pos, "non-exhaustive match: missing _")
-		}
-		var missing []string
-		for _, v := range d.variants {
-			if !seen[v.name] {
-				missing = append(missing, d.name+"."+v.name)
-			}
-		}
-		if len(missing) > 0 {
-			fail(e.pos, "non-exhaustive match: missing %s", strings.Join(missing, ", "))
-		}
 	}
 	g.seq = sub.seq
 	g.emit(irVar{name: result, typ: typ.String()})

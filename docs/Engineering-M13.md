@@ -78,3 +78,9 @@ fn main() { echo(value()) println("${value()}") }
 - 声明详情取声明所在源码行，关键字沿用原有列表。源码无法解析或检查失败时继续回退到原有词法索引，残缺缓冲区上的成员和 Go 包补全行为保持不变。
 
 [补全测试](../internal/lsp/completion_test.go) 覆盖形参与局部作用域隔离、初始化表达式中的声明可见性、跨包限定补全只暴露公开顶层成员，以及既有的残缺成员/Go 包补全；现有行为样例、golden 快照和全量回归保持一致。
+
+## 13.9 枚举构造与匹配计划
+
+类型检查在 [枚举解析](../internal/compiler/typecheck.go) 阶段把枚举构造的枚举/变体（[AST 字段](../internal/compiler/parser.go)）以及 `match` 的枚举类型和逐分支变体（[模式位置](../internal/compiler/syntax.go)）记录到表达式上：[lowering](../internal/compiler/lower.go) 的 `eval`/`call` 直接进入枚举构造，[枚举生成](../internal/compiler/enums.go) 不再重新识别构造函数、解析变体或重复检查参数个数、`try` 与模式合法性。匹配生成使用记录的枚举和变体生成标签分支、载荷绑定与导入枚举访问器，不再从求值结果反查枚举或重做穷尽/重复分支检查；诊断仍只在语义与类型检查阶段报告。
+
+[枚举与匹配运行测试](../internal/compiler/m13_test.go) 覆盖带去重/守卫的载荷匹配、字面量模式、嵌套 `match` 和枚举列表运行；既有跨包枚举测试、行为样例与 golden 快照保持一致。

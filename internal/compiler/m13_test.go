@@ -104,3 +104,54 @@ func TestResolvedCallDiagnosticsRetained(t *testing.T) {
 		}
 	}
 }
+
+// Enum constructors and match patterns are resolved once during type checking;
+// lowering consumes the stored enum and variant plans for guards, payloads,
+// nested matches and literal patterns.
+func TestResolvedEnumAndMatchPlanRuntime(t *testing.T) {
+	src := `enum Shape {
+    Point
+    Circle(r: int)
+    Rect(w: int, h: int)
+}
+
+fn area(s: Shape) -> int {
+    return match s {
+        Shape.Point => 0,
+        Shape.Circle(r) if r > 5 => 100,
+        Shape.Circle(r) => r * r,
+        Shape.Rect(w, h) => w * h,
+    }
+}
+
+fn label(n: int) -> string {
+    return match n {
+        0 => "zero",
+        1 | 2 => "small",
+        _ => "other",
+    }
+}
+
+fn main() {
+    let shapes = [Shape.Point, Shape.Circle(3), Shape.Circle(6), Shape.Rect(2, 4)]
+    for s in shapes {
+        println(area(s))
+    }
+    println(label(0), label(2), label(9))
+    let nested = match Shape.Rect(1, 2) {
+        Shape.Rect(w, h) if w + h == 3 => match Shape.Circle(h) {
+            Shape.Circle(r) => r,
+            _ => 0,
+        },
+        _ => -1,
+    }
+    println(nested)
+}
+`
+	bin := compileBinary(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	const want = "0\n9\n100\n8\nzero small other\n2\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%v: got %q, want %q", err, out, want)
+	}
+}
