@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -212,6 +213,9 @@ fn main() throws {
 }
 
 func TestStandardLibraryPermissionBoundary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows chmod does not deny read access")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("permission checks are bypassed by root")
 	}
