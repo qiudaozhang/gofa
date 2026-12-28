@@ -27,9 +27,9 @@
 | SQLite 工单示例 | Go 1.26+ | CI 的 `sqlite-example` 任务使用 Go 1.26 执行 `TestIssueboardExample` 与工单示例测试 |
 | 完整回归/编辑器桥接 | 当前稳定版 Go + Node | CI 的 `e2e` 任务及本地全量回归 |
 | 本机已实测 | macOS arm64、Go 1.27.1 | M19 本地全量回归 |
-| 跨平台路径/链接/replace | Linux、macOS、Windows 进入 CI | `cross-platform` 矩阵执行 `-short` 测试；Windows 额外运行路径、符号链接与 replace 专项；符号链接不可用的环境会明确跳过该用例 |
+| 跨平台路径/链接/replace | Linux、macOS、Windows（CI 已通过） | `cross-platform` 矩阵执行 `-short` 测试；Windows 额外运行路径、符号链接与 replace 专项；符号链接不可用的环境会明确跳过该用例 |
 
-本阶段本地实测仍为 macOS arm64；Linux/Windows 由新增 CI 任务验证。在 Windows CI 实际通过前，不把 Windows 列为已验收支持平台；如果 CI 失败，应先修复路径、权限或链接行为再扩大支持声明。Windows 上 `gofa run` 使用 `.exe` 临时产物；`gofa build -o <路径>` 在缺少扩展名时也会补 `.exe`，与 Windows 可执行文件约定一致。
+本阶段本机实测为 macOS arm64、Go 1.27.1；GitHub Actions 上的 Linux/Windows 短测试、Windows 路径/链接/replace 专项、最低 Go 1.23、Go 1.26 SQLite 示例与稳定版全量回归均已实际通过（2026-12-28）。Windows 上 `gofa run` 使用 `.exe` 临时产物；`gofa build -o <路径>` 在缺少扩展名时也会补 `.exe`，与 Windows 可执行文件约定一致。Windows 支持以 CI 证据为准，发布前仍建议在目标 Windows 机器用本地安装包做一次验收。
 
 ## 本地生成与安装
 
