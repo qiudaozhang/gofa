@@ -1,0 +1,5 @@
+enum State { Open Closed }
+fn main() {
+    let state = State.Open
+    println(match state { State.Open => 1 })
+}

@@ -1,0 +1,8 @@
+fn bump(mut x: int) -> int {
+    x += 1
+    return x
+}
+fn main() {
+    var x = 1
+    println(x, bump(mut x))
+}

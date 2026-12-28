@@ -2,7 +2,9 @@ package compiler
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"go/token"
 	"go/types"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"text/scanner"
+	"time"
 )
 
 type cacheEntry struct {
@@ -18,9 +21,11 @@ type cacheEntry struct {
 	main       bool
 	testSource []byte
 	err        error
+	lastUsed   time.Time
 }
 
 type resolver struct {
+	ctx          context.Context
 	root         string
 	moduleRoot   string
 	workspace    *workspaceInfo
@@ -67,6 +72,17 @@ type Project struct {
 
 func (p *Project) Executable() bool { return p.main[p.Target] }
 func NewProject(dir string, tests bool) (*Project, error) {
+	return NewProjectContext(context.Background(), dir, tests)
+}
+
+// NewProjectContext binds Go metadata queries to the current operation.
+func NewProjectContext(ctx context.Context, dir string, tests bool) (*Project, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -99,7 +115,7 @@ func NewProject(dir string, tests bool) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	imp, err := newResolverChecked(root)
+	imp, err := newResolverChecked(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -184,15 +200,12 @@ func (p *Project) Load(rel string) error {
 		h.Write(data)
 		h.Write([]byte{0})
 		parseKey := "parse:" + fmt.Sprintf("%x", h.Sum(nil))
-		if entry := p.imp.cache[parseKey]; entry != nil && entry.err != nil {
+		if entry := p.imp.cached(parseKey); entry != nil && entry.err != nil {
 			return entry.err
 		}
 		unit, err := parseUnit(file, bytes.NewReader(data))
 		if err != nil {
-			if p.imp.cache == nil {
-				p.imp.cache = map[string]*cacheEntry{}
-			}
-			p.imp.cache[parseKey] = &cacheEntry{err: err}
+			p.imp.remember(parseKey, &cacheEntry{err: err})
 			return err
 		}
 		files++
@@ -265,7 +278,7 @@ func (p *Project) Load(rel string) error {
 		probe = nil
 	}
 	if probe == nil {
-		if entry := p.imp.cache[key]; entry != nil {
+		if entry := p.imp.cached(key); entry != nil {
 			if entry.err != nil {
 				return entry.err
 			}
@@ -282,11 +295,8 @@ func (p *Project) Load(rel string) error {
 	}
 	compiled, err := compileUnitProbe(dir, all, p.path(rel), p.imp, probe)
 	if err != nil {
-		if probe == nil {
-			if p.imp.cache == nil {
-				p.imp.cache = map[string]*cacheEntry{}
-			}
-			p.imp.cache[key] = &cacheEntry{err: err}
+		if probe == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			p.imp.remember(key, &cacheEntry{err: err})
 		}
 		return err
 	}
@@ -308,10 +318,7 @@ func (p *Project) Load(rel string) error {
 		testSource = []byte("package " + all.name + "\nimport \"testing\"\nimport \"os\"\nfunc TestGofa(t *testing.T){\nif err:=os.Chdir(" + strconv.Quote(dir) + ");err!=nil{t.Fatal(err)}\n" + tests.String() + "}\n")
 		p.Files[filepath.Join(rel, "gofa_test.go")] = testSource
 	}
-	if p.imp.cache == nil {
-		p.imp.cache = map[string]*cacheEntry{}
-	}
-	p.imp.cache[key] = &cacheEntry{pkg: compiled, main: all.hasMain(), testSource: testSource}
+	p.imp.remember(key, &cacheEntry{pkg: compiled, main: all.hasMain(), testSource: testSource})
 	return nil
 }
 func (p *Project) Write(dir string) error {
@@ -380,4 +387,32 @@ func IndependentCommands(dir string) ([]string, error) {
 		}
 	}
 	return files, nil
+}
+
+// Successful and failed revisions share a bounded LRU. The production
+// and test resolver views share this map, including the recency metadata.
+const packageCacheLimit = 128
+
+func (r *resolver) cached(key string) *cacheEntry {
+	entry := r.cache[key]
+	if entry != nil {
+		entry.lastUsed = time.Now()
+	}
+	return entry
+}
+func (r *resolver) remember(key string, entry *cacheEntry) {
+	if r.cache == nil {
+		r.cache = map[string]*cacheEntry{}
+	}
+	if len(r.cache) >= packageCacheLimit && r.cache[key] == nil {
+		var oldest string
+		for k, e := range r.cache {
+			if oldest == "" || e.lastUsed.Before(r.cache[oldest].lastUsed) {
+				oldest = k
+			}
+		}
+		delete(r.cache, oldest)
+	}
+	entry.lastUsed = time.Now()
+	r.cache[key] = entry
 }

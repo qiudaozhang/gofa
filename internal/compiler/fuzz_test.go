@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,31 @@ func FuzzParseAndFormat(f *testing.F) {
 			t.Skip()
 		}
 		_, _ = parseUnit("fuzz.gofa", strings.NewReader(src))
-		_, _ = Format("fuzz.gofa", []byte(src))
+		formatted, err := Format("fuzz.gofa", []byte(src))
+		if err != nil {
+			return
+		}
+		again, err := Format("fuzz.gofa", formatted)
+		if err != nil || !bytes.Equal(formatted, again) {
+			t.Fatalf("unstable format: %q -> %q: %v", formatted, again, err)
+		}
 	})
+}
+
+func TestParserDepthBudget(t *testing.T) {
+	n := maxParseDepth + 1
+	for _, src := range []string{
+		"fn main() { println(" + strings.Repeat("(", n) + "1" + strings.Repeat(")", n) + ") }",
+		"fn main() { " + strings.Repeat("loop {", n) + strings.Repeat("}", n) + " }",
+		"fn main() { let x: " + strings.Repeat("List<", n) + "int" + strings.Repeat(">", n) + " = [] }",
+		"fn main() { println(x" + strings.Repeat(".x", n) + ") }",
+		"fn main() { println(1" + strings.Repeat("+1", n) + ") }",
+	} {
+		if _, err := parseUnit("depth.gofa", strings.NewReader(src)); err == nil || !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("expected depth diagnostic: %v", err)
+		}
+	}
+	if _, err := parseUnit("ok.gofa", strings.NewReader("fn main() {}")); err != nil {
+		t.Fatal(err)
+	}
 }

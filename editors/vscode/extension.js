@@ -33,7 +33,8 @@ function connect(exe, publish, output) {
             const p = pending.get(msg.id);
             if (!p) continue;
             pending.delete(msg.id);
-            if (msg.error) p.reject(new Error(msg.error.message));
+            if (msg.error?.code === -32800) p.reject(new vscode.CancellationError());
+            else if (msg.error) p.reject(new Error(msg.error.message));
             else p.resolve(msg.result);
         }
     });
@@ -42,13 +43,16 @@ function connect(exe, publish, output) {
         const body = JSON.stringify({jsonrpc:'2.0',method,params,id});
         child.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
     }
-    function request(method,params) {
+    function request(method,params,token) {
+        let listener;
         return new Promise((resolve,reject) => {
             if (closed) return reject(new Error('Gofa server unavailable'));
+            if (token?.isCancellationRequested) return reject(new vscode.CancellationError());
             const id = ++next;
             pending.set(id,{resolve,reject});
             send(method,params,id);
-        });
+            listener = token?.onCancellationRequested(()=>send('$/cancelRequest',{id}));
+        }).finally(()=>listener?.dispose());
     }
     return {send,request,dispose() {
         if (closed) return;
@@ -83,6 +87,37 @@ async function start(context) {
     await client.request('initialize',{processId:process.pid,capabilities:{}});
     client.send('initialized',{});
     const timers = new Map();
+    const watchers = new Map(), changes = new Map();
+    let refreshTimer, generation = 0, disposed = false;
+    function changed(uri,type) {
+        changes.set(uri.toString(), {uri:uri.toString(),type});
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(() => {
+            for (const d of timers.keys()) flush(d);
+            client.send('workspace/didChangeWatchedFiles',{changes:[...changes.values()]});
+            changes.clear();
+            refreshRoots();
+        }, 120);
+    }
+    async function refreshRoots() {
+        const id = ++generation;
+        try {
+            const roots = await client.request('gofa/watchRoots',{});
+            if (disposed || id !== generation) return;
+            for (const [root, watcher] of watchers) {
+                if (!roots.includes(root)) { watcher.dispose(); watchers.delete(root); }
+            }
+            for (const root of roots) {
+                if (watchers.has(root)) continue;
+                const pattern = new vscode.RelativePattern(root,'**/{*.go,go.mod,go.sum,go.work,go.work.sum,modules.txt}');
+                const watcher = vscode.workspace.createFileSystemWatcher(pattern);
+                watcher.onDidCreate(uri=>changed(uri,1));
+                watcher.onDidChange(uri=>changed(uri,2));
+                watcher.onDidDelete(uri=>changed(uri,3));
+                watchers.set(root, watcher);
+            }
+        } catch (error) { if (!disposed) output.appendLine(error.message); }
+    }
     function open(d) {
         if (accepts(d)) client.send('textDocument/didOpen',{textDocument:{...document(d),languageId:'gofa',text:d.getText()}});
     }
@@ -91,15 +126,22 @@ async function start(context) {
         clearTimeout(timers.get(d)); timers.delete(d);
         client.send('textDocument/didChange',{textDocument:document(d),contentChanges:[{text:d.getText()}]});
     }
-    function call(method,d,position,extra={}) {
+    function call(method,d,position,extra={},token) {
         flush(d);
-        return client.request('textDocument/'+method,{textDocument:document(d),position,...extra});
+        return client.request('textDocument/'+method,{textDocument:document(d),position,...extra},token);
     }
     const w = vscode.workspace, l = vscode.languages;
     w.textDocuments.forEach(open);
+    await refreshRoots();
     context.subscriptions.push(
         {dispose(){for(const t of timers.values()) clearTimeout(t);timers.clear();}},
-        w.onDidOpenTextDocument(open),
+        {dispose(){
+            disposed = true;
+            clearTimeout(refreshTimer);
+            for (const watcher of watchers.values()) watcher.dispose();
+            watchers.clear();
+        }},
+        w.onDidOpenTextDocument(d=>{if (accepts(d)) {open(d);refreshRoots();}}),
         w.onDidChangeTextDocument(({document:d}) => {
             if (!accepts(d)) return;
             clearTimeout(timers.get(d));
@@ -115,9 +157,10 @@ async function start(context) {
             clearTimeout(timers.get(d)); timers.delete(d);
             diagnostics.delete(d.uri);
             client.send('textDocument/didClose',{textDocument:document(d)});
+            refreshRoots();
         }),
-        l.registerCompletionItemProvider(selector,{async provideCompletionItems(d,p){
-            return (await call('completion',d,p)).map(i=>{
+        l.registerCompletionItemProvider(selector,{async provideCompletionItems(d,p,token){
+            return (await call('completion',d,p,{},token)).map(i=>{
                 const entry = new vscode.CompletionItem(i.label,({3:1,6:5,14:13})[i.kind]);
                 entry.detail=i.detail;return entry;
             });
@@ -125,12 +168,12 @@ async function start(context) {
         l.registerDefinitionProvider(selector,{async provideDefinition(d,p){
             const v=await call('definition',d,p);return v?location(v):undefined;
         }}),
-        l.registerHoverProvider(selector,{async provideHover(d,p){
-            const h=await call('hover',d,p);
+        l.registerHoverProvider(selector,{async provideHover(d,p,token){
+            const h=await call('hover',d,p,{},token);
             if (h) return new vscode.Hover(new vscode.MarkdownString().appendCodeblock(h.contents.value,'gofa'),range(h.range));
         }}),
-        l.registerReferenceProvider(selector,{async provideReferences(d,p,ctx){
-            return (await call('references',d,p,{context:ctx})||[]).map(location);
+        l.registerReferenceProvider(selector,{async provideReferences(d,p,ctx,token){
+            return (await call('references',d,p,{context:ctx},token)||[]).map(location);
         }}),
         l.registerDocumentSymbolProvider(selector,{async provideDocumentSymbols(d){
             return (await call('documentSymbol',d)).map(i=>new vscode.SymbolInformation(i.name,i.kind-1,'',location(i.location)));

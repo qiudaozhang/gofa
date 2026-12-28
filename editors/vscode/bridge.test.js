@@ -12,19 +12,36 @@ let text='fn main() {\nprintln(broken())\n}\n';
 fs.writeFileSync(file,text);
 const doc={languageId:'gofa',version:1,uri:{scheme:'file',toString:()=>pathToFileURL(file).href},getText:()=>text};
 const providers={};
-let diagnostics,change;
+let diagnostics,change,notify,close,disposed=false;
+fs.mkdirSync(path.join(dir,'lib'));
+fs.writeFileSync(path.join(dir,'go.work'),'go 1.23\nuse (\n .\n ./lib\n)\n');
+fs.writeFileSync(path.join(dir,'go.mod'),'module example.org/app\ngo 1.23\n');
+fs.writeFileSync(path.join(dir,'lib','go.mod'),'module example.org/lib\ngo 1.23\n');
+const dep = path.join(dir,'lib','lib.go');
+fs.writeFileSync(dep,'package lib\nfunc Value() int { return 1 }\n');
+async function until(predicate) {
+    for(let i=0;i<200;i++) {
+        if(predicate()) return;
+        await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    throw Error('watcher timeout: '+JSON.stringify(diagnostics));
+}
 const vscode={
     workspace:{
         isTrusted:true,textDocuments:[doc],
         getConfiguration:()=>({get:()=>exe}),
         onDidChangeTextDocument:f=>{change=f},
-        onDidOpenTextDocument(){},onDidSaveTextDocument(){},onDidCloseTextDocument(){}
+        onDidOpenTextDocument(){},onDidSaveTextDocument(){},onDidCloseTextDocument(f){close=f},
+        createFileSystemWatcher(pattern){
+            assert.equal(fs.realpathSync(pattern.root),fs.realpathSync(dir));
+            return {onDidChange(f){notify=f},onDidCreate(){},onDidDelete(){},dispose(){disposed=true}};
+        }
     },
     window:{createOutputChannel:()=>({append(){},appendLine(){}}),showErrorMessage:e=>{throw Error(e)}},
-    languages:new Proxy({createDiagnosticCollection:()=>({set:(_,list)=>diagnostics=list})},{
+    languages:new Proxy({createDiagnosticCollection:()=>({set:(_,list)=>diagnostics=list,delete(){}})},{
         get(target,key){return target[key] || ((_,p)=>{providers[key]=p})}
     }),
-    Range:class{},Diagnostic:class{constructor(_,message){this.message=message}},
+    RelativePattern:class{constructor(root){this.root=root}},Range:class{},Diagnostic:class{constructor(_,message){this.message=message}},
     DiagnosticSeverity:{Error:0},TextEdit:{replace:(_,s)=>s},CompletionItem:class{constructor(label){this.label=label}}
 };
 const mod={exports:{}},subscriptions=[];
@@ -42,7 +59,22 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     assert.equal(diagnostics.length,0);
     const result=await providers.registerDocumentFormattingEditProvider.provideDocumentFormattingEdits(doc);
     assert.equal(result[0],'fn main() {\n    println(7)\n}\n');
-    console.log('LSP client: unsaved diagnostics, completion, formatting passed');
+    text='import "example.org/lib"\nfn main() { println(lib.Value()) }\n';
+    doc.version++;change({document:doc});
+    await complete();
+    assert.equal(diagnostics.length,0);
+    fs.writeFileSync(dep,'package lib\nfunc Updated() int { return 1 }\n');
+    notify(pathToFileURL(dep));
+    await until(()=>diagnostics.some(d=>d.message.includes('Value')));
+    const members = await providers.registerCompletionItemProvider.provideCompletionItems(doc,{line:1,character:24});
+    assert.ok(members.some(m=>m.label==='Updated'));
+    assert.ok(!members.some(m=>m.label==='Value'));
+    fs.writeFileSync(dep,'package lib\nfunc Value() int { return 1 }\n');
+    notify(pathToFileURL(dep));
+    await until(()=>diagnostics.length===0);
+    close(doc);
+    await until(()=>disposed);
+    console.log('LSP client: overlays, dependency refresh, watcher disposal and formatting passed');
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
     for(const item of subscriptions)item?.dispose?.();
     fs.rmSync(dir,{recursive:true,force:true});

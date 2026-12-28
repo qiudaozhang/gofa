@@ -1,0 +1,8 @@
+fn effect(mut x: int) -> bool {
+    x += 1
+    return true
+}
+fn main() {
+    var x = 0
+    println(false && effect(mut x), true || effect(mut x), x)
+}

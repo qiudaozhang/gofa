@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -126,7 +127,7 @@ func Compile(file string, r io.Reader) (out []byte, err error) {
 	if prog.name == "" {
 		prog.name = "main"
 	}
-	imp, err := newResolverChecked(filepath.Dir(file))
+	imp, err := newResolverChecked(context.Background(), filepath.Dir(file))
 	if err != nil {
 		return nil, err
 	}

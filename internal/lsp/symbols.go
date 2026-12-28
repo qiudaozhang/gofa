@@ -97,7 +97,7 @@ func scan(file, text, root string) *source {
 	return src
 }
 func (s *server) index(file string) (map[string]*source, error) {
-	p, err := compiler.NewProject(filepath.Dir(file), false)
+	p, err := compiler.NewProjectContext(s.ctx, filepath.Dir(file), false)
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +105,9 @@ func (s *server) index(file string) (map[string]*source, error) {
 	err = filepath.WalkDir(p.Root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return s.ctx.Err()
 		}
 		if d.IsDir() {
 			if path != p.Root {

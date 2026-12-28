@@ -2,7 +2,7 @@
 
 Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清晰 Go 互操作**的实验性静态语言。Gofa 源码经过独立解析、语义检查、lowering/IR 与 Go 后端渲染后生成可读的 Go 代码，由 Go 工具链构建、测试和运行。
 
-当前实现覆盖 M1 至 M11：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链，以及 Go 工作区（`go.work`）与 `vendor` 构建环境。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
+当前实现覆盖 M1 至 M12：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链，以及 Go 工作区（`go.work`）与 `vendor` 构建环境。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护。M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
 
 开发计划见 [Gofa 发展路线图](docs/Roadmap.md)。其中列出 M11 之后的开发顺序、待选设计和 1.0 验收条件。
 
@@ -218,7 +218,7 @@ cd examples/issueboard
 
 ## Go 互操作与工具链能力
 
-- **模块与导入**：`import "github.com/..."` 引用外部 Go 包；`import gofa "相对路径"` 引用项目内 Gofa 包；支持 `as` 别名和 `_` 空白导入。自动发现当前模块所属的 `go.work`，支持 `GOWORK=off`/显式工作区路径、工作区 `replace`、模块级与工作区级 `vendor`；LSP 监测模块清单、`go.work` 和 `vendor/modules.txt`。外部 Go 源码变化后可保存 Gofa 文件刷新诊断。二进制缓存跟踪实际参与构建的工作区、replace 和 vendor 源码。
+- **模块与导入**：`import "github.com/..."` 引用外部 Go 包；`import gofa "相对路径"` 引用项目内 Gofa 包；支持 `as` 别名和 `_` 空白导入。自动发现当前模块所属的 `go.work`，支持 `GOWORK=off`/显式工作区路径、工作区 `replace`、模块级与工作区级 `vendor`；LSP 监测模块清单、`go.work` 和 `vendor/modules.txt`。VS Code 扩展自动刷新监听范围内的 Go 源码和清单变化。未接入监听的客户端可保存 Gofa 文件刷新诊断。二进制缓存跟踪实际参与构建的工作区、replace 和 vendor 源码。
 - **Go 泛型**：支持 Go 泛型函数/类型的显式类型实参、实参推导和返回值使用；本地 Gofa 类型、泛型实例和可选类型可作为 Go 泛型类型实参。
 - **接口与回调**：本地结构体方法可实现 Go 接口约束；函数值/Lambda 可适配单方法 Go 接口；`http.HandlerFunc` 路径保留空值保护。
 - **raw 与解构**：可保留 Go 多返回值中的有效数据与末位 `error`，并进行元组解构。
@@ -238,6 +238,7 @@ cd examples/issueboard
   - [M9 单方法 Go 接口回调适配](docs/Engineering-M9.md)
   - [M10 Go 工作区、vendor 与模块环境](docs/Engineering-M10.md)
   - [M11 编译正确性与文件安全](docs/Engineering-M11.md)
+  - [M12 可靠编辑与语言行为基线](docs/Engineering-M12.md)
 - [VS Code 扩展](editors/vscode/README.md)
 
 ## 实现状态与当前边界
@@ -245,6 +246,8 @@ cd examples/issueboard
 已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、失败诊断缓存、构建二进制缓存、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、VS Code 扩展及 Go 泛型/单方法接口互操作。
 
 仍未完成或需要谨慎使用：
+
+- 顶层函数重命名遇到同名绑定、插值等歧义时整体拒绝。解析嵌套深度和单条表达式链各限制为 256，超限时请拆分为局部表达式。详见 [M12 资源与兼容性说明](docs/Engineering-M12.md)。
 
 - 复杂 Go 泛型联合/交叉约束的本地化诊断；
 - 多方法 Go 接口由单个函数/Lambda 自动适配、可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导；

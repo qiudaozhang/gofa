@@ -1,0 +1,7 @@
+fn main() {
+    let xs = [1]
+    let copy = xs.clone()
+    var alias = xs
+    alias[0] = 9
+    println(xs[0], copy[0])
+}

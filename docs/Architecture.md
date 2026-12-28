@@ -158,6 +158,8 @@ lowering 负责的语义展开：
 
 ### 语言服务器与 VS Code
 
+M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作，处理端独占 Checker 和输出。编译器的 Go 导出与工作区查询继承请求上下文，取消和超时不写失败缓存。成功与失败包结果共用 128 项 LRU。扩展通过 `gofa/watchRoots` 获取目录，合并变更后触发重新诊断。重命名遇到词法索引无法确认的绑定时拒绝整组编辑。详见 [M12](Engineering-M12.md)。
+
 - 协议：`gofa lsp` 通过 stdin/stdout 传输 LSP JSON-RPC，全文同步，UTF-16 位置换算；
 - 诊断：`Checker.Check` 返回结构化 `Diagnostic`/`DiagnosticList`，LSP 逐条发布并映射回打开文档；
 - 补全：对不完整成员表达式注入 `_gofaProbe`，复用同一语义检查得到字段/方法候选；

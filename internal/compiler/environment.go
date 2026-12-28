@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -140,7 +141,6 @@ func findGoWorkUp(dir string) string {
 type goWorkCacheEntry struct {
 	content string
 	info    *workspaceInfo
-	err     error
 }
 
 var goWorkCache = struct {
@@ -148,7 +148,7 @@ var goWorkCache = struct {
 	entries map[string]goWorkCacheEntry
 }{entries: map[string]goWorkCacheEntry{}}
 
-func loadWorkspaceFile(workPath string) (*workspaceInfo, error) {
+func loadWorkspaceFile(ctx context.Context, workPath string) (*workspaceInfo, error) {
 	data, err := os.ReadFile(workPath)
 	if err != nil {
 		return nil, fmt.Errorf("E0301: read go.work: %w", err)
@@ -157,27 +157,39 @@ func loadWorkspaceFile(workPath string) (*workspaceInfo, error) {
 	goWorkCache.Lock()
 	if entry, ok := goWorkCache.entries[workPath]; ok && entry.content == content {
 		goWorkCache.Unlock()
-		return entry.info, entry.err
+		return entry.info, nil
 	}
 	goWorkCache.Unlock()
 
-	info, err := parseWorkspaceFile(workPath, content)
+	info, err := parseWorkspaceFile(ctx, workPath, content)
+	if err != nil {
+		return nil, err
+	}
 	goWorkCache.Lock()
-	goWorkCache.entries[workPath] = goWorkCacheEntry{content: content, info: info, err: err}
+	if len(goWorkCache.entries) >= 64 {
+		clear(goWorkCache.entries)
+	}
+	goWorkCache.entries[workPath] = goWorkCacheEntry{content: content, info: info}
 	goWorkCache.Unlock()
 	return info, err
 }
 
-func parseWorkspaceFile(workPath, content string) (*workspaceInfo, error) {
+func parseWorkspaceFile(ctx context.Context, workPath, content string) (*workspaceInfo, error) {
 	// Parsing through go work edit keeps us aligned with the exact workspace
 	// syntax accepted by the installed Go toolchain, including comments and
 	// quoted paths.
-	cmd := exec.Command("go", "work", "edit", "-json")
+	ctx, cancel := queryContext(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "work", "edit", "-json")
+	cmd.WaitDelay = queryWaitDelay
 	cmd.Dir = filepath.Dir(workPath)
 	cmd.Env = withEnv(os.Environ(), "GOWORK="+workPath, "GOFLAGS=")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("E0301: go work edit: %w", ctx.Err())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("E0301: go work edit -json: %s (%w)", strings.TrimSpace(stderr.String()), err)
 	}
@@ -233,7 +245,7 @@ func (w *workspaceInfo) containsModule(root string) bool {
 // vendor mode for a directory. It follows Go's GOWORK=off and explicit
 // GOWORK path rules; without an explicit setting it searches parent
 // directories for go.work.
-func detectGoEnvironment(dir string) (goEnvironment, error) {
+func detectGoEnvironment(ctx context.Context, dir string) (goEnvironment, error) {
 	env := goEnvironment{ModFlag: "readonly"}
 	moduleRoot, hasModule := findModuleRoot(dir)
 	env.ModuleRoot = moduleRoot
@@ -257,7 +269,7 @@ func detectGoEnvironment(dir string) (goEnvironment, error) {
 				return env, fmt.Errorf("E0301: GOWORK %s: %w", workPath, err)
 			}
 		} else {
-			ws, err := loadWorkspaceFile(workPath)
+			ws, err := loadWorkspaceFile(ctx, workPath)
 			if err != nil {
 				return env, err
 			}

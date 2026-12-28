@@ -88,7 +88,19 @@ type expr struct {
 	handler       string
 	recovery      []statement
 }
+
+const maxParseDepth = 256
+
+func (p *parser) enter() {
+	p.depth++
+	if p.depth > maxParseDepth {
+		fail(p.pos, "syntax nesting exceeds %d", maxParseDepth)
+	}
+}
+func (p *parser) leave() { p.depth-- }
+
 type parser struct {
+	depth     int
 	stopArrow bool
 	source    string
 	s         scanner.Scanner
@@ -278,6 +290,8 @@ func (p *parser) typeEnd() {
 	p.need(">")
 }
 func (p *parser) typeName() Type {
+	p.enter()
+	defer p.leave()
 	start := p.pos
 	if p.take("fn") {
 		p.need("(")
@@ -379,6 +393,8 @@ func (p *parser) function(public bool, owner string) *function {
 	return f
 }
 func (p *parser) block() []statement {
+	p.enter()
+	defer p.leave()
 	p.need("{")
 	var body []statement
 	for !p.take("}") {
@@ -530,6 +546,8 @@ func (p *parser) items(end string) []*expr {
 }
 
 func (p *parser) expression(min int) *expr {
+	p.enter()
+	defer p.leave()
 	pos := p.pos
 	attempt := p.take("try")
 	e := &expr{pos: pos, atom: p.word}
@@ -603,8 +621,18 @@ func (p *parser) expression(min int) *expr {
 	default:
 		fail(p.pos, "expected expression, got %q", p.word)
 	}
+	// Iterative parsing can still produce deeply recursive selector and
+	// left-associative trees in later compiler passes.
+	chain := 0
+	checkChain := func() {
+		chain++
+		if chain > maxParseDepth {
+			fail(p.pos, "expression chain exceeds %d", maxParseDepth)
+		}
+	}
 	for {
 		if p.take("[") {
+			checkChain()
 			e = &expr{pos: pos, kind: "index", base: e, index: p.expression(0)}
 			if p.take(".") {
 				p.need(".")
@@ -621,6 +649,7 @@ func (p *parser) expression(min int) *expr {
 		if p.word != "." && p.word != "?." {
 			break
 		}
+		checkChain()
 		safe := p.word == "?."
 		p.next()
 		namePos := p.pos
@@ -664,6 +693,7 @@ func (p *parser) expression(min int) *expr {
 		}
 	}
 	for precedence[p.word] > min {
+		checkChain()
 		op := p.word
 		pos := p.pos
 		p.next()

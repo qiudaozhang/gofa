@@ -1,0 +1,10 @@
+[
+  {"name":"order","since":"M11","output":"1 2\n"},
+  {"name":"short_circuit","since":"M11","output":"false true 0\n"},
+  {"name":"optional_zero","since":"M11","output":"0 9\n"},
+  {"name":"partial_read","since":"M11","output":"2 true\n"},
+  {"name":"sharing","since":"M11","output":"9 1\n"},
+  {"name":"generic","since":"M11","output":"7 ok\n"},
+  {"name":"exhaustive","since":"M11","code":"E0401","line":4,"column":13},
+  {"name":"cancel","since":"M11","output":"false false\n"}
+]

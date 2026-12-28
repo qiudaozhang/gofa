@@ -1,21 +1,27 @@
 package compiler
 
 import (
+	"context"
 	"go/types"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
 
-// Checker is serialized by the language server. Only the imported Go
-// metadata survives edits. Local Gofa packages are rechecked from overlays.
+// Checker is serialized by the language server. Reuse Go metadata and
+// bounded package results while checking the current document overlays.
 type Checker struct {
+	ctx            context.Context
 	root, manifest string
 	resolver       *resolver
 }
 
-func (c *Checker) Reset() { *c = Checker{} }
+func (c *Checker) Reset() { *c = Checker{ctx: c.ctx} }
+
+// SetContext sets the lifetime of subsequent serialized editor queries.
+func (c *Checker) SetContext(ctx context.Context) { c.ctx = ctx }
 
 func appendManifestFile(b *strings.Builder, label, path string) {
 	b.WriteString(label)
@@ -40,6 +46,16 @@ func projectManifest(p *Project) string {
 		b.WriteString(p.imp.workspace.Path)
 		b.WriteByte(0)
 		appendManifestFile(&b, "go.work", p.imp.workspace.Path)
+		appendManifestFile(&b, "go.work.sum", p.imp.workspace.Path+".sum")
+		for _, use := range p.imp.workspace.Uses {
+			if samePath(use.Abs, p.Root) {
+				continue
+			}
+			for _, name := range []string{"go.mod", "go.sum"} {
+				path := filepath.Join(use.Abs, name)
+				appendManifestFile(&b, path, path)
+			}
+		}
 	}
 	if p.imp != nil && p.imp.vendorDir != "" {
 		b.WriteString("vendor=")
@@ -51,12 +67,13 @@ func projectManifest(p *Project) string {
 }
 
 func (c *Checker) prepare(dir string, tests bool, overlay map[string][]byte) (*Project, error) {
-	p, err := NewProject(dir, tests)
+	p, err := NewProjectContext(c.ctx, dir, tests)
 	if err != nil {
 		return nil, err
 	}
 	key := projectManifest(p)
 	if c.root == p.Root && c.manifest == key && c.resolver != nil {
+		c.resolver.ctx = p.imp.ctx
 		p.imp = c.resolver
 		p.imp.compiled = map[string]*compiledPackage{}
 	}
@@ -136,12 +153,13 @@ func (c *Checker) Hover(file string, overlay map[string][]byte, offset int) stri
 // GoMembers shares the export cache with diagnostics. This also works when
 // the line currently being edited ends in a dot and cannot yet parse.
 func (c *Checker) GoMembers(file, path string) map[string]string {
-	p, err := NewProject(filepath.Dir(file), false)
+	p, err := NewProjectContext(c.ctx, filepath.Dir(file), false)
 	if err != nil {
 		return nil
 	}
 	r := p.imp
 	if c.root == p.Root && c.resolver != nil && c.manifest == projectManifest(p) {
+		c.resolver.ctx = p.imp.ctx
 		r = c.resolver
 	}
 	if r.prepare([]importSpec{{path: strconv.Quote(path)}}) != nil {
@@ -158,5 +176,58 @@ func (c *Checker) GoMembers(file, path string) map[string]string {
 			out[name] = types.ObjectString(obj, func(p *types.Package) string { return p.Name() })
 		}
 	}
+	return out
+}
+
+// GoWatchRoots includes sibling workspace modules even when VS Code opens
+// only one module. Keep the manifest directory watched while it is invalid.
+func GoWatchRoots(ctx context.Context, files []string) []string {
+	roots := map[string]bool{}
+	for _, file := range files {
+		root, _ := findModuleRoot(filepath.Dir(file))
+		if ctx != nil && ctx.Err() != nil {
+			break
+		}
+		roots[root] = true
+		env, err := detectGoEnvironment(ctx, root)
+		if err != nil {
+			work := os.Getenv("GOWORK")
+			if work == "" {
+				work = findGoWorkUp(root)
+			}
+			if filepath.IsAbs(work) {
+				roots[filepath.Dir(work)] = true
+			}
+			continue
+		}
+		if ws := env.Workspace; ws != nil {
+			roots[ws.Root] = true
+			for _, u := range ws.Uses {
+				roots[u.Abs] = true
+			}
+			for _, r := range ws.Replaces {
+				if p := r.localTarget(ws.Root); p != "" {
+					roots[p] = true
+				}
+			}
+		}
+	}
+	out := []string{}
+	for root := range roots {
+		if filepath.Dir(root) == root {
+			continue
+		}
+		nested := false
+		for parent := filepath.Dir(root); parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
+			if roots[parent] {
+				nested = true
+				break
+			}
+		}
+		if !nested {
+			out = append(out, root)
+		}
+	}
+	sort.Strings(out)
 	return out
 }

@@ -1,0 +1,4 @@
+fn identity<T>(v: T) -> T => v
+fn main() {
+    println(identity(7), identity<string>("ok"))
+}

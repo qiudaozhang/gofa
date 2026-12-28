@@ -1,0 +1,14 @@
+fn wait(stop: Recv<bool>, done: Send<bool>) {
+    defer close(done)
+    select {
+        case _ = <-stop => { return }
+    }
+}
+fn main() {
+    let stop = channel<bool>()
+    let done = channel<bool>()
+    go wait(stop, done)
+    close(stop)
+    let (value, ok) = <-done
+    println(value, ok)
+}

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"go/importer"
@@ -12,22 +13,25 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Load all export files for an import group in one go list invocation. The
 // same importer owns all package identities for a compilation, including
 // types shared between standard library and third-party dependencies.
 func newResolver(root string) *resolver {
-	env, _ := detectGoEnvironment(root)
+	env, _ := detectGoEnvironment(context.Background(), root)
 	return resolverFor(root, env)
 }
 
-func newResolverChecked(root string) (*resolver, error) {
-	env, err := detectGoEnvironment(root)
+func newResolverChecked(ctx context.Context, root string) (*resolver, error) {
+	env, err := detectGoEnvironment(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	return resolverFor(root, env), nil
+	r := resolverFor(root, env)
+	r.ctx = ctx
+	return r, nil
 }
 
 func resolverFor(root string, env goEnvironment) *resolver {
@@ -73,12 +77,18 @@ func (r *resolver) loadExports(paths []string) error {
 		return nil
 	}
 	args := []string{"list", "-mod=" + r.modFlag(), "-deps", "-export", "-f", "{{.ImportPath}}\t{{.Export}}"}
-	cmd := exec.Command("go", append(args, paths...)...)
+	ctx, cancel := queryContext(r.ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", append(args, paths...)...)
+	cmd.WaitDelay = queryWaitDelay
 	cmd.Dir = r.root
 	cmd.Env = r.goEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return fmt.Errorf("E0301: go list: %w", ctx.Err())
+	}
 	if err != nil {
 		return fmt.Errorf("E0301: go list: %s (%w)", strings.TrimSpace(stderr.String()), err)
 	}
@@ -165,4 +175,14 @@ func (p *Project) rewriteModuleReplaces(dir string) error {
 	cmd.Dir = dir
 	cmd.Env = withEnv(os.Environ(), "GOWORK=off")
 	return cmd.Run()
+}
+
+const queryTimeout = 60 * time.Second
+const queryWaitDelay = time.Second
+
+func queryContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(parent, queryTimeout)
 }

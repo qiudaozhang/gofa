@@ -4,6 +4,7 @@ package lsp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -32,6 +34,7 @@ type document struct {
 	Version int    `json:"version"`
 }
 type params struct {
+	ID             json.RawMessage
 	TextDocument   document
 	Position       position
 	ContentChanges []struct{ Text string }
@@ -44,36 +47,64 @@ type request struct {
 	Params params
 }
 type server struct {
+	ctx      context.Context
 	out      io.Writer
 	docs     map[string]document
 	checker  compiler.Checker
 	shutdown bool
 }
 
+const maxHeaderBytes = 16 << 10
+
 func read(r *bufio.Reader) ([]byte, error) {
 	size := -1
+	remaining := maxHeaderBytes
 	for {
-		line, err := r.ReadString('\n')
-		if err != nil {
-			return nil, err
+		var header strings.Builder
+		for {
+			part, err := r.ReadSlice('\n')
+			remaining -= len(part)
+			if remaining < 0 {
+				return nil, fmt.Errorf("LSP header exceeds %d bytes", maxHeaderBytes)
+			}
+			header.Write(part)
+			if err == bufio.ErrBufferFull {
+				continue
+			}
+			if err != nil {
+				if err == io.EOF && remaining != maxHeaderBytes {
+					return nil, io.ErrUnexpectedEOF
+				}
+				return nil, err
+			}
+			break
 		}
-		line = strings.TrimSpace(line)
+		line := strings.TrimSpace(header.String())
 		if line == "" {
 			break
 		}
 		k, v, _ := strings.Cut(line, ":")
 		if strings.EqualFold(k, "Content-Length") {
+			if size != -1 {
+				return nil, fmt.Errorf("duplicate Content-Length")
+			}
+			var err error
 			size, err = strconv.Atoi(strings.TrimSpace(v))
 			if err != nil {
 				return nil, err
+			}
+			if size < 0 {
+				return nil, fmt.Errorf("invalid LSP message size")
 			}
 		}
 	}
 	if size < 0 || size > 32<<20 {
 		return nil, fmt.Errorf("invalid LSP message size")
 	}
-	body := make([]byte, size)
-	_, err := io.ReadFull(r, body)
+	body, err := io.ReadAll(io.LimitReader(r, int64(size)))
+	if err == nil && len(body) != size {
+		err = io.ErrUnexpectedEOF
+	}
 	return body, err
 }
 func (s *server) send(msg object) {
@@ -81,9 +112,38 @@ func (s *server) send(msg object) {
 	b, _ := json.Marshal(msg)
 	fmt.Fprintf(s.out, "Content-Length: %d\r\n\r\n%s", len(b), b)
 }
+
+// The reader can cancel an in-flight Go query while the worker retains
+// exclusive access to the checker, document overlays and output stream.
 func Serve(in io.Reader, out io.Writer) error {
 	r := bufio.NewReader(in)
 	s := server{out: out, docs: map[string]document{}}
+	type job struct {
+		req     request
+		ctx     context.Context
+		cancel  context.CancelFunc
+		invalid bool
+	}
+	var pending sync.Map
+	queue := make(chan job, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for j := range queue {
+			if j.invalid {
+				s.send(object{"id": nil, "error": object{"code": -32700, "message": "invalid JSON"}})
+				continue
+			}
+			s.ctx = j.ctx
+			s.checker.SetContext(j.ctx)
+			s.dispatch(j.req)
+			if j.cancel != nil {
+				pending.Delete(string(j.req.ID))
+				j.cancel()
+			}
+		}
+	}()
+	defer func() { close(queue); <-done }()
 	for {
 		body, err := read(r)
 		if err == io.EOF {
@@ -92,29 +152,50 @@ func Serve(in io.Reader, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		var req request
-		if json.Unmarshal(body, &req) != nil {
-			s.send(object{"id": nil, "error": object{"code": -32700, "message": "invalid JSON"}})
+		j := job{ctx: context.Background()}
+		if json.Unmarshal(body, &j.req) != nil {
+			queue <- job{invalid: true}
 			continue
 		}
-		if req.Method == "exit" {
+		switch j.req.Method {
+		case "exit":
 			return nil
-		}
-		result, err := s.handle(req.Method, req.Params)
-		if req.ID == nil {
+		case "$/cancelRequest":
+			if cancel, ok := pending.Load(string(j.req.Params.ID)); ok {
+				cancel.(context.CancelFunc)()
+			}
 			continue
 		}
-		reply := object{"id": req.ID, "result": result}
-		if err != nil {
-			delete(reply, "result")
-			code := -32602
-			if err == unknown {
-				code = -32601
-			}
-			reply["error"] = object{"code": code, "message": err.Error()}
+		if j.req.ID != nil {
+			j.ctx, j.cancel = context.WithCancel(j.ctx)
+			pending.Store(string(j.req.ID), j.cancel)
 		}
-		s.send(reply)
+		queue <- j
 	}
+}
+
+func (s *server) dispatch(req request) {
+	var result any
+	var err error
+	if s.ctx.Err() == nil {
+		result, err = s.handle(req.Method, req.Params)
+	}
+	if req.ID == nil {
+		return
+	}
+	reply := object{"id": req.ID, "result": result}
+	if s.ctx.Err() != nil {
+		delete(reply, "result")
+		reply["error"] = object{"code": -32800, "message": "request cancelled"}
+	} else if err != nil {
+		delete(reply, "result")
+		code := -32602
+		if err == unknown {
+			code = -32601
+		}
+		reply["error"] = object{"code": code, "message": err.Error()}
+	}
+	s.send(reply)
 }
 
 var unknown = fmt.Errorf("method not found")
@@ -223,6 +304,12 @@ func (s *server) handle(method string, p params) (any, error) {
 		return nil, nil
 	case "initialized", "$/cancelRequest":
 		return nil, nil
+	case "gofa/watchRoots":
+		files := make([]string, 0, len(s.docs))
+		for path := range s.docs {
+			files = append(files, path)
+		}
+		return compiler.GoWatchRoots(s.ctx, files), nil
 	case "workspace/didChangeWatchedFiles":
 		s.checker.Reset()
 		s.diagnose()

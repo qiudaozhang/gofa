@@ -1,0 +1,5 @@
+fn main() {
+    let a: int? = 0
+    let b: int? = nil
+    println(a ?? 9, b ?? 9)
+}
