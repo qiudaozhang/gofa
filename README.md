@@ -242,7 +242,7 @@ cd examples/issueboard
   - [M12 可靠编辑与语言行为基线](docs/Engineering-M12.md)
   - [M13 共享语义信息](docs/Engineering-M13.md)
   - [M14 用业务程序决定类型和错误模型](docs/Engineering-M14.md)
-  - [M15 基础类型、值语义与推导（进行中）](docs/Engineering-M15.md)
+  - [M15 基础类型、值语义与推导](docs/Engineering-M15.md)
 - [VS Code 扩展](editors/vscode/README.md)
 
 ## 实现状态与当前边界

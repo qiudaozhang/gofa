@@ -115,3 +115,83 @@ func compileErrorMessage(t *testing.T, src string) string {
 	}
 	return err.Error()
 }
+
+func TestValueSemanticsAndSharingRuntime(t *testing.T) {
+	src := `struct Counter {
+    value: int = 0
+    fn current() -> int => self.value
+    mut fn bump() { self.value += 1 }
+}
+
+fn reset(mut c: Counter) {
+    c.value = 0
+}
+
+fn main() {
+    let source = [1, 2]
+    var alias = source
+    alias[0] = 9
+    println(source[0], alias[0])
+    var copy = source.clone()
+    copy[0] = 7
+    println(source[0], copy[0])
+
+    var a = Counter {}
+    var b = a
+    b.bump()
+    println(a.value, b.value)
+    reset(mut b)
+    println(b.value)
+
+    var counters = [Counter {}, Counter {}]
+    for mut c in counters {
+        c.bump()
+        c.bump()
+    }
+    println(counters[0].value, counters[1].value)
+
+    let minI8: i8 = -128
+    let maxI8: i8 = 127
+    let maxU64: u64 = 18446744073709551615
+    let minI64: i64 = -9223372036854775808
+    println(minI8, maxI8, maxU64, minI64)
+    let exact: i64 = 9007199254740993
+    let rounded: f64 = f64(exact)
+    println(exact, i64(rounded))
+
+    let text = "🍎你好"
+    let data = bytes(text)
+    println(len(text), len(data), string(data) == text)
+    let emptyList: List<int> = []
+    let emptyMap: Map<string, int> = {}
+    println(len(emptyList), len(emptyMap))
+}
+`
+	bin := compileBinary(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	const want = "9 9\n9 7\n0 1\n0\n2 2\n-128 127 18446744073709551615 -9223372036854775808\n9007199254740993 9007199254740992\n10 10 true\n0 0\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%v: got %q, want %q", err, out, want)
+	}
+}
+
+func TestValueSemanticsAndInferenceDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`struct C { n: int mut fn bump() { self.n += 1 } } fn main() { let c = C { n: 1 } c.bump() }`, "expected mutable target"},
+		{`fn main() { let xs = [1] xs.push(2) }`, "expected mutable target"},
+		{`fn main() { let xs = [] println(xs) }`, "empty list needs a type"},
+		{`fn main() { let m = {} println(m) }`, "empty map needs a type"},
+		{`fn f() => f() fn main() {}`, "recursive inference requires an explicit return type"},
+		{`pub fn f() { println("x") } fn main() {}`, "public function f requires an explicit return type"},
+		{`fn f() { if true { return 1 } return "x" } fn main() {}`, "cannot use string as int"},
+		{`fn main() { let x: i8 = 128 println(x) }`, "overflows"},
+		{`fn main() { let x: u8 = -1 println(x) }`, "overflows"},
+		{`fn main() { let x = i8(128) println(x) }`, "overflows"},
+		{`fn main() { let x: u64 = 18446744073709551616 println(x) }`, "overflows"},
+	} {
+		msg := compileErrorMessage(t, tc.src)
+		if !strings.Contains(msg, tc.want) {
+			t.Fatalf("%s: got %v, want %q", tc.src, msg, tc.want)
+		}
+	}
+}
