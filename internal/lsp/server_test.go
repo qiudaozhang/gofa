@@ -119,6 +119,48 @@ func TestMultipleDiagnostics(t *testing.T) {
 	}
 }
 
+func TestMultipleTypeDiagnostics(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "main.gora")
+	code := "fn main() {\n    println(1 + true)\n    let x: int = \"bad\"\n}\n"
+	if err := os.WriteFile(path, []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo.local/types\n\ngo 1.23\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	s := server{out: &output, docs: map[string]document{path: {URI: uriOf(path), Text: code, Version: 1}}}
+	s.diagnose()
+	body, err := read(bufio.NewReader(&output))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var message struct {
+		Params struct {
+			Diagnostics []struct {
+				Message string
+				Code    string
+			}
+		}
+	}
+	if err := json.Unmarshal(body, &message); err != nil {
+		t.Fatal(err)
+	}
+	if len(message.Params.Diagnostics) != 2 {
+		t.Fatalf("got %d diagnostics: %s", len(message.Params.Diagnostics), body)
+	}
+	if !strings.Contains(message.Params.Diagnostics[0].Message, "cannot use bool as int") ||
+		!strings.Contains(message.Params.Diagnostics[1].Message, "cannot use string as int") {
+		t.Fatalf("unexpected diagnostics: %s", body)
+	}
+	for _, d := range message.Params.Diagnostics {
+		if d.Code != "E0103" {
+			t.Fatalf("diagnostic code = %q, want E0103: %s", d.Code, body)
+		}
+	}
+}
+
 func TestGoCompletionOnIncompleteBuffer(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "main.gora")

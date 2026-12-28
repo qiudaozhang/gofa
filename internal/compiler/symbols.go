@@ -17,6 +17,9 @@ type compiledPackage struct {
 	funcs      map[string]*function
 	records    map[string]*record
 	interfaces []string
+	// interfaceMethods carries the public interface method signatures of a
+	// compiled package so importers can type-check calls and constraints.
+	interfaceMethods map[string][]*function
 }
 
 // packageSymbols is the declaration table for one package. All top-level
@@ -104,6 +107,10 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage)
 		for i := range copy.fields {
 			copy.fields[i].typ = qualify.apply(copy.fields[i].typ)
 		}
+		copy.generic = append([]param(nil), rec.generic...)
+		for i := range copy.generic {
+			copy.generic[i].typ = qualify.apply(copy.generic[i].typ)
+		}
 		s.records[aliasName] = &copy
 	}
 	for name, f := range exports.funcs {
@@ -118,7 +125,36 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage)
 		for i, par := range imported.params {
 			imported.params[i].typ = qualify.apply(par.typ)
 		}
+		imported.generic = append([]param(nil), f.generic...)
+		for i := range imported.generic {
+			imported.generic[i].typ = qualify.apply(imported.generic[i].typ)
+		}
 		s.funcs[key] = &imported
+	}
+	for _, name := range exports.interfaces {
+		aliasName := alias + "." + name
+		var copied []*function
+		for _, m := range exports.interfaceMethods[name] {
+			cp := *m
+			cp.owner = aliasName
+			cp.explicit = true
+			cp.result = qualify.apply(m.result)
+			cp.params = append([]param(nil), m.params...)
+			for i := range cp.params {
+				cp.params[i].typ = qualify.apply(cp.params[i].typ)
+			}
+			cp.generic = append([]param(nil), m.generic...)
+			for i := range cp.generic {
+				cp.generic[i].typ = qualify.apply(cp.generic[i].typ)
+			}
+			key := cp.key()
+			if s.funcs[key] != nil {
+				fail(m.pos, "duplicate function %s", key)
+			}
+			s.funcs[key] = &cp
+			copied = append(copied, &cp)
+		}
+		s.interfaces[aliasName] = copied
 	}
 }
 

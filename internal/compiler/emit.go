@@ -193,6 +193,9 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (res
 	if err := validateProgram(prog, c); err != nil {
 		return nil, err
 	}
+	if err := checkTypes(prog, c); err != nil {
+		return nil, err
+	}
 	var declarations strings.Builder
 	c.declareEnums(&declarations, prog)
 	c.declareInterfaces(&declarations, prog)
@@ -274,20 +277,23 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (res
 		}
 	}
 	var interfaces []string
+	interfaceMethods := map[string][]*function{}
 	for name, public := range prog.publicInterfaces {
 		if public {
 			interfaces = append(interfaces, name)
+			interfaceMethods[name] = prog.interfaces[name]
 		}
 	}
 	slices.Sort(interfaces)
 	return &compiledPackage{
-		path:       pathName,
-		name:       prog.name,
-		source:     formatted,
-		typesPkg:   checked,
-		funcs:      publicFuncs,
-		records:    publicRecords,
-		interfaces: interfaces,
+		path:             pathName,
+		name:             prog.name,
+		source:           formatted,
+		typesPkg:         checked,
+		funcs:            publicFuncs,
+		records:          publicRecords,
+		interfaces:       interfaces,
+		interfaceMethods: interfaceMethods,
 	}, nil
 }
 

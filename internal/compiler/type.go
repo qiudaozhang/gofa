@@ -14,6 +14,7 @@ const (
 	kindFunc
 	kindPointer
 	kindTuple
+	kindVoid
 )
 
 type chanDir uint8
@@ -140,6 +141,8 @@ func (t Type) String() string {
 			parts[i] = arg.String()
 		}
 		return "(" + strings.Join(parts, ", ") + ")"
+	case kindVoid:
+		return "()"
 	default:
 		return ""
 	}
