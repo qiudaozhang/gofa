@@ -9,8 +9,9 @@
 3. [语言设计草案](Gofa-Design-v0.1.md)：目标语言规范、完整示例、语法与设计取舍；其中包含尚未实现的提案语法。
 4. [标准库预览](Standard-Library.md)：`import std` 命名空间、M17/M18 公开 API、失败语义、复制/共享规则与 Go 对应关系。
 5. [工程里程碑记录](#工程里程碑记录)：各阶段验收内容、设计决定和测试覆盖。
-6. [发展路线图](Roadmap.md) · M12 起的任务顺序、设计选择、验收与版本规划（当前进度 M18）。
-7. [VS Code 扩展说明](../editors/vscode/README.md)：安装、功能与限制。
+6. [发展路线图](Roadmap.md) · M12 起的任务顺序、设计选择、验收与版本规划（当前进度 M19）。
+7. [版本对应与本地安装包](Versioning.md)：0.6.0 组件对应、Go/平台要求与本地打包安装流程。
+8. [VS Code 扩展说明](../editors/vscode/README.md)：安装、功能与限制。
 
 ## 文档事实来源约定
 
@@ -49,6 +50,8 @@
 | [M16](Engineering-M16.md) | 表达式、解构与模式匹配 | 有值 `if/else` 表达式、按字段名结构体解构、可选 `nil`/`Some` 模式与订单样例延期决议 |
 | [M17](Engineering-M17.md) | 标准库最小闭环 | 内嵌 `import std` 命名空间与版本决议、首批文本/字节/集合/文件/路径/流/错误 API、离线与冲突演示、tasks 标准库对照与基线 |
 | [M18](Engineering-M18.md) | 日常应用与 Go 互操作 | 时间/环境/进程参数/JSON/协作取消 API、可取消 I/O、订单统计报告验收、标准库传递导入、可选值跨包转换、Go 函数值与接口约束修复、双向互操作测试 |
+| [M19](Engineering-M19.md) | 项目、依赖与可安装工具链 | `init`/`version`/`tidy`/`vendor`、跨模块 `import gofa` 与离线 vendor、0.6.0 版本对应与 CI 矩阵、本地校验安装包与生命周期测试 |
+| [Versioning.md](Versioning.md) | 版本对应与本地安装包 | 编译器/标准库/LSP/VSIX 0.6.0 对应、Go 最低版本与 SQLite/平台矩阵、本地打包安装与回退 |
 
 ## 编辑器文档
 

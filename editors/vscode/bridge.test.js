@@ -34,6 +34,7 @@ const vscode={
         onDidOpenTextDocument(f){open=f},onDidSaveTextDocument(){},onDidCloseTextDocument(f){close=f},
         createFileSystemWatcher(pattern){
             assert.equal(fs.realpathSync(pattern.root),fs.realpathSync(dir));
+            assert.ok(pattern.pattern.includes('*.gofa'), pattern.pattern);
             return {onDidChange(f){notify=f},onDidCreate(){},onDidDelete(){},dispose(){disposed=true}};
         }
     },
@@ -45,7 +46,7 @@ const vscode={
         changes=[];
         replace(uri,range,text){this.changes.push({uri,range,text})}
     },
-    RelativePattern:class{constructor(root){this.root=root}},Range:class{},Diagnostic:class{constructor(_,message){this.message=message}},
+    RelativePattern:class{constructor(root,pattern){this.root=root;this.pattern=pattern}},Range:class{},Diagnostic:class{constructor(_,message){this.message=message}},
     DiagnosticSeverity:{Error:0},TextEdit:{replace:(_,s)=>s},CompletionItem:class{constructor(label){this.label=label}}
 };
 const mod={exports:{}},subscriptions=[];

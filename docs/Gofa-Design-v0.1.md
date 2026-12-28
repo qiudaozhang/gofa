@@ -8,7 +8,7 @@
 
 **阅读路径**　先看 [完整程序](#demo)，再看 [错误与缺值](#failure)、[值与共享](#values)、[Go 边界](#interop)。最后的 [决议清单](#choices) 区分已确定的设计与待验证的细节。
 
-## 1. 实现范围（M1 至 M18）
+## 1. 实现范围（M1 至 M19）
 
 - **M1 基础与失败路径**：单文件编译、Go 包级函数签名检查、公开返回类型约束、私有返回类型推导、`if`/比较/短路与显式错误处理。以下代码可直接运行：`twice` 的成功结果推导为 `int`，`fmt.Println` 写入失败时传播错误。
 - **M2 数据处理**：结构体、可变参数、可选值、列表与映射、遍历、Go 多值解构、插值和集合 Lambda。[任务清单示例](../examples/tasks.gofa) 与下节保持一致。
@@ -28,6 +28,7 @@
 - **M16 表达式、解构与模式匹配** 支持有值 `if/else`、按字段名结构体解构、`nil`/`Some` 可选模式与穷尽诊断；详见 [M16 记录](Engineering-M16.md)。
 - **M17 标准库最小闭环** 使用保留的 `import std "..."` 前缀，标准库随编译器内嵌发布（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`）；公开 API 与边界见 [标准库预览](Standard-Library.md) 和 [M17 记录](Engineering-M17.md)。
 - **M18 日常应用与 Go 互操作** 增加内嵌 `std/time`、`std/env`、`std/os`、`std/json`、`std/context` 与可取消的 `std/fs`/`std/io` API；修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用与 Go 接口约束类型参数传递；多方法 Go 接口保持显式结构体实现并由双向测试覆盖。详见 [M18 记录](Engineering-M18.md) 与 [标准库预览](Standard-Library.md)。
+- **M19 项目、依赖与可安装工具链** 新增 `gofa init`/`version`/`tidy`/`vendor`；跨模块 `import gofa "模块路径/子包"` 直接复用 Go 模块图并向 `__gofa_deps` 生成外部包，支持 MVS、循环诊断、工作区覆盖与离线 vendor；0.6.0 版本对应统一到编译器和编辑器组件，新增本地带 `SHA256SUMS` 安装包及安装/升级/回退/卸载流程。详见 [M19 记录](Engineering-M19.md) 与 [版本对应](Versioning.md)。
 
 以下 M1 示例可直接运行：
 
@@ -641,9 +642,9 @@ fn main() throws {
 }
 ```
 
-先复用 go.mod 和 go.sum，不新增包管理器。Gofa 项目内路径相对于模块根，禁止循环依赖。外部 Gofa 包首阶段以生成的 Go API 分发。测试文件仅在测试构建中编译。
+先复用 go.mod、go.sum 和 Go 模块解析，不新增包管理器。Gofa 项目内路径相对于模块根，禁止循环依赖。跨模块 Gofa 包使用完整路径 `import gofa "example.org/lib/util"`，由 Go 模块图（版本/MVS、`replace`、`go.work`、vendor）定位并直接编译导入方的 `.gofa` 源码；同一模块/类型身份在调用方共享，外部包生成到 `__gofa_deps/<导入路径>`。面向 Go 调用方的生成 Go API 继续保留；`gofa tidy`/`gofa vendor` 识别仅在 `.gofa` 中使用的依赖并支持差异、dry-run 与失败回滚，`gofa vendor` 当前只处理独立模块。测试文件仅在测试构建中编译。
 
-M10 让 Go 依赖环境与 Go 工具链一致：自动发现当前模块所属的活动 `go.work`（`GOWORK=off` 可禁用，显式 `GOWORK` 可指定文件），支持工作区 `use` 模块与 `replace`、普通模块级 `vendor` 以及 `go work vendor` 生成的工作区级 vendor。临时构建模块会保留对应的工作区/vendor 布局。该能力作用于 Go 模块依赖；`import gofa` 仍以当前模块根解析，不跨独立 Go 模块查找 Gofa 包。
+M10 让 Go 依赖环境与 Go 工具链一致：自动发现当前模块所属的活动 `go.work`（`GOWORK=off` 可禁用，显式 `GOWORK` 可指定文件），支持工作区 `use` 模块与 `replace`、普通模块级 `vendor` 以及 `go work vendor` 生成的工作区级 vendor。临时构建模块会保留对应的工作区/vendor 布局。M19 起跨模块 `import gofa` 复用同一模块/工作区/vendor 环境，vendor 布局额外保存 `vendor/__gofa_src` 与 `vendor/gofa-modules.json` 用于离线 Gofa 源重建；工作区级 vendor 仍使用 Go 工作区工具。
 
 ```gofa
 package model
@@ -672,6 +673,10 @@ gofa check --tests ./...
 gofa fmt ./...
 gofa test -race ./...
 gofa build -o tasks-api .
+gofa init --module example.org/demo ./demo
+gofa version --json
+gofa tidy --dry-run .
+gofa vendor --dry-run .
 ```
 
 当前实现遵循：解析带位置的 AST → 收集包和函数签名 → 导入 Go 类型信息 → 类型和控制流检查 → lowering 到结构化 IR（展开错误传播、可选值与模式匹配，使用显式临时变量保存求值顺序）→ 渲染 Go 并记录源码位置 → 最终 `go/types` 校验与格式化 → 调用 Go 工具链。详细分层见 [架构说明](Architecture.md)。
@@ -724,8 +729,9 @@ tasks.gofa:8:13  E0201  调用 load 返回的错误没有处理
 | M10 工作区与模块环境（已实现） | `go.work` 发现与校验、工作区 replace、模块/工作区 vendor、清单与缓存失效 | 工作区/vendor 运行时、`GOWORK=off` 负例、LSP 清单与二进制缓存命中/失效测试 |
 | M11 编译正确性与文件安全（已实现） | 求值顺序、隔离临时目录、构建缓存、测试隔离、CLI 和格式化 | 副作用、路径冲突、间接依赖、测试声明、错误输出、并发编辑回归 |
 | M12 可靠编辑与语言行为基线（已实现） | 依赖刷新、重命名保护、缓存与取消 | 语言行为对照、编辑压力、深层语法和协议边界测试 |
+| M19 项目与可安装工具链（已实现） | `init`/`version`/`tidy`/`vendor`、跨模块 Gofa 导入与离线 vendor、0.6.0 版本对应与本地校验安装包 | 两模块类型身份/MVS/循环/工作区/离线重建、伴随模块修改后编辑器与冷热构建一致、本地包安装升级回退卸载测试 |
 
-M13 及后续计划见 [发展路线图](Roadmap.md)。阶段按依赖拆分，没有时间承诺。默认参数、命名实参和完整数值转换可以独立延后。每阶段都保留生成 Go 快照、负例诊断和实际运行测试。
+M13–M18 与后续计划见 [发展路线图](Roadmap.md) 及 [文档中心](README.md)。阶段按依赖拆分，没有时间承诺。默认参数、命名实参和完整数值转换可以独立延后。每阶段都保留生成 Go 快照、负例诊断和实际运行测试。
 
 <a id="choices"></a>
 ## 16. 已定规则与后续验证
@@ -745,6 +751,6 @@ M13 及后续计划见 [发展路线图](Roadmap.md)。阶段按依赖拆分，�
 - 复杂 Go 泛型联合/交叉约束如何从 `go/types` 错误映射为本地化诊断？
 - 哪些 Go API 会返回部分结果，需要在工具或文档中更主动提示使用 `raw`？
 - 函数级增量分析、`gofa test` 结果缓存、正式调试适配器与生成 Go 的性能/分配评估如何取舍？
-- 跨独立 Go 模块共享 Gofa 包（`import gofa` 之外的寻址与导出规则）、任意 CGO 交叉编译环境与更细的构建环境指纹如何设计？
+- 跨模块 Gofa 包已支持直接源码导入与 Go 模块版本解析；仍需评估无源码预编译分发、工作区级 `gofa vendor`、任意 CGO 交叉编译环境与更细的构建环境指纹。
 
 集合的浅层共享、立即计算和显式 discard 目前沿用草案建议。后续通过实际程序评估分配成本和可读性。当前实现范围与明确不适用场景以根 [README](../README.md) 为准，详细架构见 [Architecture.md](Architecture.md)。

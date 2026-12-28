@@ -4,13 +4,13 @@ Gofa 的 VS Code 扩展提供语法高亮、代码片段、格式化、保存/�
 
 ## 安装
 
-在 VS Code 扩展面板的“…”菜单中选择“从 VSIX 安装”，选择 `gofa-language-0.5.0.vsix`。也可以用命令行安装：
+在 VS Code 扩展面板的“…”菜单中选择“从 VSIX 安装”，选择 `gofa-language-0.6.0.vsix`。也可以用命令行安装：
 
 ```sh
-code --install-extension gofa-language-0.5.0.vsix
+code --install-extension gofa-language-0.6.0.vsix
 ```
 
-可以在仓库根目录运行 `python3 editors/vscode/package.py` 重新生成 VSIX。安装或更新扩展后请重新加载窗口。
+可以在仓库根目录运行 `python3 editors/vscode/package.py` 重新生成 0.6.0 VSIX；版本对应关系见[版本对应与本地安装包](../../docs/Versioning.md)。安装或更新扩展后请重新加载窗口。
 
 ## 配置
 
@@ -27,7 +27,7 @@ code --install-extension gofa-language-0.5.0.vsix
 ## 功能
 
 - 语法高亮、括号匹配、代码片段；
-- 编辑缓冲区变更后约 250ms 触发诊断。M12 编译器与扩展配套时自动监听模块、工作区、vendor 及工作区本地替换目录内的 Go 源码与清单变化。关闭文档后释放不再需要的监听。
+- 编辑缓冲区变更后约 250ms 触发诊断。M12 起的编译器配合扩展自动监听模块、工作区、vendor 及工作区本地替换目录内的 Go 源码、`.gofa` 伴随模块源码与清单变化。关闭文档后释放不再需要的监听。
 - 文档格式化（`gofa fmt`）；
 - 语义补全：结构体字段/方法、接口约束成员、集合操作、跨包公开成员、`import std` 标准库成员签名和 Go 导出成员；
 - hover 类型信息、标准库成员和 Go 成员签名；

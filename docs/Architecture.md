@@ -46,8 +46,11 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 
 | 路径 | 职责 |
 |---|---|
-| `cmd/gofa/main.go` | 命令入口、参数解析、单文件/项目编译、临时 Go 模块构建、`check`/`fmt`/`emit`/`build`/`run`/`test`/`lsp` 调度 |
+| `cmd/gofa/main.go` | 命令入口、参数解析、单文件/项目编译、临时 Go 模块构建、`check`/`fmt`/`emit`/`build`/`run`/`test`/`lsp`/`init`/`version`/`tidy`/`vendor` 调度 |
 | `cmd/gofa/cache.go` | `build`/`run` 二进制缓存：缓存目录、键计算、本地 `replace`/工作区模块/vendor 树哈希、原子复制 |
+| `cmd/gofa/project.go` | `init` 脚手架、`version` 输出、`tidy`/`vendor` 的 `.gofa` 导入投影、临时 Go 包、统一差异输出、清单/vendor 快照回滚与 dry-run、Gofa 源模块 vendoring |
+| `internal/version/version.go` | 编译器、内嵌标准库、LSP、VS Code 扩展版本及 Go 版本基线的唯一来源 |
+| `scripts/local_toolchain.py` | 本地可校验安装包构建与安装/升级/回退/卸载，验证逐文件 SHA256SUMS 与侧车校验 |
 
 ### 源模型与解析
 
@@ -66,6 +69,8 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | `internal/compiler/stdlib.go`、`stdlibsrc/` | 内嵌标准库源码（`go:embed`）、`std` 导入加载/缓存、标准包之间传递导入的模块内路径解析、`addStdlibFiles` 收集全部标准包、`__gofa_std/<name>` 生成路径改写与单文件 `CompileStandalone` 项目组装 |
 | `internal/compiler/environment.go` | 活动 `go.work` 发现与解析缓存、模块成员校验、workspace/模块 vendor 检测、临时 `go.work`/相对 replace 镜像与 vendor 链接 |
 | `internal/compiler/modules.go` | `resolver`、`go list -mod=readonly`/`-mod=vendor -deps -export` 批量加载 Go 导出、统一 `GOWORK`/模块模式、`go/importer` 包身份、临时 `go.mod`/`go.sum` 与相对 `replace` 写入 |
+| `internal/compiler/gofamodules.go` | 跨模块 Gofa 源码导入：模块图/工作区/vendor 清单解析、`__gofa_deps/<导入路径>` 生成与缓存、循环检测、vendor Gofa 源加载与 LSP 源目录解析 |
+| `internal/compiler/projectimports.go` | 项目工具共享的 `.gofa` 导入扫描（跳过 vendor/隐藏目录/生成目录/嵌套模块） |
 
 模块环境：
 
@@ -75,15 +80,16 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 - `go list`、临时模块构建与测试显式使用 `-mod=readonly`（或 `-mod=vendor`）和对应的 `GOWORK`，不受外部 `GOFLAGS=-mod=mod` 干扰；
 - 临时模块在工作区模式生成 `go.work`（当前模块为 `.`，其他 `use` 模块使用绝对路径，保留 `replace`），在 vendor 模式链接或复制原始 vendor，并保持 `go.mod` 与 `vendor/modules.txt` 的 replace 路径一致；
 - `Project.Write` 要求空的私有目录，先写生成源码再建立依赖链接。路径冲突直接失败。测试模式先用独立的本地包表检查生产依赖图，再加入测试文件。详见 [M11](Engineering-M11.md)。
-- `import gofa` 仍以当前模块根为边界，不跨工作区模块搜索 Gofa 包；
-- `import std "<name>"` 在 resolver 中编译内嵌标准包并注册为本地 Gofa 包，生成模块写入保留目录 `__gofa_std/<name>`；用户本地导入禁止占用 `__gofa_std`，标准包与普通 Go 导入、本地 `std/...` 包互不冲突。标准包之间可以再次 `import std`（如 `std/fs`、`std/io` 导入 `std/context`）；resolver 统一以项目模块路径解析标准包，`Project.addStdlibFiles` 把解析期间编译的全部标准包写入生成模块。单文件命令通过 `CompileStandalone` 把标准包源码与其根 `main.go` 一并写入生成模块。
+- `import gofa "相对包"` 仍以当前模块根解析；完整路径 `import gofa "模块路径/子包"` 按 Go 模块图（MVS 选中的版本、`replace`、工作区 `use`/`replace`、vendor 清单）定位外部 Gofa 源模块。外部 Gofa 包递归编译到调用方生成模块的 `__gofa_deps/<原始导入路径>`，与本地 Gofa 包共享 `compiledPackage` 缓存、类型身份、错误与可选值转换；生成路径和源码指纹都进入包缓存，循环检测覆盖本地与外部包。vendor 模式下从 `vendor/gofa-modules.json` 与 `vendor/__gofa_src` 读取 Gofa 源，缺失时给出 vendor 诊断；
+- `import std "<name>"` 在 resolver 中编译内嵌标准包并注册为本地 Gofa 包，生成模块写入保留目录 `__gofa_std/<name>`；用户本地导入禁止占用 `__gofa_std` 与 `__gofa_deps`，标准包与普通 Go 导入、本地 `std/...` 包互不冲突。标准包之间可以再次 `import std`（如 `std/fs`、`std/io` 导入 `std/context`）；resolver 统一以项目模块路径解析标准包，`Project.addStdlibFiles` 把解析期间编译的全部标准包写入生成模块。单文件命令通过 `CompileStandalone` 把标准包源码与其根 `main.go` 一并写入生成模块。
 
 包模型：
 
 - 一个目录一个包，未声明 `package` 的命令目录默认生成 `main`；
-- `import gofa "model"` 表示项目内相对模块根的 Gofa 包；普通 `import "fmt"` / `import "github.com/..."` 表示 Go 包；
-- 所有路径相对于最近的 `go.mod` 根解析，根外或循环导入被拒绝；
-- 每个本地包生成 `gofa.go`；含 `_test.gofa` 时另生成 `gofa_test.go`；
+- `import gofa "model"` 表示项目内相对模块根的 Gofa 包，`import gofa "example.org/lib/util"` 表示模块图中的外部 Gofa 包；普通 `import "fmt"` / `import "github.com/..."` 表示 Go 包；
+- 本地路径相对于最近的 `go.mod` 根解析，根外、保留目录或循环导入被拒绝；外部导入按 Go 模块环境解析并保持类型身份，外部包内相对 Gofa 导入相对于其所属模块根；
+- 每个本地或外部生成包写入 `gofa.go`（外部位于 `__gofa_deps/<导入路径>`）；含 `_test.gofa` 的本地包另生成 `gofa_test.go`；
+- `cmd/gofa` 的 `tidy`/`vendor` 通过 `projectimports.go` 扫描 `.gofa` 导入，并借助临时 Go 空白导入包让 Go 工具看见仅由 Gofa 使用的依赖；vendor 额外写入 `__gofa_src` 与 `gofa-modules.json`，清单修改有差异输出、dry-run 与失败回滚；
 - 同一目录内多个独立入口脚本由 `IndependentCommands` 识别并按独立单文件检查。
 
 ### 门面与诊断
@@ -161,7 +167,7 @@ lowering 负责的语义展开：
 缓存层次：
 
 1. **Go 导出缓存**：`resolver.exports` 缓存 `go list` 结果与导出文件路径，一次加载供整个编译和请求复用；保存文件/变更通知时清空 Checker。
-2. **本地包结果缓存**：键包含包路径、文件内容/overlay、`go.mod`/`go.sum`、活动 `go.work`、`vendor/modules.txt` 指纹、实际纳入的测试文件与依赖递归指纹；命中时直接复用 `compiledPackage`（源码、`typesPkg`、公开符号、枚举/接口/结构体元数据、hover `typeInfo`、测试源码）。
+2. **本地/外部包结果缓存**：键包含包路径、文件内容/overlay、`go.mod`/`go.sum`、活动 `go.work`、`vendor/modules.txt` 指纹、实际纳入的测试文件与依赖递归指纹；外部 Gofa 包键还包含原始导入路径、模块路径/相对目录与递归依赖指纹；命中时直接复用 `compiledPackage`（源码、`typesPkg`、公开符号、枚举/接口/结构体元数据、hover `typeInfo`、测试源码）。
 3. **失败诊断缓存**：解析失败按已读取前缀指纹缓存；声明/类型/控制流/生成/最终 Go 校验失败按完整包指纹缓存，内容变化后自然失效。
 4. **构建二进制缓存**：`cmd/gofa/cache.go` 以生成模块全部文件、模块清单、构建目标、`go list -deps` 选中的非标准库源码及嵌入文件、模块版本、工具链和目标环境计算 SHA-256，原子写缓存；`GOFA_CACHE_DIR` 可隔离/覆盖缓存目录。
 
@@ -173,7 +179,7 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 - 诊断：`Checker.Check` 返回结构化 `Diagnostic`/`DiagnosticList`，LSP 逐条发布并映射回打开文档；
 - 补全：对不完整成员表达式注入 `_gofaProbe`，复用同一语义检查得到字段/方法候选；
 - hover：优先保留顶层声明源码签名，对值、字段、方法与表达式返回 `type: <Gofa 类型>`；
-- 符号导航：[M13](Engineering-M13.md) 用编译器绑定处理函数、局部名称、方法、字段和类型的定义、引用与重命名，文档/工作区符号与可检查源码的补全在检查通过时消费同一份绑定、残缺源回退词法索引，Go 包成员提供导出名称补全和签名悬停；
+- 符号导航：[M13](Engineering-M13.md) 用编译器绑定处理函数、局部名称、方法、字段和类型的定义、引用与重命名，文档/工作区符号与可检查源码的补全在检查通过时消费同一份绑定、残缺源回退词法索引，Go 包成员提供导出名称补全和签名悬停；M19 起索引通过 `ResolveGofaSourceDir` 递归纳入跨模块 Gofa 源目录，伴随模块修改通过 watched-files 触发诊断刷新，扩展监听模式包含 `*.gofa`；
 - 扩展：VS Code 扩展通过 `gofa.compilerPath` 或 `PATH` 启动 `gofa lsp`，静态高亮/片段无需编译器，诊断/格式化在受信任工作区启用。
 
 ## 4. 错误模型
@@ -186,9 +192,9 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 
 ## 5. 构建、测试与运行流程
 
-1. `Project.Load` 递归加载本地 Gofa 包并解析 Go 导入；
-2. 每个包独立执行语义检查、lowering、Go 渲染和最终校验；
-3. `Project.Write` 生成临时 Go 模块，保留 `go.mod`/`go.sum` 并改写相对 `replace` 为原根绝对路径；工作区项目生成对应 `go.work`，vendor 项目链接/复制原始 vendor 并保持 go.mod 与 `modules.txt` 的路径拼写一致；
+1. `Project.Load` 递归加载本地与跨模块 Gofa 包并解析 Go 导入；外部包从模块图/工作区/vendor 定位后输出到 `__gofa_deps/<导入路径>`；
+2. 每个包独立执行语义检查、lowering、Go 渲染和最终校验；导入符号绑定会按导入方别名重定位外部公开类型限定符；
+3. `Project.Write` 生成临时 Go 模块，保留 `go.mod`/`go.sum` 并改写相对 `replace` 为原根绝对路径；工作区项目生成对应 `go.work`，vendor 项目链接/复制原始 vendor 并保持 go.mod 与 `modules.txt` 的路径拼写一致；生成文件路径统一用斜杠校验，兼容 Windows 路径；
 4. `gofa test` 生成 `gofa_test.go` 调用 `_test.gofa` 中的 `test`/`assert`，在源码目录执行，使相对文件访问符合开发预期；
 5. `gofa build`/`run` 在构建前后计算/命中二进制缓存；`gofa test` 仍由 Go 自身构建/测试缓存加速。
 
@@ -199,11 +205,13 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 - **回调适配**：单方法 Go 接口由函数/Lambda 适配；多方法接口依赖显式结构体方法实现，并在 Gofa 类型检查阶段核对参数、结果和 `throws` 错误尾项；可变参数接口方法和 Lambda `throws` 尚未支持；Go 函数值变量/结构体函数字段可直接调用；
 - **泛型约束**：复杂 Go 联合/交叉约束直接交由 `go/types` 校验，诊断尚未本地化；
 - **调试**：无 DAP/调试适配器；可通过 `gofa emit` 查看生成 Go 并使用 Go 工具链调试；
-- **模块环境**：支持当前模块所属活动 `go.work`、工作区 `replace`、模块/工作区 `vendor` 与本地 `replace`；`import gofa` 仍限定在当前模块根，未支持跨独立模块的 Gofa 包；workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 路径仍受 Go vendor 一致性规则限制，未全面覆盖任意 CGO 交叉编译环境；
+- **模块环境**：支持当前模块所属活动 `go.work`、工作区 `replace`、模块/工作区 `vendor`、本地 `replace` 与跨模块 Gofa 源码导入；`gofa vendor` 当前只生成独立模块 vendor（工作区继续使用 `go.work` 或 `go work vendor`）；workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 路径仍受 Go vendor 一致性规则限制；未全面覆盖任意 CGO 交叉编译环境；
+- **单文件边界**：`CompileStandalone` 只预处理标准库导入，含本地/跨模块 `import gofa` 的项目需通过目录/包命令编译；
 - **后续扩展建议**：
   - 在 `callbacks.go` 扩展多方法/泛型回调适配器；
   - 在 `project.go`/`emit.go` 探索函数级增量与依赖失败汇总缓存；
-  - 在 `modules.go` 完善 CGO 工具链/环境指纹与跨模块 Gofa 包解析；
+  - 在 `modules.go` 完善 CGO 工具链/环境指纹与远端只读 Gofa 模块下载/校验流程；
+  - 在 `project.go` 扩展工作区级 `gofa vendor` 或增量 vendor 更新；
   - 新增 `cmd/gofa dap` 或编辑器调试桥接生成 Go 的调试信息。
 
 ## 7. 相关文档
@@ -212,3 +220,4 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 - [根 README](../README.md)
 - [语言设计草案](Gofa-Design-v0.1.md)
 - [M5 工程化验收](Engineering-M5.md) · [M6](Engineering-M6.md) · [M7](Engineering-M7.md) · [M8](Engineering-M8.md) · [M9](Engineering-M9.md) · [M10](Engineering-M10.md)
+- [版本对应与本地安装包](Versioning.md) · [M19 工程记录](Engineering-M19.md)

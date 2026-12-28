@@ -6,6 +6,8 @@ import sys
 
 root = Path(__file__).resolve().parent
 meta = json.loads((root/'package.json').read_text())
+if len(sys.argv) > 2:
+    meta['version'] = sys.argv[2]
 files = ['package.json','grammar.json','language.json','extension.js','snippets.json','README.md']
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">

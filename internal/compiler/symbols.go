@@ -4,6 +4,7 @@ import (
 	"go/types"
 	"maps"
 	"slices"
+	"strings"
 	"text/scanner"
 )
 
@@ -26,6 +27,9 @@ type compiledPackage struct {
 	// typeInfo records inferred expression types for editor hover queries.
 	typeInfo map[string][]typedSpan
 	uses     []SymbolUse
+	// qualifiers maps type qualifiers used in this package's public signatures
+	// to the actual imported package path, so importers can re-qualify types.
+	qualifiers map[string]string
 }
 
 // packageSymbols is the declaration table for one package. All top-level
@@ -124,8 +128,9 @@ func collectSymbols(prog program) (*packageSymbols, error) {
 }
 
 // bindLocalImport copies the public declarations of a compiled Gofa package
-// under the import alias and qualifies their local type references.
-func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage) {
+// under the import alias and qualifies their local and imported type
+// references.
+func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage, aliasFor func(string) string) {
 	qualify := bindings{}
 	for name := range exports.records {
 		qualify[name] = typeNamed(alias+"."+name, nil)
@@ -135,6 +140,10 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage)
 	}
 	for _, name := range exports.interfaces {
 		qualify[name] = typeNamed(alias+"."+name, nil)
+	}
+	applyType := func(t Type) Type {
+		t = requalifyType(t, exports.qualifiers, aliasFor)
+		return qualify.apply(t)
 	}
 	for name, d := range exports.enums {
 		aliasName := alias + "." + name
@@ -148,7 +157,7 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage)
 			cv := variant
 			cv.fields = append([]param(nil), variant.fields...)
 			for j := range cv.fields {
-				cv.fields[j].typ = qualify.apply(cv.fields[j].typ)
+				cv.fields[j].typ = applyType(cv.fields[j].typ)
 			}
 			cp.variants[i] = cv
 		}
@@ -163,11 +172,11 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage)
 		copy.name = aliasName
 		copy.fields = append([]field(nil), rec.fields...)
 		for i := range copy.fields {
-			copy.fields[i].typ = qualify.apply(copy.fields[i].typ)
+			copy.fields[i].typ = applyType(copy.fields[i].typ)
 		}
 		copy.generic = append([]param(nil), rec.generic...)
 		for i := range copy.generic {
-			copy.generic[i].typ = qualify.apply(copy.generic[i].typ)
+			copy.generic[i].typ = applyType(copy.generic[i].typ)
 		}
 		s.records[aliasName] = &copy
 	}
@@ -178,14 +187,14 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage)
 		}
 		imported := *f
 		imported.explicit = true
-		imported.result = qualify.apply(f.result)
+		imported.result = applyType(f.result)
 		imported.params = append([]param(nil), f.params...)
 		for i, par := range imported.params {
-			imported.params[i].typ = qualify.apply(par.typ)
+			imported.params[i].typ = applyType(par.typ)
 		}
 		imported.generic = append([]param(nil), f.generic...)
 		for i := range imported.generic {
-			imported.generic[i].typ = qualify.apply(imported.generic[i].typ)
+			imported.generic[i].typ = applyType(imported.generic[i].typ)
 		}
 		s.funcs[key] = &imported
 	}
@@ -196,14 +205,14 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage)
 			cp := *m
 			cp.owner = aliasName
 			cp.explicit = true
-			cp.result = qualify.apply(m.result)
+			cp.result = applyType(m.result)
 			cp.params = append([]param(nil), m.params...)
 			for i := range cp.params {
-				cp.params[i].typ = qualify.apply(cp.params[i].typ)
+				cp.params[i].typ = applyType(cp.params[i].typ)
 			}
 			cp.generic = append([]param(nil), m.generic...)
 			for i := range cp.generic {
-				cp.generic[i].typ = qualify.apply(cp.generic[i].typ)
+				cp.generic[i].typ = applyType(cp.generic[i].typ)
 			}
 			key := cp.key()
 			if s.funcs[key] != nil {
@@ -223,3 +232,71 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage)
 func (s *packageSymbols) lookupFunction(key string) *function { return s.funcs[key] }
 func (s *packageSymbols) lookupRecord(name string) *record    { return s.records[name] }
 func (s *packageSymbols) lookupEnum(name string) *enumeration { return s.enums[name] }
+
+func requalifyType(t Type, qualifiers map[string]string, aliasFor func(string) string) Type {
+	requalifyName := func(name string) string {
+		q, member, ok := strings.Cut(name, ".")
+		if !ok || q == "" {
+			return name
+		}
+		target := qualifiers[q]
+		if target == "" || aliasFor == nil {
+			return name
+		}
+		alias := aliasFor(target)
+		if alias == "" || alias == q {
+			return name
+		}
+		return alias + "." + member
+	}
+	switch t.kind {
+	case kindNamed:
+		args := make([]Type, len(t.args))
+		for i, arg := range t.args {
+			args[i] = requalifyType(arg, qualifiers, aliasFor)
+		}
+		return typeNamed(requalifyName(t.name), args)
+	case kindOptional:
+		if t.elem == nil {
+			return Type{}
+		}
+		return typeOptional(requalifyType(*t.elem, qualifiers, aliasFor))
+	case kindList:
+		if t.elem == nil {
+			return Type{}
+		}
+		return typeList(requalifyType(*t.elem, qualifiers, aliasFor))
+	case kindMap:
+		if t.key == nil || t.val == nil {
+			return Type{}
+		}
+		return typeMap(requalifyType(*t.key, qualifiers, aliasFor), requalifyType(*t.val, qualifiers, aliasFor))
+	case kindChan:
+		if t.elem == nil {
+			return Type{}
+		}
+		return typeChan(t.dir, requalifyType(*t.elem, qualifiers, aliasFor))
+	case kindFunc:
+		params := make([]Type, len(t.params))
+		for i, p := range t.params {
+			params[i] = requalifyType(p, qualifiers, aliasFor)
+		}
+		if t.result == nil {
+			return typeFunc(params, Type{})
+		}
+		return typeFunc(params, requalifyType(*t.result, qualifiers, aliasFor))
+	case kindPointer:
+		if t.elem == nil {
+			return Type{}
+		}
+		return typePointer(requalifyType(*t.elem, qualifiers, aliasFor))
+	case kindTuple:
+		args := make([]Type, len(t.args))
+		for i, arg := range t.args {
+			args[i] = requalifyType(arg, qualifiers, aliasFor)
+		}
+		return typeTuple(args)
+	default:
+		return t
+	}
+}

@@ -225,7 +225,18 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		c.aliases[pkg.Path()] = alias
 		c.local[alias] = spec.local || stdLib != nil
 		if exports := imp.exported(path); exports != nil {
-			c.syms.bindLocalImport(alias, exports)
+			aliasFor := func(target string) string {
+				if a := c.aliases[target]; a != "" {
+					return a
+				}
+				if r, ok := c.imp.(*resolver); ok {
+					if cp := r.compiled[target]; cp != nil {
+						return cp.name
+					}
+				}
+				return ""
+			}
+			c.syms.bindLocalImport(alias, exports, aliasFor)
 		} else if spec.local || stdLib != nil {
 			return nil, fmt.Errorf("%s: import %s: local package was not compiled", file, path)
 		}
@@ -361,10 +372,17 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	for _, span := range c.typedSpans {
 		typeInfo[span.file] = append(typeInfo[span.file], span)
 	}
+	qualifiers := map[string]string{}
+	for _, pkg := range c.packages {
+		if q := c.qualifier(pkg); q != "" {
+			qualifiers[q] = pkg.Path()
+		}
+	}
 	return &compiledPackage{
 		path:             pathName,
 		name:             prog.name,
 		source:           formatted,
+		qualifiers:       qualifiers,
 		typesPkg:         checked,
 		funcs:            publicFuncs,
 		records:          publicRecords,

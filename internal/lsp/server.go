@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"gofa/internal/compiler"
+	"gofa/internal/version"
 )
 
 type object = map[string]any
@@ -292,7 +293,7 @@ func (s *server) handle(method string, p params) (any, error) {
 	}
 	switch method {
 	case "initialize":
-		return object{"serverInfo": object{"name": "gofa", "version": "0.5.0"}, "capabilities": object{
+		return object{"serverInfo": object{"name": "gofa", "version": version.LSP}, "capabilities": object{
 			"textDocumentSync": object{"openClose": true, "change": 1, "save": true},
 			"positionEncoding": "utf-16", "documentFormattingProvider": true,
 			"completionProvider": object{"triggerCharacters": []string{"."}},

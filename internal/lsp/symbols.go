@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"fmt"
+	pathpkg "path"
 
 	"gofa/internal/compiler"
 	"os"
@@ -73,15 +74,35 @@ func scan(file, text, root string) *source {
 				src.goImports[alias] = goPath
 			}
 		}
-		if w.text == "import" && i+2 < len(src.words) && src.words[i+1].text == "gofa" {
+		if w.text == "import" && i+1 < len(src.words) && src.words[i+1].text == "gofa" && i+2 < len(src.words) && strings.HasPrefix(src.words[i+2].text, "\"") {
 			path, _ := strconv.Unquote(src.words[i+2].text)
-			if filepath.IsLocal(path) {
-				alias := filepath.Base(path)
-				if i+4 < len(src.words) && src.words[i+3].text == "as" {
-					alias = src.words[i+4].text
+			alias := filepath.Base(path)
+			if i+4 < len(src.words) && src.words[i+3].text == "as" {
+				alias = src.words[i+4].text
+			}
+			if alias != "_" {
+				dir := ""
+				cleaned := pathpkg.Clean(path)
+				first := strings.SplitN(path, "/", 2)[0]
+				localSyntax := cleaned == path && cleaned != "." && cleaned != ".." && !strings.HasPrefix(cleaned, "../") &&
+					!strings.HasPrefix(path, "/") && !strings.ContainsAny(path, "\\:\x00")
+				if localSyntax && !strings.Contains(first, ".") {
+					candidate := filepath.Join(root, filepath.FromSlash(path))
+					if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+						dir = candidate
+					}
 				}
-				src.imports[alias] = filepath.Join(root, path)
-				src.dependencies = append(src.dependencies, src.imports[alias])
+				if dir == "" {
+					if resolved, err := compiler.ResolveGofaSourceDir(file, path); err == nil {
+						dir = resolved
+					} else if localSyntax && !strings.Contains(first, ".") {
+						dir = filepath.Join(root, filepath.FromSlash(path))
+					}
+				}
+				if dir != "" {
+					src.imports[alias] = dir
+					src.dependencies = append(src.dependencies, dir)
+				}
 			}
 		}
 		if w.text == "import" && i+2 < len(src.words) && src.words[i+1].text == "std" {
@@ -109,47 +130,103 @@ func scan(file, text, root string) *source {
 	}
 	return src
 }
+func moduleRootOfDir(dir string) string {
+	cur := filepath.Clean(dir)
+	for {
+		if info, err := os.Stat(filepath.Join(cur, "go.mod")); err == nil && !info.IsDir() {
+			return cur
+		}
+		next := filepath.Dir(cur)
+		if next == cur {
+			return filepath.Clean(dir)
+		}
+		cur = next
+	}
+}
+
 func (s *server) index(file string) (map[string]*source, error) {
 	p, err := compiler.NewProjectContext(s.ctx, filepath.Dir(file), false)
 	if err != nil {
 		return nil, err
 	}
 	sources := map[string]*source{}
-	err = filepath.WalkDir(p.Root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
+	scannedRoots := map[string]bool{}
+	queuedDirs := map[string]bool{}
+	queue := []string{p.Root}
+	queueDir := func(dir string) {
+		dir = filepath.Clean(dir)
+		if dir == "" || queuedDirs[dir] {
+			return
 		}
-		if s.ctx != nil && s.ctx.Err() != nil {
-			return s.ctx.Err()
+		queuedDirs[dir] = true
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			return
 		}
-		if d.IsDir() {
-			if path != p.Root {
-				if strings.HasPrefix(d.Name(), ".") || d.Name() == "vendor" || d.Name() == "node_modules" {
-					return filepath.SkipDir
-				}
-				if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
-					return filepath.SkipDir
-				}
+		queue = append(queue, moduleRootOfDir(dir))
+	}
+	for len(queue) > 0 {
+		root := queue[0]
+		queue = queue[1:]
+		root = filepath.Clean(root)
+		if scannedRoots[root] {
+			continue
+		}
+		scannedRoots[root] = true
+		newDeps := []string{}
+		err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
 			}
-			return nil
-		}
-		if d.Type().IsRegular() && strings.HasSuffix(path, ".gofa") {
+			if s.ctx != nil && s.ctx.Err() != nil {
+				return s.ctx.Err()
+			}
+			if d.IsDir() {
+				if path != root {
+					if strings.HasPrefix(d.Name(), ".") || d.Name() == "vendor" || d.Name() == "node_modules" {
+						return filepath.SkipDir
+					}
+					if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+						return filepath.SkipDir
+					}
+				}
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 || !d.Type().IsRegular() || !strings.HasSuffix(path, ".gofa") {
+				return nil
+			}
+			var src *source
 			if doc, ok := s.docs[path]; ok {
-				sources[path] = scan(path, doc.Text, p.Root)
+				src = scan(path, doc.Text, root)
 			} else if b, err := os.ReadFile(path); err == nil {
-				sources[path] = scan(path, string(b), p.Root)
+				src = scan(path, string(b), root)
 			} else {
 				return err
 			}
+			sources[path] = src
+			for _, dep := range src.dependencies {
+				newDeps = append(newDeps, dep)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		return nil
-	})
-	for path, doc := range s.docs {
-		if rel, e := filepath.Rel(p.Root, path); e == nil && filepath.IsLocal(rel) && sources[path] == nil {
-			sources[path] = scan(path, doc.Text, p.Root)
+		for path, doc := range s.docs {
+			if _, ok := sources[path]; ok {
+				continue
+			}
+			if rel, e := filepath.Rel(root, path); e == nil && filepath.IsLocal(rel) && strings.HasSuffix(path, ".gofa") {
+				sources[path] = scan(path, doc.Text, root)
+				for _, dep := range sources[path].dependencies {
+					newDeps = append(newDeps, dep)
+				}
+			}
+		}
+		for _, dep := range newDeps {
+			queueDir(dep)
 		}
 	}
-	return sources, err
+	return sources, nil
 }
 func resolve(all map[string]*source, src *source, i int) *symbol {
 	if i < 0 || i >= len(src.words) {

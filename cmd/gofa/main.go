@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -28,11 +29,19 @@ func main() {
 	}
 }
 func execute(args []string) error {
-	usage := errors.New("usage: gofa <check|emit|run|build|test|fmt|lsp|cache> [options] <file.gofa|directory|./...>")
+	usage := errors.New("usage: gofa <check|emit|run|build|test|fmt|lsp|cache|init|tidy|vendor|version> [options] <file.gofa|directory|./...>")
 	if len(args) == 0 {
 		return usage
 	}
 	action := args[0]
+	switch action {
+	case "version":
+		return runVersion(args[1:])
+	case "init":
+		return runInit(args[1:])
+	case "tidy", "vendor":
+		return runDependencyCommand(action, args[1:])
+	}
 	if action == "cache" {
 		if len(args) != 2 || args[1] != "clean" {
 			return errors.New("usage: gofa cache clean")
@@ -210,7 +219,7 @@ func execute(args []string) error {
 		if p.Target != "." {
 			target = "./" + p.Target
 		}
-		code = p.Files[filepath.Join(p.Target, "gofa.go")]
+		code = p.Files[path.Join(p.Target, "gofa.go")]
 		if action == "test" {
 			a := []string{"test", "-count=1", "-v"}
 			if race {

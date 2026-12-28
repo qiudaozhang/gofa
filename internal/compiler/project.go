@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -77,12 +78,15 @@ type Project struct {
 	Files                map[string][]byte
 	main                 map[string]bool
 	visiting             map[string]bool
+	visitingPkgs         map[string]bool
 	fingerprints         map[string]string
 	cacheSeed            string
 	imp                  *resolver
 	tests                bool
 	production           *Project
 	probe                *probeState
+	gofaModules          []moduleInfo
+	gofaModulesLoaded    bool
 }
 
 func (p *Project) Executable() bool { return p.main[p.Target] }
@@ -130,12 +134,13 @@ func NewProjectContext(ctx context.Context, dir string, tests bool) (*Project, e
 	if err != nil {
 		return nil, err
 	}
+	target = filepath.ToSlash(target)
 	imp, err := newResolverChecked(ctx, root)
 	if err != nil {
 		return nil, err
 	}
 	imp.stdlibBase = module
-	return &Project{Root: root, Module: module, Target: target, tests: tests, Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{}, fingerprints: map[string]string{}, imp: imp}, nil
+	return &Project{Root: root, Module: module, Target: target, tests: tests, Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{}, visitingPkgs: map[string]bool{}, fingerprints: map[string]string{}, imp: imp}, nil
 }
 func (p *Project) path(rel string) string {
 	if rel == "." {
@@ -144,14 +149,17 @@ func (p *Project) path(rel string) string {
 	return p.Module + "/" + filepath.ToSlash(rel)
 }
 func (p *Project) Load(rel string) error {
-	if !filepath.IsLocal(rel) {
-		return fmt.Errorf("invalid local import %q", rel)
+	if rel != "." {
+		clean, ok := cleanLocalImportPath(rel)
+		if !ok {
+			return fmt.Errorf("invalid local import %q", rel)
+		}
+		rel = clean
 	}
-	rel = filepath.Clean(rel)
-	if rel == stdlibDir || strings.HasPrefix(rel, stdlibDir+"/") {
+	if reservedInternalPath(rel) {
 		return fmt.Errorf("reserved internal import %q", rel)
 	}
-	if p.visiting[rel] {
+	if p.visiting[rel] || p.visitingPkgs[p.path(rel)] {
 		return fmt.Errorf("Gofa import cycle at %s", rel)
 	}
 	if _, ok := p.main[rel]; ok {
@@ -160,9 +168,16 @@ func (p *Project) Load(rel string) error {
 	if _, ok := p.fingerprints[rel]; ok {
 		return nil
 	}
+	if p.visitingPkgs == nil {
+		p.visitingPkgs = map[string]bool{}
+	}
 	p.visiting[rel] = true
-	defer delete(p.visiting, rel)
-	dir := filepath.Join(p.Root, rel)
+	p.visitingPkgs[p.path(rel)] = true
+	defer func() {
+		delete(p.visiting, rel)
+		delete(p.visitingPkgs, p.path(rel))
+	}()
+	dir := filepath.Join(p.Root, filepath.FromSlash(rel))
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -194,7 +209,7 @@ func (p *Project) Load(rel string) error {
 				p.production = &Project{
 					Root: p.Root, Module: p.Module, Target: p.Target, Overlay: p.Overlay,
 					Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{},
-					fingerprints: map[string]string{}, imp: &r, cacheSeed: p.cacheSeed,
+					visitingPkgs: map[string]bool{}, fingerprints: map[string]string{}, imp: &r, cacheSeed: p.cacheSeed,
 				}
 			}
 			if err := p.production.Load(rel); err != nil {
@@ -260,17 +275,27 @@ func (p *Project) Load(rel string) error {
 				if err != nil {
 					return err
 				}
-				if !filepath.IsLocal(dep) || filepath.Clean(dep) != dep {
-					return fmt.Errorf("invalid local import %q", dep)
+				target, err := p.resolveGofaImport(dep, p.Root, p.Module)
+				if err != nil {
+					return fmt.Errorf("%s: %w", file, err)
 				}
-				if err = p.Load(dep); err != nil {
-					return err
+				if target.main {
+					if err = p.Load(target.rel); err != nil {
+						return err
+					}
+					if p.main[target.rel] {
+						return fmt.Errorf("cannot import executable %s", dep)
+					}
+					deps = append(deps, target.rel)
+					spec.path = strconv.Quote(p.path(target.rel))
+				} else {
+					gen, err := p.loadExternalGofa(target)
+					if err != nil {
+						return err
+					}
+					deps = append(deps, "ext:"+target.importPath)
+					spec.path = strconv.Quote(gen)
 				}
-				if p.main[dep] {
-					return fmt.Errorf("cannot import executable %s", dep)
-				}
-				deps = append(deps, dep)
-				spec.path = strconv.Quote(p.path(dep))
 			}
 			all.imports = append(all.imports, spec)
 		}
@@ -312,6 +337,7 @@ func (p *Project) Load(rel string) error {
 	}
 	key := fmt.Sprintf("%x", h.Sum(nil))
 	p.fingerprints[rel] = key
+	p.fingerprints["import:"+p.path(rel)] = key
 	probe := p.probe
 	if rel != p.Target {
 		probe = nil
@@ -322,9 +348,9 @@ func (p *Project) Load(rel string) error {
 				return entry.err
 			}
 			if entry.pkg != nil {
-				p.Files[filepath.Join(rel, "gofa.go")] = entry.pkg.source
+				p.Files[path.Join(rel, "gofa.go")] = entry.pkg.source
 				if len(entry.testSource) > 0 {
-					p.Files[filepath.Join(rel, "gofa_test.go")] = entry.testSource
+					p.Files[path.Join(rel, "gofa_test.go")] = entry.testSource
 				}
 				p.imp.register(entry.pkg)
 				p.main[rel] = entry.main
@@ -343,7 +369,7 @@ func (p *Project) Load(rel string) error {
 	if probe != nil {
 		return nil
 	}
-	p.Files[filepath.Join(rel, "gofa.go")] = compiled.source
+	p.Files[path.Join(rel, "gofa.go")] = compiled.source
 	p.imp.register(compiled)
 	p.main[rel] = all.hasMain()
 	var tests strings.Builder
@@ -356,7 +382,7 @@ func (p *Project) Load(rel string) error {
 	var testSource []byte
 	if tests.Len() > 0 {
 		testSource = []byte("package " + all.name + "\nimport \"testing\"\nimport \"os\"\nfunc TestGofa(t *testing.T){\nif err:=os.Chdir(" + strconv.Quote(dir) + ");err!=nil{t.Fatal(err)}\n" + tests.String() + "}\n")
-		p.Files[filepath.Join(rel, "gofa_test.go")] = testSource
+		p.Files[path.Join(rel, "gofa_test.go")] = testSource
 	}
 	p.imp.remember(key, &cacheEntry{pkg: compiled, main: all.hasMain(), testSource: testSource})
 	p.addStdlibFiles()
@@ -380,14 +406,16 @@ func (p *Project) Write(dir string) error {
 		return fmt.Errorf("generated module directory must be empty: %s", dir)
 	}
 	for file, data := range p.Files {
-		if !filepath.IsLocal(file) || filepath.Clean(file) != file || filepath.Ext(file) != ".go" {
+		clean := path.Clean(file)
+		if file == "" || clean != file || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") ||
+			strings.HasPrefix(clean, "/") || strings.ContainsAny(file, "\\:\x00") || path.Ext(file) != ".go" {
 			return fmt.Errorf("invalid generated file path %q", file)
 		}
-		path := filepath.Join(dir, file)
-		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		target := filepath.Join(dir, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, data, 0600); err != nil {
+		if err := os.WriteFile(target, data, 0600); err != nil {
 			return err
 		}
 	}

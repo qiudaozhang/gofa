@@ -79,8 +79,6 @@ func compileStdlibSpec(r *resolver, spec *importSpec) (*compiledPackage, error) 
 	return r.stdPackage(name, path)
 }
 
-const stdlibDir = "__gofa_std"
-
 // prepareStdlibSpec compiles an embedded package into the project generator
 // and rewrites the source import to the module-local Go package path.
 func (p *Project) prepareStdlibSpec(spec *importSpec) error {

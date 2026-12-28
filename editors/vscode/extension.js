@@ -109,7 +109,7 @@ async function start(context) {
             }
             for (const root of roots) {
                 if (watchers.has(root)) continue;
-                const pattern = new vscode.RelativePattern(root,'**/{*.go,go.mod,go.sum,go.work,go.work.sum,modules.txt}');
+                const pattern = new vscode.RelativePattern(root,'**/{*.go,*.gofa,go.mod,go.sum,go.work,go.work.sum,modules.txt}');
                 const watcher = vscode.workspace.createFileSystemWatcher(pattern);
                 watcher.onDidCreate(uri=>changed(uri,1));
                 watcher.onDidChange(uri=>changed(uri,2));
