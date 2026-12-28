@@ -12,7 +12,7 @@ import (
 
 func (v *validator) declarations(prog program) {
 	for _, rec := range prog.records {
-		v.c.use(rec.name, TypeSymbol, rec.pos, rec.pos, rec.public, false)
+		v.c.useType(rec.name, "struct", rec.pos, rec.pos, rec.public)
 		v.typeBindings(rec.generic)
 		if rec.public && !startsUpper(rec.name) {
 			v.diags.reportCode(rec.pos, "E0103", "public struct %s must start with an uppercase letter", rec.name)
@@ -39,7 +39,7 @@ func (v *validator) declarations(prog program) {
 	}
 	v.typeSites = nil
 	for _, d := range prog.enums {
-		v.c.use(d.name, TypeSymbol, d.pos, d.pos, d.public, false)
+		v.c.useType(d.name, "enum", d.pos, d.pos, d.public)
 		if d.public && !startsUpper(d.name) {
 			v.diags.reportCode(d.pos, "E0103", "public enum %s must start with an uppercase letter", d.name)
 		}
@@ -51,7 +51,7 @@ func (v *validator) declarations(prog program) {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(prog.interfaces)) {
-		v.c.use(name, TypeSymbol, prog.interfacePos[name], prog.interfacePos[name], prog.publicInterfaces[name], false)
+		v.c.useType(name, "interface", prog.interfacePos[name], prog.interfacePos[name], prog.publicInterfaces[name])
 		if prog.publicInterfaces[name] && !startsUpper(name) {
 			v.diags.reportCode(prog.interfacePos[name], "E0103", "public interface %s must start with an uppercase letter", name)
 		}

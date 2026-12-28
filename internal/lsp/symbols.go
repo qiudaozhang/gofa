@@ -177,6 +177,158 @@ func resolve(all map[string]*source, src *source, i int) *symbol {
 	}
 	return best
 }
+func (s *server) overlay() map[string][]byte {
+	overlay := make(map[string][]byte, len(s.docs))
+	for path, doc := range s.docs {
+		overlay[path] = []byte(doc.Text)
+	}
+	return overlay
+}
+
+func compilerSymbolKind(u compiler.SymbolUse) int {
+	switch u.Kind {
+	case compiler.FunctionSymbol:
+		return 12
+	case compiler.MethodSymbol:
+		return 6
+	case compiler.FieldSymbol:
+		return 8
+	case compiler.TypeSymbol:
+		switch u.Detail {
+		case "struct":
+			return 23
+		case "interface":
+			return 11
+		case "enum":
+			return 10
+		}
+	}
+	return 0
+}
+
+func symbolObject(u compiler.SymbolUse, all map[string]*source) (object, bool) {
+	kind := compilerSymbolKind(u)
+	if kind == 0 {
+		return nil, false
+	}
+	src := all[u.Declaration.File]
+	if src == nil {
+		return nil, false
+	}
+	loc, err := symbolSpan(src, u.Declaration.Offset, u.Name)
+	if err != nil {
+		return nil, false
+	}
+	return object{"name": u.Name, "kind": kind, "location": object{"uri": uriOf(u.Declaration.File), "range": loc}}, true
+}
+
+func sortSymbols(list []object) {
+	sort.SliceStable(list, func(i, j int) bool {
+		a := list[i]["location"].(object)
+		b := list[j]["location"].(object)
+		au, bu := a["uri"].(string), b["uri"].(string)
+		if au != bu {
+			return au < bu
+		}
+		ar, br := a["range"].(span), b["range"].(span)
+		if ar.Start.Line != br.Start.Line {
+			return ar.Start.Line < br.Start.Line
+		}
+		return ar.Start.Character < br.Start.Character
+	})
+}
+
+func lexicalDefSymbols(src *source, query string) []object {
+	var list []object
+	if src == nil {
+		return list
+	}
+	for _, d := range src.defs {
+		if d.kind == 13 || !strings.Contains(strings.ToLower(d.text), strings.ToLower(query)) {
+			continue
+		}
+		list = append(list, object{"name": d.text, "kind": d.kind, "location": d.location()})
+	}
+	return list
+}
+
+func lexicalDocumentSymbols(src *source, query string) []object {
+	list := lexicalDefSymbols(src, query)
+	sortSymbols(list)
+	return list
+}
+
+func (s *server) compilerDocumentSymbols(file string, all map[string]*source) ([]object, bool) {
+	uses, err := s.checker.Bindings(file, s.overlay())
+	if err != nil {
+		return nil, false
+	}
+	list := []object{}
+	for _, u := range uses {
+		if u.Site != u.Declaration || u.Declaration.File != file {
+			continue
+		}
+		if item, ok := symbolObject(u, all); ok {
+			list = append(list, item)
+		}
+	}
+	sortSymbols(list)
+	return list, true
+}
+
+func (s *server) compilerWorkspaceSymbols(all map[string]*source, query string) []object {
+	paths := make([]string, 0, len(all))
+	for path := range all {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	groups := map[string][]string{}
+	for _, path := range paths {
+		dir := filepath.Dir(path)
+		groups[dir] = append(groups[dir], path)
+	}
+	dirs := make([]string, 0, len(groups))
+	for dir := range groups {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	list := []object{}
+	seen := map[compiler.SourceSite]bool{}
+	for _, dir := range dirs {
+		files := groups[dir]
+		units := [][]string{files}
+		if scripts, err := compiler.IndependentCommands(dir); err == nil && len(scripts) > 0 {
+			units = units[:0]
+			for _, path := range files {
+				units = append(units, []string{path})
+			}
+		}
+		for _, group := range units {
+			uses, err := s.checker.Bindings(group[0], s.overlay())
+			if err != nil {
+				for _, path := range group {
+					list = append(list, lexicalDefSymbols(all[path], query)...)
+				}
+				continue
+			}
+			for _, u := range uses {
+				if u.Site != u.Declaration || seen[u.Declaration] {
+					continue
+				}
+				if !strings.Contains(strings.ToLower(u.Name), strings.ToLower(query)) {
+					continue
+				}
+				if item, ok := symbolObject(u, all); ok {
+					seen[u.Declaration] = true
+					list = append(list, item)
+				}
+			}
+		}
+	}
+	sortSymbols(list)
+	return list
+}
+
 func (s *server) symbolRequest(method, file string, p params) (any, error) {
 	all, indexErr := s.index(file)
 	if indexErr != nil && (method == "textDocument/rename" || method == "textDocument/prepareRename" || method == "textDocument/references") {
@@ -188,19 +340,14 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 	}
 	var list []object
 	list = []object{}
-	if method == "textDocument/documentSymbol" || method == "workspace/symbol" {
-		for path, f := range all {
-			if method == "textDocument/documentSymbol" && path != file {
-				continue
-			}
-			for _, d := range f.defs {
-				if d.kind == 13 || !strings.Contains(strings.ToLower(d.text), strings.ToLower(p.Query)) {
-					continue
-				}
-				list = append(list, object{"name": d.text, "kind": d.kind, "location": d.location()})
-			}
+	if method == "textDocument/documentSymbol" {
+		if symbols, ok := s.compilerDocumentSymbols(file, all); ok {
+			return symbols, nil
 		}
-		return list, nil
+		return lexicalDocumentSymbols(all[file], ""), nil
+	}
+	if method == "workspace/symbol" {
+		return s.compilerWorkspaceSymbols(all, p.Query), nil
 	}
 	switch method {
 	case "textDocument/rename", "textDocument/prepareRename", "textDocument/definition", "textDocument/references":

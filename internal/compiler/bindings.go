@@ -26,19 +26,29 @@ const (
 	TypeSymbol
 )
 
-// SymbolUse includes declarations, for which Site == Declaration.
+// SymbolUse includes declarations, for which Site == Declaration. Detail
+// distinguishes the source category of TypeSymbol declarations.
 type SymbolUse struct {
 	Name              string
 	Kind              SymbolKind
+	Detail            string
 	Declaration, Site SourceSite
 	Public, Shorthand bool
 }
 
 func (c *compiler) use(name string, kind SymbolKind, decl, site scanner.Position, public, short bool) {
+	c.useDetail(name, kind, "", decl, site, public, short)
+}
+
+func (c *compiler) useType(name, detail string, decl, site scanner.Position, public bool) {
+	c.useDetail(name, TypeSymbol, detail, decl, site, public, false)
+}
+
+func (c *compiler) useDetail(name string, kind SymbolKind, detail string, decl, site scanner.Position, public, short bool) {
 	if !decl.IsValid() || !site.IsValid() {
 		return
 	}
-	c.uses = append(c.uses, SymbolUse{Name: name, Kind: kind, Declaration: SourceSite{decl.Filename, decl.Offset}, Site: SourceSite{site.Filename, site.Offset}, Public: public, Shorthand: short})
+	c.uses = append(c.uses, SymbolUse{Name: name, Kind: kind, Detail: detail, Declaration: SourceSite{decl.Filename, decl.Offset}, Site: SourceSite{site.Filename, site.Offset}, Public: public, Shorthand: short})
 }
 
 func (v *validator) typeBindings(params []param) {
@@ -84,15 +94,15 @@ func (v *validator) typeBinding(name string, site scanner.Position) {
 		return
 	}
 	if rec := v.c.syms.lookupRecord(name); rec != nil && rec.pos.IsValid() {
-		v.c.use(simpleTypeName(name), TypeSymbol, rec.pos, site, rec.public, false)
+		v.c.useType(simpleTypeName(name), "struct", rec.pos, site, rec.public)
 		return
 	}
 	if d := v.c.syms.lookupEnum(name); d != nil && d.pos.IsValid() {
-		v.c.use(simpleTypeName(name), TypeSymbol, d.pos, site, d.public, false)
+		v.c.useType(simpleTypeName(name), "enum", d.pos, site, d.public)
 		return
 	}
 	if pos, ok := v.c.syms.interfacePos[name]; ok && pos.IsValid() {
-		v.c.use(simpleTypeName(name), TypeSymbol, pos, site, v.c.syms.interfacePublic[name], false)
+		v.c.useType(simpleTypeName(name), "interface", pos, site, v.c.syms.interfacePublic[name])
 	}
 }
 
