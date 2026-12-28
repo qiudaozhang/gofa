@@ -65,6 +65,7 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 			}
 		} else if fn := tc.c.syms.lookupFunction(e.atom); fn != nil {
 			f = fn
+			e.target = fn
 			candidate = true
 			if len(fn.generic) == 0 {
 				actual = tc.functionValueType(fn)

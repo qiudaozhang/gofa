@@ -379,41 +379,26 @@ func (g *lowerer) foreignResult(t irExpr, typ Type) value {
 }
 func (g *lowerer) rawResults(s statement) {
 	e := s.value
-	if e.base == nil || e.args == nil || e.attempt {
+	if e.call == nil || (e.call.kind != callGoFunc && e.call.kind != callGoMethod) || e.call.goSig == nil {
 		fail(e.pos, "raw requires a direct Go call")
 	}
-	var fn *types.Signature
+	fn := e.call.goSig
 	var callee irExpr
-	name := ""
-	if g.isPackage(e) {
-		pkg := e.base.atom
-		if g.local[pkg] {
-			fail(e.pos, "raw requires a Go call")
-		}
-		obj, ok := g.packages[pkg].Scope().Lookup(e.atom).(*types.Func)
-		if ok && obj.Exported() {
-			fn = obj.Type().(*types.Signature)
-		}
-		name = pkg + "." + e.atom
+	switch e.call.kind {
+	case callGoFunc:
+		name := e.base.atom + "." + e.atom
 		callee = qualifiedIRName(name)
-	} else {
+		if e.goInst != nil {
+			name += g.renderGoTypeArgs(e.goInst.typeArgs)
+			callee = irName{name}
+		}
+	case callGoMethod:
 		v := g.eval(e.base)
-		fn = g.method(v.typ, e.atom)
 		callee = irSel(v.code, e.atom)
-	}
-	if fn == nil || !endsInError(fn.Results()) || fn.Results().Len() != len(s.names) {
-		fail(e.pos, "raw requires matching Go results ending in error")
-	}
-	if e.goInst != nil && e.base != nil && g.isPackage(e) {
-		fn = e.goInst.sig
-		name += g.renderGoTypeArgs(e.goInst.typeArgs)
-		callee = irName{name}
 	}
 	o := operands{g: g}
 	o.add(callee)
-	for _, a := range e.args {
-		o.add(g.eval(a).code)
-	}
+	g.appendCallArgs(&o, e)
 	callee, args := o.values[0], o.values[1:]
 	names := slices.Clone(s.names)
 	last := len(names) - 1

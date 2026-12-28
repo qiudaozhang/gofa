@@ -71,9 +71,11 @@ type statement struct {
 	namePos     scanner.Position
 }
 type expr struct {
-	// Free calls are resolved by the type checker before lowering.
+	// Free calls and function references are resolved by the type checker
+	// before lowering.
 	target              *function
 	instance            bindings
+	call                *callResolution
 	localDecl           scanner.Position
 	bindingPos          []scanner.Position
 	atomPos, handlerPos scanner.Position

@@ -95,6 +95,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | `internal/compiler/declarations.go` | 声明校验：公开命名、类型引用、泛型参数数量/约束、重复字段和包级名称、Map 键可比较性 |
 | `internal/compiler/semantic.go` | 名称解析、作用域、赋值/控制流/断言/`defer`/`go`/迭代修改等语义检查（独立于类型推导） |
 | `internal/compiler/typecheck.go` | 表达式/语句类型推导、函数返回推导、泛型调用与约束检查、控制流返回路径、诊断收集、hover 类型记录 |
+| `internal/compiler/calls.go` | 调用解析结果：调用类别、结果与错误传播、Go 签名和逐实参转换计划，供 lowering 直接消费 |
 
 面向编辑器的门面：`check.go`/`completion.go`/`hover.go` 与 LSP 共用编译语义，避免为编辑器维护第二套规则。
 

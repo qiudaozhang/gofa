@@ -84,11 +84,3 @@ func (g *lowerer) stable(x irExpr) bool {
 	}
 	return false
 }
-
-func (g *lowerer) evalArgs(args []*expr) []irExpr {
-	o := operands{g: g}
-	for _, a := range args {
-		o.add(g.eval(a).code)
-	}
-	return o.values
-}

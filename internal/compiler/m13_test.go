@@ -1,0 +1,106 @@
+package compiler
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// Calls resolved by the type checker (local methods, Go functions and Go
+// methods) keep the same receiver substitution, argument conversion and error
+// propagation when lowering consumes the recorded plan.
+func TestResolvedMethodAndGoCallPlanRuntime(t *testing.T) {
+	src := `import "bufio"
+import "os"
+import "strings"
+import "strconv"
+
+struct Box<T> {
+    value: T
+    fn get() -> T => self.value
+    mut fn set(next: T) { self.value = next }
+}
+
+fn parse(text: string) -> int throws {
+    let n = try strconv.Atoi(text)
+    return n * 2
+}
+
+fn main() throws {
+    var box = Box<int> { value: 1 }
+    box.set(9)
+    println(box.get())
+
+    let reader = strings.NewReader("hello") ?? throw error("missing reader")
+    println(reader.Len())
+
+    let writer = bufio.NewWriter(os.Stdout) ?? throw error("missing writer")
+    let doubled = try parse("21")
+    let (written, writeErr) = raw writer.WriteString("method=${doubled}\n")
+    println(written, writeErr == nil)
+    try writer.Flush()
+
+    let (head, tail, found) = strings.Cut("a|b", "|")
+    let (parsed, parseErr) = raw strconv.Atoi("7")
+    println(head, tail, found, parsed, parseErr == nil)
+}
+`
+	bin := compileBinary(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	const want = "9\n5\n10 true\nmethod=42\na b true 7 true\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%v: got %q, want %q", err, out, want)
+	}
+}
+
+// Callback adaptation reuses the same top-level function identity that the
+// type checker recorded, and throws functions keep their error propagation.
+func TestResolvedCallbackIdentifier(t *testing.T) {
+	root := t.TempDir()
+	put(t, root+"/helper/go.mod", "module example.org/callbacktarget\n\ngo 1.23\n")
+	put(t, root+"/helper/helper.go", `package callbacktarget
+type Handler interface{ Handle(v int) string }
+func Run(h Handler, v int) string { return h.Handle(v) }
+`)
+	put(t, root+"/go.mod", `module example.org/callbackmain
+
+go 1.23
+
+require example.org/callbacktarget v0.0.0
+
+replace example.org/callbacktarget => ./helper
+`)
+	put(t, root+"/main.gofa", `import "example.org/callbacktarget" as target
+
+fn label(value: int) -> string {
+    println("called")
+    return "v=${value}"
+}
+
+fn main() {
+    println(target.Run(label, 7))
+}
+`)
+	p := runProject(t, root, false)
+	runGenerated(t, p, map[string]string{"main_test.go": `package main
+func Example() {
+ main()
+ // Output:
+ // called
+ // v=7
+}
+`})
+}
+
+func TestResolvedCallDiagnosticsRetained(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`import "strconv" fn main() { strconv.Atoi("x") }`, "E0201"},
+		{`struct B { n: int mut fn set(v: int) { self.n = v } } fn main() { let b = B { n: 1 } b.set(2) }`, "expected mutable target"},
+		{`struct B { fn fail() throws {} } fn main() { let b = B {} b.fail() }`, "E0201"},
+	} {
+		_, err := Compile("bad.gofa", strings.NewReader(tc.src))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: got %v, want %q", tc.src, err, tc.want)
+		}
+	}
+}

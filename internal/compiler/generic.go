@@ -35,36 +35,6 @@ func (f *function) constraint(typ Type) Type {
 	return typ
 }
 
-func (g *lowerer) genericArgs(e *expr, f *function, sig *signature) []irExpr {
-	// Inference and constraint checks have already run in callGeneric.
-	bind := e.instance
-	o := operands{g: g}
-	for i, a := range e.args {
-		p := f.params[i]
-		v := g.expected(a, bind.apply(p.typ))
-		if a.mutable {
-			g.requireMutable(a)
-			v.code = irUnary{op: "&", x: v.code}
-		}
-		o.add(v.code)
-	}
-	var concrete []string
-	for _, t := range f.generic {
-		concrete = append(concrete, bind[t.name].String())
-	}
-	sig.name += "[" + strings.Join(concrete, ",") + "]"
-	if sig.callee != nil {
-		sig.callee = irTypeApply{base: sig.callee, args: concrete}
-	}
-	sig.result = bind.apply(sig.result)
-	if elem, ok := sig.result.OptionalElem(); ok {
-		if _, nested := elem.OptionalElem(); nested {
-			fail(e.pos, "nested optional result")
-		}
-	}
-	return o.values
-}
-
 func (b bindings) infer(pattern, actual Type) {
 	if pattern.IsZero() || actual.IsZero() {
 		return

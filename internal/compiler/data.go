@@ -288,32 +288,22 @@ func (g *lowerer) destructure(s statement) {
 		g.bind(s.names[1], typeBasic("bool"), s.mutable)
 		return
 	}
-	if !g.isPackage(e) || e.args == nil || e.attempt {
+	if e.call == nil || e.call.kind != callGoFunc || e.call.goSig == nil {
 		fail(s.pos, "expected Go multi-result function")
 	}
-	obj, ok := g.packages[e.base.atom].Scope().Lookup(e.atom).(*types.Func)
-	if !ok || !obj.Exported() {
-		fail(e.pos, "unknown Go function %s", e.atom)
-	}
-	sig := obj.Type().(*types.Signature)
+	sig := e.call.goSig
 	name := e.base.atom + "." + e.atom
 	if e.goInst != nil {
-		sig = e.goInst.sig
 		name += g.renderGoTypeArgs(e.goInst.typeArgs)
 	}
 	results := sig.Results()
-	if results.Len() != len(s.names) {
-		fail(e.pos, "wrong number of bindings")
-	}
-	if types.Identical(results.At(results.Len()-1).Type(), types.Universe.Lookup("error").Type()) {
-		fail(e.pos, "cannot destructure unhandled error")
-	}
-	args := g.evalArgs(e.args)
+	o := operands{g: g}
+	g.appendCallArgs(&o, e)
 	var lhs []irExpr
 	for _, n := range s.names {
 		lhs = append(lhs, irIdent(n))
 	}
-	g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{irCallNamed(name, args...)}})
+	g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{irCallNamed(name, o.values...)}})
 	for i, n := range s.names {
 		g.bind(n, g.goType(results.At(i).Type()), s.mutable)
 	}

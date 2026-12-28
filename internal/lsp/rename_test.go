@@ -180,6 +180,31 @@ func TestLocalBindings(t *testing.T) {
 	}
 }
 
+func TestRenameCallbackFunction(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "main.gofa")
+	code := `import "fmt"
+fn label() -> string => "v"
+fn main() { let s: fmt.Stringer = label println(s.String()) }
+`
+	s := server{docs: map[string]document{file: {Text: code}}}
+	p := params{Position: at(code, strings.Index(code, "label")), NewName: "tag"}
+	reply, err := s.symbolRequest("textDocument/rename", file, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edits := reply.(object)["changes"].(map[string][]object)[uriOf(file)]
+	if len(edits) != 2 {
+		t.Fatal(edits)
+	}
+	for _, edit := range edits {
+		loc := edit["range"].(span)
+		start, end := offsetAt(code, loc.Start), offsetAt(code, loc.End)
+		if code[start:end] != "label" || edit["newText"] != "tag" {
+			t.Fatal(edit)
+		}
+	}
+}
+
 func TestRenameCapture(t *testing.T) {
 	for _, code := range []string{
 		"fn main(){let x=1 let y=2 println(x,y)}",

@@ -3,12 +3,12 @@ package compiler
 var channelType = map[string]chanDir{"Channel": chanBoth, "Send": chanSend, "Recv": chanRecv}
 
 func (g *lowerer) channel(e *expr) value {
-	if len(e.types) != 1 || len(e.args) > 1 || e.async || e.deferred || e.attempt {
+	if e.call == nil || e.call.kind != callChannel {
 		fail(e.pos, "expected channel<T>(capacity)")
 	}
 	capacity := irExpr(irLit{"0"})
 	if len(e.args) == 1 {
-		capacity = g.eval(e.args[0]).code
+		capacity = g.callArgValue(e, 0).code
 	}
 	typ := typeChan(chanBoth, e.types[0])
 	temp := g.temp()

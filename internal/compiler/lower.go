@@ -206,21 +206,22 @@ func (g *lowerer) eval(e *expr) value {
 		case e.atom[0] >= '0' && e.atom[0] <= '9':
 			return value{irLit{e.atom}, typeBasic("int")}
 		case typ.IsZero():
-			if f := g.syms.lookupFunction(e.atom); f != nil {
-				if !f.explicit {
-					g.generate(f)
-				}
-				var params []Type
-				for _, p := range f.params {
-					paramType := p.typ
-					if p.mutable {
-						paramType = typePointer(p.typ)
-					}
-					params = append(params, paramType)
-				}
-				return value{irIdent(g.callback(f)), typeFunc(params, f.result)}
+			f := e.target
+			if f == nil {
+				fail(e.pos, "unknown value %s", e.atom)
 			}
-			fail(e.pos, "unknown value %s", e.atom)
+			if !f.explicit {
+				g.generate(f)
+			}
+			var params []Type
+			for _, p := range f.params {
+				paramType := p.typ
+				if p.mutable {
+					paramType = typePointer(p.typ)
+				}
+				params = append(params, paramType)
+			}
+			return value{irIdent(g.callback(f)), typeFunc(params, f.result)}
 		}
 		if g.ref[e.atom] {
 			return value{irUnary{op: "*", x: irIdent(e.atom), paren: true}, typ}
@@ -268,6 +269,31 @@ func (g *lowerer) eval(e *expr) value {
 	return value{irBinary{op: e.atom, x: o.values[0], y: o.values[1]}, typ}
 }
 
+func (g *lowerer) callArgValue(e *expr, i int) value {
+	plan := callArg{}
+	if e.call != nil && i < len(e.call.args) {
+		plan = e.call.args[i]
+	}
+	a := e.args[i]
+	switch plan.mode {
+	case argPointer:
+		g.requireMutable(a)
+		v := g.expected(a, plan.typ)
+		v.code = irUnary{op: "&", x: v.code}
+		return v
+	case argNil:
+		return value{irLit{"nil"}, Type{}}
+	default:
+		return g.expected(a, plan.typ)
+	}
+}
+
+func (g *lowerer) appendCallArgs(o *operands, e *expr) {
+	for i := range e.args {
+		o.add(g.callArgValue(e, i).code)
+	}
+}
+
 func (g *lowerer) call(e *expr, statement, discard bool) value {
 	if d, ok := g.enumConstructor(e); ok {
 		return g.enumValue(e, d)
@@ -275,128 +301,78 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 	if e.base == nil && e.atom == "channel" {
 		return g.channel(e)
 	}
+	c := e.call
+	if c == nil {
+		fail(e.pos, "missing call resolution")
+	}
+	if c.kind == callCollection {
+		receiver := g.eval(e.base)
+		return g.collection(receiver, e, statement)
+	}
 	var sig signature
 	var f *function
 	foreign := false
-	if _, result, ok := g.vars[e.atom].Func(); e.base == nil && ok {
-		sig = signature{callee: irIdent(e.atom), name: e.atom, result: result}
-	} else if e.base == nil || g.isPackage(e) {
-		foreign = e.base != nil && !g.local[e.base.atom]
+	switch c.kind {
+	case callFunctionValue:
+		sig = signature{callee: irIdent(e.atom), name: e.atom}
+	case callGofaFree:
+		f = e.target
 		name := e.atom
 		if e.base != nil {
 			name = e.base.atom + "." + name
 		}
-		if e.goInst != nil {
-			sig = g.goSignature(e, name, e.goInst.sig)
-			sig.name = name + g.renderGoTypeArgs(e.goInst.typeArgs)
-			sig.callee = irName{sig.name}
-		} else {
-			copy := *e
-			copy.atom = name
-			sig = g.resolve(&copy)
+		copy := *e
+		copy.atom = name
+		sig = g.resolve(&copy)
+		if f != nil && f.owner == "" && len(f.generic) > 0 {
+			var concrete []string
+			for _, tp := range f.generic {
+				concrete = append(concrete, e.instance[tp.name].String())
+			}
+			if sig.callee != nil {
+				sig.callee = irTypeApply{base: sig.callee, args: concrete}
+			}
+			sig.name += "[" + strings.Join(concrete, ",") + "]"
 		}
-		f = e.target
-	} else {
+	case callGofaMethod:
 		receiver := g.eval(e.base)
-		ownerType := g.f.constraint(receiver.typ)
-		rec, b := g.recordType(ownerType)
-		owner := ownerType.String()
-		if rec != nil {
-			owner = rec.name
+		f = e.target
+		if !f.explicit {
+			g.generate(f)
 		}
-		f = g.syms.lookupFunction(owner + "." + e.atom)
-		if f == nil {
-			if fn := g.method(receiver.typ, e.atom); fn != nil {
-				foreign = true
-				sig = g.goSignature(e, renderIRExpr(receiver.code)+"."+e.atom, fn)
-				sig.callee = irSel(receiver.code, e.atom)
-			} else {
-				if e.async {
-					fail(e.pos, "go requires a void function")
-				}
-				if e.deferred {
-					fail(e.pos, "cannot defer a collection operation")
-				}
-				return g.collection(receiver, e, statement)
-			}
+		callName := renderIRExpr(receiver.code) + "." + f.goName()
+		sig = signature{callee: irSel(receiver.code, f.goName()), name: callName}
+	case callGoFunc:
+		foreign = true
+		name := e.base.atom + "." + e.atom
+		if e.goInst != nil {
+			name += g.renderGoTypeArgs(e.goInst.typeArgs)
+			sig = signature{callee: irName{name}, name: name}
 		} else {
-			if f.mutable {
-				g.requireMutable(e.base)
-			}
-			if !f.explicit {
-				g.generate(f)
-			}
-			if len(b) > 0 {
-				method := *f
-				method.params = append([]param(nil), f.params...)
-				for i, p := range method.params {
-					method.params[i].typ = b.apply(p.typ)
-				}
-				method.result = b.apply(f.result)
-				f = &method
-			}
-			callName := renderIRExpr(receiver.code) + "." + f.goName()
-			sig = signature{callee: irSel(receiver.code, f.goName()), name: callName, result: f.result, throws: f.throws}
+			sig = signature{callee: qualifiedIRName(name), name: name}
 		}
+	case callGoMethod:
+		foreign = true
+		receiver := g.eval(e.base)
+		sig = signature{callee: irSel(receiver.code, e.atom), name: renderIRExpr(receiver.code) + "." + e.atom}
+	case callBuiltin:
+		sig = g.resolve(e)
+	default:
+		fail(e.pos, "missing call resolution")
 	}
-	if e.async && (sig.throws || !sig.result.IsZero()) {
-		fail(e.pos, "go requires a non-throwing function without results")
-	}
-	if sig.throws && !e.attempt && !discard {
-		failCode(e.pos, "E0201", "unhandled error from %s; use try, try ... catch or discard", e.atom)
-	}
-	if !sig.throws && e.attempt {
-		fail(e.pos, "%s does not throw", e.atom)
-	}
-	if e.attempt && e.handler == "" && (!g.f.throws || g.cleanup || e.deferred) {
-		fail(e.pos, "try requires throws on %s or a catch block", g.f.name)
-	}
-	if !statement && sig.result.IsZero() {
-		fail(e.pos, "%s has no value", e.atom)
-	}
+	sig.result = c.result
+	sig.throws = c.throws
 	var args []irExpr
-	if f != nil && f.owner == "" && len(f.generic) > 0 {
-		args = g.genericArgs(e, f, &sig)
+	capture := c.kind == callGofaMethod || c.kind == callGoMethod || c.kind == callFunctionValue
+	o := operands{g: g}
+	if capture {
+		o.add(sig.callee)
+	}
+	g.appendCallArgs(&o, e)
+	if capture {
+		sig.callee, args = o.values[0], o.values[1:]
 	} else {
-		if len(e.types) > 0 && e.goInst == nil {
-			fail(e.pos, "not a generic function")
-		}
-		o := operands{g: g}
-		capture := e.base != nil && !g.isPackage(e) || e.base == nil && !g.vars[e.atom].IsZero()
-		if capture {
-			o.add(sig.callee)
-		}
-		for i, a := range e.args {
-			var p param
-			if f != nil && i < len(f.params) {
-				p = f.params[i]
-			} else if foreign && len(sig.params) > 0 {
-				idx := i
-				if sig.variadic && idx >= len(sig.params) {
-					idx = len(sig.params) - 1
-				}
-				if idx < len(sig.params) {
-					p.typ = sig.params[idx]
-				}
-			}
-			if !foreign && p.mutable != a.mutable {
-				fail(a.pos, "mut argument must match mut parameter")
-			}
-			if a.mutable {
-				g.requireMutable(a)
-				o.add(irUnary{op: "&", x: g.eval(a).code})
-			} else {
-				if foreign && a.atom == "nil" && !p.typ.IsOptional() {
-					o.add(irLit{"nil"})
-				} else {
-					o.add(g.expected(a, p.typ).code)
-				}
-			}
-		}
 		args = o.values
-		if capture {
-			sig.callee, args = args[0], args[1:]
-		}
 	}
 	if sig.callee == nil {
 		sig.callee = qualifiedIRName(sig.name)

@@ -670,6 +670,7 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 		return
 	}
 	sig := obj.Type().(*types.Signature)
+	call := tc.resolveCall(e, callGoFunc)
 	prechecked := map[int]Type{}
 	if tparams := sig.TypeParams(); tparams != nil && tparams.Len() > 0 {
 		inst, ok := tc.instantiateGoSignature(e, scope, sig, pkg+"."+e.atom, prechecked)
@@ -684,6 +685,7 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 		}
 		sig = inst
 	}
+	call.goSig = sig
 	results := sig.Results()
 	if results.Len() != len(s.names) {
 		tc.diags.reportCode(e.pos, "E0103", "wrong number of bindings")
@@ -709,7 +711,9 @@ func (tc *typeChecker) rawDestructure(s *statement, scope *typedScope) {
 	}
 	var fn *types.Signature
 	var name string
+	kind := callGoMethod
 	if tc.isPackageExpr(e.base, scope) {
+		kind = callGoFunc
 		pkg := e.base.atom
 		if tc.c.local[pkg] {
 			tc.diags.reportCode(e.pos, "E0103", "raw requires a Go call")
@@ -729,6 +733,7 @@ func (tc *typeChecker) rawDestructure(s *statement, scope *typedScope) {
 		}
 		name = receiver.String() + "." + e.atom
 	}
+	call := tc.resolveCall(e, kind)
 	if fn == nil || !endsInError(fn.Results()) || fn.Results().Len() != len(s.names) {
 		tc.diags.reportCode(e.pos, "E0103", "raw requires matching Go results ending in error")
 		if e.args != nil {
@@ -753,6 +758,7 @@ func (tc *typeChecker) rawDestructure(s *statement, scope *typedScope) {
 		}
 		fn = inst
 	}
+	call.goSig = fn
 	tc.checkGoArgsWith(e, scope, fn, name, false, prechecked)
 	results := fn.Results()
 	last := len(s.names) - 1
@@ -1133,6 +1139,7 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 		return b.typ
 	}
 	if f := tc.c.syms.lookupFunction(atom); f != nil {
+		e.target = f
 		return tc.functionValueType(f)
 	}
 	tc.diags.reportCode(e.pos, "E0102", "unknown value %s", atom)
@@ -1851,6 +1858,7 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 		if b, ok := scope.lookup(e.atom); ok {
 			if params, result, ok := b.typ.Func(); ok {
 				tc.c.use(e.atom, LocalSymbol, e.localDecl, e.atomPos, false, false)
+				tc.resolveCall(e, callFunctionValue)
 				return tc.callFunctionValue(e, scope, params, result)
 			}
 		}
@@ -1870,6 +1878,7 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 		}
 		if p := tc.c.packages[pkg]; p != nil {
 			if obj, ok := p.Scope().Lookup(e.atom).(*types.Func); ok && obj.Exported() {
+				tc.resolveCall(e, callGoFunc)
 				return tc.callGoSignature(e, scope, obj.Type().(*types.Signature), pkg+"."+e.atom)
 			}
 		}
@@ -1902,6 +1911,7 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 }
 
 func (tc *typeChecker) callFunctionValue(e *expr, scope *typedScope, params []Type, result Type) Type {
+	tc.resolveCall(e, callFunctionValue)
 	if len(e.types) > 0 {
 		tc.diags.reportCode(e.pos, "E0103", "not a generic function")
 	}
@@ -1913,6 +1923,7 @@ func (tc *typeChecker) callFunctionValue(e *expr, scope *typedScope, params []Ty
 			tc.expr(a, scope, Type{})
 			continue
 		}
+		tc.planCallArg(e, i, params[i], argValue)
 		actual := tc.expr(a, scope, params[i])
 		if isVoidType(actual) {
 			tc.diags.reportCode(a.pos, "E0103", "expression has no value")
@@ -1932,6 +1943,7 @@ func (tc *typeChecker) callGofaFree(e *expr, scope *typedScope, f *function) Typ
 		tc.c.use(e.atom, FunctionSymbol, f.namePos, pos, f.public, false)
 	}
 	e.target = f
+	tc.resolveCall(e, callGofaFree)
 	if f.owner == "" && len(f.generic) > 0 {
 		return tc.callGeneric(e, scope, f)
 	}
@@ -1953,6 +1965,11 @@ func (tc *typeChecker) checkFixedArgs(e *expr, scope *typedScope, params []param
 			continue
 		}
 		p := params[i]
+		mode := argValue
+		if a.mutable {
+			mode = argPointer
+		}
+		tc.planCallArg(e, i, p.typ, mode)
 		if p.mutable != a.mutable {
 			tc.diags.reportCode(a.pos, "E0103", "mut argument must match mut parameter")
 		}
@@ -2042,6 +2059,16 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 			}
 		}
 	}
+	for i, a := range e.args {
+		if i >= len(f.params) {
+			continue
+		}
+		mode := argValue
+		if a.mutable {
+			mode = argPointer
+		}
+		tc.planCallArg(e, i, b.apply(f.params[i].typ), mode)
+	}
 	for _, p := range f.params {
 		tc.validateTypeSeen(b.apply(p.typ), e.pos, validated)
 	}
@@ -2053,6 +2080,18 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 
 func (tc *typeChecker) finishCall(e *expr, scope *typedScope, result Type, throws bool, name string) Type {
 	noResult := result.IsZero() || isVoidType(result)
+	if e.call == nil {
+		e.call = &callResolution{}
+	}
+	if len(e.call.args) != len(e.args) {
+		e.call.args = make([]callArg, len(e.args))
+	}
+	e.call.throws = throws
+	if noResult {
+		e.call.result = Type{}
+	} else {
+		e.call.result = result
+	}
 	if e.async {
 		if throws || !noResult {
 			tc.diags.reportCode(e.pos, "E0103", "go requires a non-throwing function without results")
@@ -2120,6 +2159,10 @@ func (tc *typeChecker) callGoSignature(e *expr, scope *typedScope, fn *types.Sig
 	} else if len(e.types) > 0 {
 		tc.diags.reportCode(e.pos, "E0103", "not a generic function")
 	}
+	if e.call == nil {
+		e.call = &callResolution{}
+	}
+	e.call.goSig = fn
 	tc.checkGoArgsWith(e, scope, fn, name, true, prechecked)
 	res := fn.Results()
 	throws := endsInError(res)
@@ -2204,6 +2247,7 @@ func (tc *typeChecker) checkGoArgsWith(e *expr, scope *typedScope, fn *types.Sig
 			continue
 		}
 		if a.mutable {
+			tc.planCallArg(e, i, Type{}, argPointer)
 			tc.requireMutable(a, scope)
 			actual, ok := prechecked[i]
 			if !ok {
@@ -2221,19 +2265,26 @@ func (tc *typeChecker) checkGoArgsWith(e *expr, scope *typedScope, fn *types.Sig
 			continue
 		}
 		if allowNil && isNilExpr(a) {
-			if goNilableType(targetGo) || tc.c.isLocalOptionNamed(targetGo) {
+			if goNilableType(targetGo) {
+				tc.planCallArg(e, i, Type{}, argNil)
+				continue
+			}
+			if tc.c.isLocalOptionNamed(targetGo) {
+				tc.planCallArg(e, i, tc.c.convertGoType(targetGo), argValue)
 				continue
 			}
 			tc.diags.reportCode(a.pos, "E0103", "cannot use nil as %s in argument to %s", tc.c.convertGoType(targetGo), name)
 			continue
 		}
 		if isEmptyInterfaceType(targetGo) {
+			tc.planCallArg(e, i, Type{}, argValue)
 			if _, ok := prechecked[i]; !ok {
 				tc.expr(a, scope, Type{})
 			}
 			continue
 		}
 		expected := tc.c.convertGoType(targetGo)
+		tc.planCallArg(e, i, expected, argValue)
 		actual, ok := prechecked[i]
 		if !ok {
 			actual = tc.expr(a, scope, expected)
@@ -2273,6 +2324,7 @@ func (tc *typeChecker) goAssignableToTarget(actual Type, targetGo types.Type) bo
 }
 
 func (tc *typeChecker) channelCall(e *expr, scope *typedScope) Type {
+	call := tc.resolveCall(e, callChannel)
 	if len(e.types) != 1 || len(e.args) > 1 || e.attempt || e.async || e.deferred {
 		tc.diags.reportCode(e.pos, "E0103", "expected channel<T>(capacity)")
 		for _, a := range e.args {
@@ -2286,13 +2338,17 @@ func (tc *typeChecker) channelCall(e *expr, scope *typedScope) Type {
 		tc.validateTypeSeen(e.types[0], e.pos, map[string]bool{})
 	}
 	if len(e.args) == 1 {
+		tc.planCallArg(e, 0, typeBasic("int"), argValue)
 		actual := tc.expr(e.args[0], scope, typeBasic("int"))
 		tc.require(e.args[0], actual, typeBasic("int"), " in channel capacity")
 	}
-	return typeChan(chanBoth, e.types[0])
+	call.result = typeChan(chanBoth, e.types[0])
+	call.throws = false
+	return call.result
 }
 
 func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
+	tc.resolveCall(e, callBuiltin)
 	switch e.atom {
 	case "channel":
 		return tc.channelCall(e, scope)
@@ -2480,6 +2536,7 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 		if tc.c.local[pkg] {
 			full := pkg + "." + e.atom
 			if f := tc.c.syms.lookupFunction(full); f != nil {
+				e.target = f
 				return tc.functionValueType(f)
 			}
 			if tc.c.syms.lookupRecord(full) != nil || tc.c.syms.lookupEnum(full) != nil {
@@ -2558,6 +2615,8 @@ func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
 		owner = rec.name
 	}
 	if f := tc.c.syms.lookupFunction(owner + "." + e.atom); f != nil {
+		e.target = f
+		tc.resolveCall(e, callGofaMethod)
 		if len(e.types) > 0 {
 			tc.diags.reportCode(e.pos, "E0103", "not a generic function")
 		}
@@ -2582,9 +2641,16 @@ func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
 		return tc.finishCall(e, scope, result, f.throws, f.name)
 	}
 	if fn := tc.c.method(receiver, e.atom); fn != nil {
+		tc.resolveCall(e, callGoMethod)
 		return tc.callGoSignature(e, scope, fn, receiver.String()+"."+e.atom)
 	}
 	if result, ok := tc.collectionCall(e, scope, receiver); ok {
+		call := tc.resolveCall(e, callCollection)
+		if !isVoidType(result) {
+			call.result = result
+		}
+		call.throws = false
+		tc.planCollectionArgs(e, receiver)
 		return result
 	}
 	tc.diags.reportCode(e.pos, "E0103", "unknown method %s on %s", e.atom, receiver)
@@ -2642,6 +2708,22 @@ func (tc *typeChecker) callbackLambda(e *expr, elem Type, scope *typedScope, wan
 		}
 	}
 	return actual
+}
+
+func (tc *typeChecker) planCollectionArgs(e *expr, receiver Type) {
+	if len(e.args) == 0 {
+		return
+	}
+	elem, _ := receiver.ListElem()
+	key, _, _ := receiver.MapKeyVal()
+	switch e.atom {
+	case "remove":
+		tc.planCallArg(e, 0, key, argValue)
+	case "push":
+		tc.planCallArg(e, 0, elem, argValue)
+	case "get", "take":
+		tc.planCallArg(e, 0, typeBasic("int"), argValue)
+	}
 }
 
 func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type) (Type, bool) {

@@ -243,21 +243,8 @@ func (g *lowerer) lambda(e *expr, elem Type) value {
 	return value{fn, result.typ}
 }
 func (g *lowerer) collection(v value, e *expr, statement bool) value {
-	if e.attempt || e.safe {
-		fail(e.pos, "invalid collection call")
-	}
-	arity := 1
-	if e.atom == "len" || e.atom == "clone" {
-		arity = 0
-	}
-	if len(e.args) != arity {
-		fail(e.pos, "invalid arguments for %s", e.atom)
-	}
 	elem, list := v.typ.ListElem()
 	_, _, isMap := v.typ.MapKeyVal()
-	if !list && !isMap && !v.typ.IsString() {
-		fail(e.pos, "unknown method %s on %s", e.atom, v.typ.String())
-	}
 	var code irExpr
 	typ := v.typ
 	switch {
@@ -265,13 +252,9 @@ func (g *lowerer) collection(v value, e *expr, statement bool) value {
 		code = irCallNamed("len", v.code)
 		typ = typeBasic("int")
 	case isMap && e.atom == "remove":
-		g.requireMutable(e.base)
-		if !statement {
-			fail(e.pos, "remove has no value")
-		}
 		o := operands{g: g}
 		o.add(v.code)
-		o.add(g.eval(e.args[0]).code)
+		o.add(g.callArgValue(e, 0).code)
 		g.emit(irExprStmt{irCallNamed("delete", o.values...)})
 		return value{}
 	case isMap && e.atom == "clone":
@@ -282,17 +265,13 @@ func (g *lowerer) collection(v value, e *expr, statement bool) value {
 	default:
 		switch e.atom {
 		case "push":
-			g.requireMutable(e.base)
 			if g.iterating[renderIRExpr(v.code)] {
 				fail(e.pos, "cannot push during mutable iteration")
-			}
-			if !statement {
-				fail(e.pos, "push has no value")
 			}
 			o := operands{g: g}
 			target := o.destination(v.code)
 			o.add(v.code)
-			o.add(g.expected(e.args[0], elem).code)
+			o.add(g.callArgValue(e, 0).code)
 			g.emit(irOne("=", target(), irCallNamed("append", o.values[len(o.values)-2:]...)))
 			return value{}
 		case "clone":
@@ -305,11 +284,8 @@ func (g *lowerer) collection(v value, e *expr, statement bool) value {
 			g.helpers[e.atom] = true
 			o := operands{g: g}
 			o.add(v.code)
-			o.add(g.eval(e.args[0]).code)
+			o.add(g.callArgValue(e, 0).code)
 			if e.atom == "get" {
-				if _, nested := elem.OptionalElem(); nested {
-					fail(e.pos, "nested optional value")
-				}
 				g.helpers["option"] = true
 				typ = typeOptional(elem)
 				code = irCallNamed("__gofaGet", o.values...)
