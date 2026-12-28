@@ -301,18 +301,31 @@ func workPath(p string) string {
 	return p
 }
 
-func mirrorWorkspaceLink(link, target string) error {
+func mirrorWorkspaceLink(root, link, target string) error {
+	// A previous replacement may already be a link at a parent path.
+	// Walk from the private root down, never creating directories through it.
+	rel, err := filepath.Rel(root, link)
+	if err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("invalid workspace path %s", link)
+	}
+	parent := root
+	for _, part := range strings.Split(filepath.Dir(rel), string(filepath.Separator)) {
+		parent = filepath.Join(parent, part)
+		if err := os.Mkdir(parent, 0755); err != nil && !os.IsExist(err) {
+			return err
+		}
+		if info, err := os.Lstat(parent); err != nil || !info.IsDir() {
+			return fmt.Errorf("workspace path conflicts with %s", parent)
+		}
+	}
 	if existing, err := os.Lstat(link); err == nil {
 		if existing.Mode()&os.ModeSymlink != 0 {
-			if resolved, readErr := os.Readlink(link); readErr == nil && samePath(filepath.Join(filepath.Dir(link), resolved), target) {
+			if resolved, readErr := os.Readlink(link); readErr == nil && resolved == target {
 				return nil
 			}
 		}
 		return fmt.Errorf("cannot mirror workspace path %s: destination already exists", link)
 	} else if !os.IsNotExist(err) {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
 		return err
 	}
 	return os.Symlink(target, link)
@@ -345,7 +358,7 @@ func writeTempWorkspace(dir string, ws *workspaceInfo, currentRoot string, prese
 				if preserveRelative && isSimpleRelativeWorkPath(rep.NewPath) {
 					rel := path.Clean(strings.ReplaceAll(rep.NewPath, `\`, "/"))
 					link := filepath.Join(dir, filepath.FromSlash(rel))
-					if err := mirrorWorkspaceLink(link, target); err != nil {
+					if err := mirrorWorkspaceLink(dir, link, target); err != nil {
 						return err
 					}
 					newPath = rep.NewPath
@@ -361,7 +374,15 @@ func writeTempWorkspace(dir string, ws *workspaceInfo, currentRoot string, prese
 		}
 		b.WriteString(")\n")
 	}
-	return os.WriteFile(filepath.Join(dir, "go.work"), []byte(b.String()), 0600)
+	f, err := os.OpenFile(filepath.Join(dir, "go.work"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(b.String()); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func copyTree(src, dst string) error {

@@ -409,10 +409,12 @@ func (g *lowerer) rawResults(s statement) {
 		name += g.renderGoTypeArgs(e.goInst.typeArgs)
 		callee = irName{name}
 	}
-	var args []irExpr
+	o := operands{g: g}
+	o.add(callee)
 	for _, a := range e.args {
-		args = append(args, g.eval(a).code)
+		o.add(g.eval(a).code)
 	}
+	callee, args := o.values[0], o.values[1:]
 	names := slices.Clone(s.names)
 	last := len(names) - 1
 	tmp := g.temp()

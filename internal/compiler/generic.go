@@ -50,7 +50,7 @@ func (g *lowerer) genericArgs(e *expr, f *function, sig *signature) []irExpr {
 			bind[t.name] = Type{}
 		}
 	}
-	var args []irExpr
+	o := operands{g: g}
 	for i, a := range e.args {
 		p := f.params[i]
 		if p.mutable != a.mutable {
@@ -69,7 +69,7 @@ func (g *lowerer) genericArgs(e *expr, f *function, sig *signature) []irExpr {
 			g.requireMutable(a)
 			v.code = irUnary{op: "&", x: v.code}
 		}
-		args = append(args, v.code)
+		o.add(v.code)
 	}
 	var concrete []string
 	for _, t := range f.generic {
@@ -88,7 +88,7 @@ func (g *lowerer) genericArgs(e *expr, f *function, sig *signature) []irExpr {
 			fail(e.pos, "nested optional result")
 		}
 	}
-	return args
+	return o.values
 }
 
 func (b bindings) infer(pattern, actual Type) {

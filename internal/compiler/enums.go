@@ -99,16 +99,16 @@ func (g *lowerer) enumValue(e *expr, d *enumeration) value {
 	if e.attempt {
 		fail(e.pos, "enum construction does not throw")
 	}
+	o := operands{g: g}
+	for i, a := range e.args {
+		o.add(g.expected(a, v.fields[i].typ).code)
+	}
 	if pkg := enumPackage(d); pkg != "" {
-		var args []irExpr
-		for i, a := range e.args {
-			args = append(args, g.expected(a, v.fields[i].typ).code)
-		}
-		return value{irCallNamed(pkg+"."+enumConstructorName(d, v), args...), typeNamed(d.name, nil)}
+		return value{irCallNamed(pkg+"."+enumConstructorName(d, v), o.values...), typeNamed(d.name, nil)}
 	}
 	fields := []irField{{key: "tag", value: irLit{strconv.Itoa(v.tag)}}}
-	for i, a := range e.args {
-		fields = append(fields, irField{key: v.slot(i), value: g.expected(a, v.fields[i].typ).code})
+	for i, arg := range o.values {
+		fields = append(fields, irField{key: v.slot(i), value: arg})
 	}
 	return value{irComposite{typ: d.name, fields: fields}, typeNamed(d.name, nil)}
 }

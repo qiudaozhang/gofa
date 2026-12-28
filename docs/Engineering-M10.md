@@ -81,3 +81,5 @@ node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 
 - [文档中心](README.md) · [架构说明](Architecture.md) · [根 README](../README.md)
 - 里程碑：[M5](Engineering-M5.md) · [M6](Engineering-M6.md) · [M7](Engineering-M7.md) · [M8](Engineering-M8.md) · [M9](Engineering-M9.md)
+
+后续阶段见 [M11 编译正确性与文件安全](Engineering-M11.md)，其中更新了临时工作区写入顺序和构建缓存算法。

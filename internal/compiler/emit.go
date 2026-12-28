@@ -116,6 +116,13 @@ func Compile(file string, r io.Reader) (out []byte, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if !strings.HasSuffix(file, "_test.gofa") {
+		for _, f := range prog.funcs {
+			if f.test != "" {
+				return nil, fmt.Errorf("%s: tests belong in _test.gofa files", file)
+			}
+		}
+	}
 	if prog.name == "" {
 		prog.name = "main"
 	}

@@ -73,6 +73,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 - 工作区模式只在工作区根检测 `vendor/modules.txt`；普通模块模式在模块根检测；
 - `go list`、临时模块构建与测试显式使用 `-mod=readonly`（或 `-mod=vendor`）和对应的 `GOWORK`，不受外部 `GOFLAGS=-mod=mod` 干扰；
 - 临时模块在工作区模式生成 `go.work`（当前模块为 `.`，其他 `use` 模块使用绝对路径，保留 `replace`），在 vendor 模式链接或复制原始 vendor，并保持 `go.mod` 与 `vendor/modules.txt` 的 replace 路径一致；
+- `Project.Write` 要求空的私有目录，先写生成源码再建立依赖链接。路径冲突直接失败。测试模式先用独立的本地包表检查生产依赖图，再加入测试文件。详见 [M11](Engineering-M11.md)。
 - `import gofa` 仍以当前模块根为边界，不跨工作区模块搜索 Gofa 包。
 
 包模型：
@@ -119,6 +120,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | 路径 | 职责 |
 |---|---|
 | `internal/compiler/lower.go` | lowering 入口：语句/表达式求值、作用域、`??`/`?.`、`try/catch/throw`、循环/条件控制流、代码生成上下文 |
+| `internal/compiler/order.go` | 在后续操作数产生语句前保存尚未读取的值，保留无类型常量和短路边界 |
 | `internal/compiler/ir.go` | 结构化 IR 节点（表达式、语句、`//line` 标记）与 Go 后端渲染器 |
 | `internal/compiler/emit.go` | 生成函数骨架、声明、`//line`、最终校验与格式化 |
 | `internal/compiler/data.go` | 字面量、记录构造、可选值构造/解构、预期类型转换、import 与辅助函数注入 |
@@ -150,9 +152,9 @@ lowering 负责的语义展开：
 缓存层次：
 
 1. **Go 导出缓存**：`resolver.exports` 缓存 `go list` 结果与导出文件路径，一次加载供整个编译和请求复用；保存文件/变更通知时清空 Checker。
-2. **本地包结果缓存**：键包含包路径、文件内容/overlay、`go.mod`/`go.sum`、活动 `go.work`、`vendor/modules.txt` 指纹、测试模式与依赖递归指纹；命中时直接复用 `compiledPackage`（源码、`typesPkg`、公开符号、枚举/接口/结构体元数据、hover `typeInfo`、测试源码）。
+2. **本地包结果缓存**：键包含包路径、文件内容/overlay、`go.mod`/`go.sum`、活动 `go.work`、`vendor/modules.txt` 指纹、实际纳入的测试文件与依赖递归指纹；命中时直接复用 `compiledPackage`（源码、`typesPkg`、公开符号、枚举/接口/结构体元数据、hover `typeInfo`、测试源码）。
 3. **失败诊断缓存**：解析失败按已读取前缀指纹缓存；声明/类型/控制流/生成/最终 Go 校验失败按完整包指纹缓存，内容变化后自然失效。
-4. **构建二进制缓存**：`cmd/gofa/cache.go` 以生成模块全部文件、模块清单、本地 `replace` 目录树、工作区使用模块与工作区本地 replace 目标、vendor 内容、`GOVERSION`/`GOOS`/`GOARCH`/`CGO_ENABLED`/`GOFLAGS` 计算 SHA-256，原子写缓存；`GOFA_CACHE_DIR` 可隔离/覆盖缓存目录。
+4. **构建二进制缓存**：`cmd/gofa/cache.go` 以生成模块全部文件、模块清单、构建目标、`go list -deps` 选中的非标准库源码及嵌入文件、模块版本、工具链和目标环境计算 SHA-256，原子写缓存；`GOFA_CACHE_DIR` 可隔离/覆盖缓存目录。
 
 ### 语言服务器与 VS Code
 

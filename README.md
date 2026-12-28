@@ -2,7 +2,7 @@
 
 Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清晰 Go 互操作**的实验性静态语言。Gofa 源码经过独立解析、语义检查、lowering/IR 与 Go 后端渲染后生成可读的 Go 代码，由 Go 工具链构建、测试和运行。
 
-当前实现覆盖 M1 至 M10：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链，以及 Go 工作区（`go.work`）与 `vendor` 构建环境。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
+当前实现覆盖 M1 至 M11：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链，以及 Go 工作区（`go.work`）与 `vendor` 构建环境。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
 
 ## 目的
 
@@ -152,8 +152,8 @@ Gofa 编译器是分层管线，I/O、语义检查、lowering 与 Go 后端相�
 - **诊断优先于生成**：解析、名称解析、类型检查和控制流检查尽量在 Gofa 源码层报告问题；生成 Go 后仍做一次 `go/types` 校验作为最终兜底。
 - **独立 IR**：lowering 负责错误传播、可选值、短路、模式匹配和循环等语义展开；Go 后端只渲染结构化 IR，不重新推导 Gofa 语义。
 - **合成 Go 类型视图**：为本地结构体、枚举、接口和 `__gofaOption[T]` 建立与生成 Go 布局一致的 `go/types` 视图，用于 Go 泛型与约束检查，不产生两套运行时表示。
-- **包级增量缓存**：LSP 检查器按包文件内容/overlay、本地依赖递归指纹、`go.mod`/`go.sum`、模块名和测试模式缓存成功与失败结果；hover 类型和补全复用同一缓存。
-- **磁盘构建缓存**：`gofa build`/`run` 按生成模块内容、模块清单、本地 `replace` 树、Go 版本与目标环境生成缓存键，原子存取二进制，可用 `GOFA_CACHE_DIR` 覆盖缓存目录。
+- **包级增量缓存**：LSP 检查器按包文件内容/overlay、本地依赖递归指纹、`go.mod`/`go.sum`、模块名和实际纳入的测试文件缓存成功与失败结果；hover 类型和补全复用同一缓存。
+- **磁盘构建缓存**：`gofa build`/`run` 按生成模块内容、模块清单、Go 实际选中的依赖文件、Go 版本与目标环境生成缓存键，原子存取二进制，可用 `GOFA_CACHE_DIR` 覆盖缓存目录。
 
 详细架构、模块职责和扩展点见 [架构说明](docs/Architecture.md)。
 
@@ -180,13 +180,16 @@ go build -o bin/gofa ./cmd/gofa
 
 | 命令 | 作用 |
 |---|---|
-| `gofa check [--tests] <路径...>` | 解析并检查源码/包，不执行程序；`--tests` 包含 `_test.gofa` |
-| `gofa fmt [--check] <路径...>` | 格式化源码；`--check` 只检查差异；支持 `-` 标准输入 |
+| `gofa check [--tests] <路径...>` | 解析并检查源码/包，不执行程序。目录模式下 `--tests` 先检查生产代码，再加入 `_test.gofa` |
+| `gofa fmt [--check] <路径...>` | 逐文件原子替换并保留权限。`--check` 只检查差异，支持 `-` 标准输入 |
 | `gofa emit <路径>` | 输出单个包的格式化 Go 源码 |
-| `gofa build [-o 输出] <路径>` | 生成 Go 模块并构建二进制；默认拒绝覆盖已有输出 |
-| `gofa run <路径>` | 构建并运行，保留调用者工作目录 |
+| `gofa build [--no-cache] [-o 输出] <路径>` | 生成 Go 模块并构建二进制；默认拒绝覆盖已有输出 |
+| `gofa run [--no-cache] <路径>` | 构建并运行，保留调用者工作目录 |
 | `gofa test [--race] <路径...>` | 编译并运行 `_test.gofa` 中的 `test`/`assert`，在原始源码目录执行 |
+| `gofa cache clean` | 清理当前 Gofa 二进制缓存，保留 Go 工具链缓存 |
 | `gofa lsp` | 通过标准输入输出提供语言服务器 |
+
+排查构建差异时可用 `--no-cache` 跳过 Gofa 二进制缓存的读写。Go 自身的构建缓存仍然生效。具体行为及边界见 [M11 工程记录](docs/Engineering-M11.md)。
 
 任务清单示例：
 
@@ -213,7 +216,7 @@ cd examples/issueboard
 
 ## Go 互操作与工具链能力
 
-- **模块与导入**：`import "github.com/..."` 引用外部 Go 包；`import gofa "相对路径"` 引用项目内 Gofa 包；支持 `as` 别名和 `_` 空白导入。自动发现当前模块所属的 `go.work`，支持 `GOWORK=off`/显式工作区路径、工作区 `replace`、模块级与工作区级 `vendor`；LSP 清单与构建缓存会随 `go.work`、`vendor/modules.txt`、工作区模块和 vendored 源码变化而失效。
+- **模块与导入**：`import "github.com/..."` 引用外部 Go 包；`import gofa "相对路径"` 引用项目内 Gofa 包；支持 `as` 别名和 `_` 空白导入。自动发现当前模块所属的 `go.work`，支持 `GOWORK=off`/显式工作区路径、工作区 `replace`、模块级与工作区级 `vendor`；LSP 监测模块清单、`go.work` 和 `vendor/modules.txt`。外部 Go 源码变化后可保存 Gofa 文件刷新诊断。二进制缓存跟踪实际参与构建的工作区、replace 和 vendor 源码。
 - **Go 泛型**：支持 Go 泛型函数/类型的显式类型实参、实参推导和返回值使用；本地 Gofa 类型、泛型实例和可选类型可作为 Go 泛型类型实参。
 - **接口与回调**：本地结构体方法可实现 Go 接口约束；函数值/Lambda 可适配单方法 Go 接口；`http.HandlerFunc` 路径保留空值保护。
 - **raw 与解构**：可保留 Go 多返回值中的有效数据与末位 `error`，并进行元组解构。
@@ -232,6 +235,7 @@ cd examples/issueboard
   - [M8 可选泛型实参、回调推导与失败缓存](docs/Engineering-M8.md)
   - [M9 单方法 Go 接口回调适配](docs/Engineering-M9.md)
   - [M10 Go 工作区、vendor 与模块环境](docs/Engineering-M10.md)
+  - [M11 编译正确性与文件安全](docs/Engineering-M11.md)
 - [VS Code 扩展](editors/vscode/README.md)
 
 ## 实现状态与当前边界
@@ -254,6 +258,7 @@ cd examples/issueboard
 go build -o bin/gofa ./cmd/gofa
 go vet ./...
 go test -race -count=1 ./...
+./bin/gofa check ./...
 ./bin/gofa check --tests ./...
 ./bin/gofa fmt --check ./...
 (cd examples/api && ../../bin/gofa test -race ./...)

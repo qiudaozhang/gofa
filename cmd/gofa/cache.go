@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,14 +9,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync/atomic"
 )
 
-const buildCacheVersion = "gofa-build-cache-v1"
+const buildCacheVersion = "gofa-build-cache-v2"
 
 var (
 	binaryCacheHits   atomic.Int64
@@ -42,16 +42,20 @@ func cachedBinaryPath(key string) string {
 }
 
 // binaryCacheKey identifies a compiled binary by the generated module
-// contents, module manifests, local replacement trees, Go toolchain version
+// contents, module manifests, selected dependency files, Go toolchain version
 // and target environment. The random temporary build directory is not part of
 // the key.
-func binaryCacheKey(projectRoot, tmp string) (string, error) {
+func binaryCacheKey(tmp, target string) (string, error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00", buildCacheVersion)
-	if out, err := exec.Command("go", "env", "GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOFLAGS").Output(); err == nil {
-		h.Write(out)
+	env := goCommand(tmp, "env", "GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOFLAGS",
+		"GOEXPERIMENT", "GOAMD64", "GOARM", "GOARM64", "GO386", "GOMIPS", "GOMIPS64",
+		"GOPPC64", "GORISCV64", "GOWASM", "CGO_CFLAGS", "CGO_LDFLAGS", "CC", "CXX")
+	out, err := env.Output()
+	if err != nil {
+		return "", err
 	}
-	h.Write([]byte{0})
+	fmt.Fprintf(h, "%s\x00%s\x00", target, out)
 	var files []string
 	if err := filepath.WalkDir(tmp, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -85,10 +89,7 @@ func binaryCacheKey(projectRoot, tmp string) (string, error) {
 		h.Write(data)
 		h.Write([]byte{0})
 	}
-	if projectRoot != "" {
-		hashLocalReplacements(h, projectRoot)
-	}
-	if err := hashBuildInputs(h, tmp); err != nil {
+	if err := hashBuildInputs(h, tmp, target); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -118,183 +119,60 @@ func withEnv(env []string, updates ...string) []string {
 	return append(out, updates...)
 }
 
-func hashTree(h io.Writer, label, root string) error {
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
-		root = resolved
+// Let the Go tool resolve workspace modules, transitive local replacements,
+// build tags and vendor selection exactly as it will for the build. Hash the
+// selected files, including embeds, rather than walking unrelated directories.
+func hashBuildInputs(h io.Writer, tmp, target string) error {
+	const fields = "Standard,ImportPath,Dir,Module,GoFiles,CgoFiles,CFiles,CXXFiles,MFiles," +
+		"HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles"
+	cmd := goCommand(tmp, "list", "-deps", "-json="+fields, target)
+	out, err := cmd.Output()
+	if err != nil {
+		return err
 	}
-	var files []string
-	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if path != root && (d.Name() == ".git" || d.Name() == "vendor" || d.Name() == "node_modules") {
-				return filepath.SkipDir
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var pkg struct {
+			Standard                                       bool
+			ImportPath, Dir                                string
+			GoFiles, CgoFiles, CFiles, CXXFiles            []string
+			MFiles, HFiles, FFiles, SFiles                 []string
+			SwigFiles, SwigCXXFiles, SysoFiles, EmbedFiles []string
+
+			Module *struct {
+				Path, Version, GoVersion, Sum string
+				Replace                       *struct{ Path, Version, GoVersion, Sum string }
 			}
+		}
+		if err := dec.Decode(&pkg); err == io.EOF {
 			return nil
-		}
-		if d.Type().IsRegular() {
-			files = append(files, path)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	sort.Strings(files)
-	fmt.Fprintf(h, "%s\x00", label)
-	for _, path := range files {
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
+		} else if err != nil {
 			return err
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(h, "%s\x00", filepath.ToSlash(rel))
-		if _, err = h.Write(data); err != nil {
-			return err
-		}
-		if _, err = h.Write([]byte{0}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func hashBuildInputs(h io.Writer, tmp string) error {
-	vendorPath := filepath.Join(tmp, "vendor")
-	if info, err := os.Lstat(vendorPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		resolved, err := filepath.EvalSymlinks(vendorPath)
-		if err != nil {
-			return err
-		}
-		if err = hashTree(h, "vendor", resolved); err != nil {
-			return err
-		}
-	}
-	workPath := filepath.Join(tmp, "go.work")
-	if _, err := os.Stat(workPath); err != nil {
-		return nil
-	}
-	cmd := exec.Command("go", "work", "edit", "-json")
-	cmd.Dir = tmp
-	cmd.Env = withEnv(os.Environ(), "GOWORK="+resolvePath(workPath), "GOFLAGS=")
-	raw, err := cmd.Output()
-	if err != nil {
-		return err
-	}
-	var meta struct {
-		Use []struct {
-			DiskPath string
-		}
-		Replace []struct {
-			Old, New struct {
-				Path, Version string
-			}
-		}
-	}
-	if err = json.Unmarshal(raw, &meta); err != nil {
-		return err
-	}
-	tmpClean := filepath.Clean(tmp)
-	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
-		tmpClean = resolved
-	}
-	for i, use := range meta.Use {
-		dir := use.DiskPath
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(tmp, filepath.FromSlash(dir))
-		}
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			dir = resolved
-		}
-		if filepath.Clean(dir) == tmpClean {
+		if pkg.Standard {
 			continue
 		}
-		if err := hashTree(h, fmt.Sprintf("workspace-use:%d", i), dir); err != nil {
+		if pkg.Dir == "" {
+			return fmt.Errorf("missing source directory for %s", pkg.ImportPath)
+		}
+		fmt.Fprintf(h, "package\x00%s\x00", pkg.ImportPath)
+		if err := json.NewEncoder(h).Encode(pkg.Module); err != nil {
 			return err
 		}
-	}
-	for i, rep := range meta.Replace {
-		p := rep.New.Path
-		if rep.New.Version != "" || !(p == "." || strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../") || filepath.IsAbs(p)) {
-			continue
-		}
-		dir := p
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(tmp, filepath.FromSlash(dir))
-		}
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			dir = resolved
-		}
-		if filepath.Clean(dir) == tmpClean {
-			continue
-		}
-		if err := hashTree(h, fmt.Sprintf("workspace-replace:%d", i), dir); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func hashLocalReplacements(h io.Writer, root string) {
-	cmd := exec.Command("go", "mod", "edit", "-json")
-	cmd.Dir = root
-	cmd.Env = withEnv(os.Environ(), "GOWORK=off")
-	raw, err := cmd.Output()
-	if err != nil {
-		return
-	}
-	var meta struct {
-		Replace []struct {
-			Old, New struct {
-				Path, Version string
-			}
-		}
-	}
-	if json.Unmarshal(raw, &meta) != nil {
-		return
-	}
-	for _, rep := range meta.Replace {
-		if rep.New.Version != "" {
-			continue
-		}
-		dir := rep.New.Path
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(root, dir)
-		}
-		info, err := os.Stat(dir)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		var files []string
-		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if d.IsDir() {
-				if d.Name() == ".git" {
-					return filepath.SkipDir
+		for _, group := range [][]string{
+			pkg.GoFiles, pkg.CgoFiles, pkg.CFiles, pkg.CXXFiles, pkg.MFiles, pkg.HFiles,
+			pkg.FFiles, pkg.SFiles, pkg.SwigFiles, pkg.SwigCXXFiles, pkg.SysoFiles, pkg.EmbedFiles,
+		} {
+			for _, name := range group {
+				data, err := os.ReadFile(filepath.Join(pkg.Dir, name))
+				if err != nil {
+					return err
 				}
-				return nil
+				fmt.Fprintf(h, "%s\x00%d\x00", name, len(data))
+				if _, err := h.Write(data); err != nil {
+					return err
+				}
 			}
-			if d.Type().IsRegular() {
-				files = append(files, path)
-			}
-			return nil
-		})
-		sort.Strings(files)
-		fmt.Fprintf(h, "replace\x00%s@%s=%s\x00", rep.Old.Path, rep.Old.Version, rep.New.Path)
-		for _, path := range files {
-			rel, _ := filepath.Rel(dir, path)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				continue
-			}
-			fmt.Fprintf(h, "%s\x00", filepath.ToSlash(rel))
-			h.Write(data)
-			h.Write([]byte{0})
 		}
 	}
 }
@@ -340,6 +218,48 @@ func copyFileAtomic(src, dst string) error {
 	if err = os.Rename(tmp, dst); err != nil {
 		_ = os.Remove(tmp)
 		return err
+	}
+	return nil
+}
+
+// GOFA_CACHE_DIR can point at a shared directory. Only remove regular files
+// matching our shard/key layout, never a whole directory or a symlink.
+func cleanBinaryCache() error {
+	root := binaryCacheRoot()
+	if root == "" {
+		return nil
+	}
+	shards, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, shard := range shards {
+		if !shard.IsDir() || len(shard.Name()) != 2 {
+			continue
+		}
+		if _, err := hex.DecodeString(shard.Name()); err != nil {
+			continue
+		}
+		dir := filepath.Join(root, shard.Name())
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			key, ok := strings.CutSuffix(file.Name(), ".bin")
+			if !ok || !file.Type().IsRegular() || len(key) != 2*sha256.Size || !strings.HasPrefix(key, shard.Name()) {
+				continue
+			}
+			if _, err := hex.DecodeString(key); err != nil {
+				continue
+			}
+			if err := os.Remove(filepath.Join(dir, file.Name())); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
 	}
 	return nil
 }

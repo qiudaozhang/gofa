@@ -37,6 +37,7 @@ var helpers = []struct{ name, src string }{
 
 func (g *lowerer) literal(e *expr, typ Type) value {
 	var fields []irField
+	o := operands{g: g}
 	if e.kind == "list" {
 		var elem Type
 		if !typ.IsZero() {
@@ -51,10 +52,13 @@ func (g *lowerer) literal(e *expr, typ Type) value {
 			if elem.IsZero() {
 				elem = v.typ
 			}
-			fields = append(fields, irField{value: v.code})
+			o.add(v.code)
 		}
 		if elem.IsZero() {
 			fail(e.pos, "empty list needs a type")
+		}
+		for _, x := range o.values {
+			fields = append(fields, irField{value: x})
 		}
 		typ = typeList(elem)
 	} else {
@@ -68,14 +72,18 @@ func (g *lowerer) literal(e *expr, typ Type) value {
 		}
 		for i := 0; i < len(e.args); i += 2 {
 			k := g.expected(e.args[i], key)
+			o.add(k.code)
 			v := g.expected(e.args[i+1], val)
 			if key.IsZero() {
 				key, val = k.typ, v.typ
 			}
-			fields = append(fields, irField{key: renderIRExpr(k.code), value: v.code})
+			o.add(v.code)
 		}
 		if key.IsZero() {
 			fail(e.pos, "empty map needs a type")
+		}
+		for i := 0; i < len(o.values); i += 2 {
+			fields = append(fields, irField{key: renderIRExpr(o.values[i]), value: o.values[i+1]})
 		}
 		typ = typeMap(key, val)
 	}
@@ -86,8 +94,10 @@ func (g *lowerer) index(e *expr, write bool) value {
 	if t := g.lookupType(base.typ); t != nil {
 		base.typ = g.goType(t.Underlying())
 	}
-	idx := g.eval(e.index)
-	code := irIndex{x: base.code, index: idx.code}
+	o := operands{g: g}
+	o.add(base.code)
+	o.add(g.eval(e.index).code)
+	code := irIndex{x: o.values[0], index: o.values[1]}
 	if elem, ok := base.typ.ListElem(); ok {
 		return value{code, elem}
 	}
@@ -129,8 +139,11 @@ func (g *lowerer) assign(s statement) {
 	if g.iterating[renderIRExpr(to.code)] {
 		fail(s.pos, "cannot replace list during mutable iteration")
 	}
-	rhs := g.expected(s.value, to.typ)
-	g.emit(irSimple{lhs: []irExpr{to.code}, op: s.op, rhs: []irExpr{rhs.code}})
+	// Preserve the destination (including a map key) before lowering the RHS.
+	o := operands{g: g}
+	target := o.destination(to.code)
+	o.add(g.expected(s.value, to.typ).code)
+	g.emit(irOne(s.op, target(), o.values[len(o.values)-1]))
 }
 func (g *lowerer) loop(s statement) {
 	defer g.scope()()
@@ -256,7 +269,10 @@ func (g *lowerer) collection(v value, e *expr, statement bool) value {
 		if !statement {
 			fail(e.pos, "remove has no value")
 		}
-		g.emit(irExprStmt{irCallNamed("delete", v.code, g.eval(e.args[0]).code)})
+		o := operands{g: g}
+		o.add(v.code)
+		o.add(g.eval(e.args[0]).code)
+		g.emit(irExprStmt{irCallNamed("delete", o.values...)})
 		return value{}
 	case isMap && e.atom == "clone":
 		g.imports["maps"] = "__gofaMaps"
@@ -273,11 +289,11 @@ func (g *lowerer) collection(v value, e *expr, statement bool) value {
 			if !statement {
 				fail(e.pos, "push has no value")
 			}
-			g.emit(irSimple{
-				lhs: []irExpr{v.code},
-				op:  "=",
-				rhs: []irExpr{irCallNamed("append", v.code, g.expected(e.args[0], elem).code)},
-			})
+			o := operands{g: g}
+			target := o.destination(v.code)
+			o.add(v.code)
+			o.add(g.expected(e.args[0], elem).code)
+			g.emit(irOne("=", target(), irCallNamed("append", o.values[len(o.values)-2:]...)))
 			return value{}
 		case "clone":
 			code = irCallNamed("append", irComposite{typ: typ.String()}, v.code)
@@ -287,16 +303,18 @@ func (g *lowerer) collection(v value, e *expr, statement bool) value {
 			}
 		case "get", "take":
 			g.helpers[e.atom] = true
-			arg := g.eval(e.args[0])
+			o := operands{g: g}
+			o.add(v.code)
+			o.add(g.eval(e.args[0]).code)
 			if e.atom == "get" {
 				if _, nested := elem.OptionalElem(); nested {
 					fail(e.pos, "nested optional value")
 				}
 				g.helpers["option"] = true
 				typ = typeOptional(elem)
-				code = irCallNamed("__gofaGet", v.code, arg.code)
+				code = irCallNamed("__gofaGet", o.values...)
 			} else {
-				code = irCallNamed("__gofaTake", v.code, arg.code)
+				code = irCallNamed("__gofaTake", o.values...)
 			}
 		case "sortedBy", "filter", "map":
 			g.helpers[e.atom] = true

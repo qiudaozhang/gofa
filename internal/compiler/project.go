@@ -30,7 +30,7 @@ type resolver struct {
 	compiled     map[string]*compiledPackage
 	// cache keeps completed local Gofa packages across incremental checks.
 	// Keys include the package's own source bytes, overlay, dependency
-	// fingerprints, module manifest and test mode.
+	// fingerprints, module manifest and included test files.
 	cache map[string]*cacheEntry
 	types.Importer
 }
@@ -61,6 +61,7 @@ type Project struct {
 	cacheSeed            string
 	imp                  *resolver
 	tests                bool
+	production           *Project
 	probe                *probeState
 }
 
@@ -131,8 +132,32 @@ func (p *Project) Load(rel string) error {
 	if err != nil {
 		return err
 	}
+	if p.tests && p.probe == nil {
+		// Check production independently, including transitive local imports.
+		// Test-only packages have no production entry point to validate.
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".gofa") || strings.HasSuffix(entry.Name(), "_test.gofa") {
+				continue
+			}
+			if p.production == nil {
+				r := *p.imp
+				r.compiled = map[string]*compiledPackage{}
+				p.production = &Project{
+					Root: p.Root, Module: p.Module, Target: p.Target, Overlay: p.Overlay,
+					Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{},
+					fingerprints: map[string]string{}, imp: &r, cacheSeed: p.cacheSeed,
+				}
+			}
+			if err := p.production.Load(rel); err != nil {
+				return err
+			}
+			break
+		}
+	}
+	// File names and transitive fingerprints distinguish test builds. Packages
+	// with identical inputs can share their checked result across both passes.
 	h := sha256.New()
-	fmt.Fprintf(h, "gofa-package-cache-v1\x00%s\x00%s\x00%t\x00", p.cacheSeed, p.Module, p.tests)
+	fmt.Fprintf(h, "gofa-package-cache-v2\x00%s\x00%s\x00", p.cacheSeed, p.Module)
 	fmt.Fprintf(h, "%s\x00", rel)
 	all := program{interfaces: map[string][]*function{}, interfacePos: map[string]scanner.Position{}, publicInterfaces: map[string]bool{}}
 	files := 0
@@ -290,10 +315,26 @@ func (p *Project) Load(rel string) error {
 	return nil
 }
 func (p *Project) Write(dir string) error {
-	if err := p.writeModule(dir); err != nil {
+	// Only populate a fresh private directory. Create all generated files
+	// before linking dependencies so writes can never follow those links.
+	info, err := os.Lstat(dir)
+	if err != nil {
 		return err
 	}
+	if !info.IsDir() {
+		return fmt.Errorf("expected private module directory: %s", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 0 {
+		return fmt.Errorf("generated module directory must be empty: %s", dir)
+	}
 	for file, data := range p.Files {
+		if !filepath.IsLocal(file) || filepath.Clean(file) != file || filepath.Ext(file) != ".go" {
+			return fmt.Errorf("invalid generated file path %q", file)
+		}
 		path := filepath.Join(dir, file)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			return err
@@ -302,7 +343,7 @@ func (p *Project) Write(dir string) error {
 			return err
 		}
 	}
-	return nil
+	return p.writeModule(dir)
 }
 
 // IndependentCommands identifies a directory of standalone scripts only if

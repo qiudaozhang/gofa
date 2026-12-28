@@ -258,12 +258,14 @@ func (g *lowerer) eval(e *expr) value {
 		g.emit(irIf{cond: test, body: body})
 		return value{irIdent(t), typeBasic("bool")}
 	}
-	right := g.eval(e.right)
+	o := operands{g: g}
+	o.add(left.code)
+	o.add(g.eval(e.right).code)
 	typ := left.typ
 	if precedence[e.atom] == 3 {
 		typ = typeBasic("bool")
 	}
-	return value{irBinary{op: e.atom, x: left.code, y: right.code}, typ}
+	return value{irBinary{op: e.atom, x: o.values[0], y: o.values[1]}, typ}
 }
 
 func (g *lowerer) call(e *expr, statement, discard bool) value {
@@ -359,6 +361,11 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 		if len(e.types) > 0 && e.goInst == nil {
 			fail(e.pos, "not a generic function")
 		}
+		o := operands{g: g}
+		capture := e.base != nil && !g.isPackage(e) || e.base == nil && !g.vars[e.atom].IsZero()
+		if capture {
+			o.add(sig.callee)
+		}
 		for i, a := range e.args {
 			var p param
 			if f != nil && i < len(f.params) {
@@ -377,14 +384,18 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 			}
 			if a.mutable {
 				g.requireMutable(a)
-				args = append(args, irUnary{op: "&", x: g.eval(a).code})
+				o.add(irUnary{op: "&", x: g.eval(a).code})
 			} else {
 				if foreign && a.atom == "nil" && !p.typ.IsOptional() {
-					args = append(args, irLit{"nil"})
+					o.add(irLit{"nil"})
 				} else {
-					args = append(args, g.expected(a, p.typ).code)
+					o.add(g.expected(a, p.typ).code)
 				}
 			}
+		}
+		args = o.values
+		if capture {
+			sig.callee, args = args[0], args[1:]
 		}
 	}
 	if sig.callee == nil {

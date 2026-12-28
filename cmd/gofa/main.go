@@ -14,10 +14,13 @@ import (
 	"gofa/internal/lsp"
 )
 
+// Only a launched user program owns its exit status. Compiler subprocesses
+// may have captured stderr that still needs to be printed.
+type programExit struct{ *exec.ExitError }
+
 func main() {
 	if err := execute(os.Args[1:]); err != nil {
-		var e *exec.ExitError
-		if errors.As(err, &e) && e.ExitCode() > 0 {
+		if e, ok := err.(*programExit); ok && e.ExitCode() > 0 {
 			os.Exit(e.ExitCode())
 		}
 		fmt.Fprintln(os.Stderr, compiler.Explain(err))
@@ -25,17 +28,26 @@ func main() {
 	}
 }
 func execute(args []string) error {
-	usage := errors.New("usage: gofa <check|emit|run|build|test|fmt|lsp> [options] <file.gofa|directory|./...>")
+	usage := errors.New("usage: gofa <check|emit|run|build|test|fmt|lsp|cache> [options] <file.gofa|directory|./...>")
 	if len(args) == 0 {
 		return usage
 	}
 	action := args[0]
+	if action == "cache" {
+		if len(args) != 2 || args[1] != "clean" {
+			return errors.New("usage: gofa cache clean")
+		}
+		return cleanBinaryCache()
+	}
 	if action == "lsp" {
 		return lsp.Serve(os.Stdin, os.Stdout)
 	}
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
-	var race, check, tests bool
+	var race, check, tests, noCache bool
 	var output string
+	if action == "build" || action == "run" {
+		flags.BoolVar(&noCache, "no-cache", false, "bypass the Gofa binary cache")
+	}
 	switch action {
 	case "build":
 		flags.StringVar(&output, "o", "", "output path")
@@ -94,7 +106,6 @@ func execute(args []string) error {
 	defer os.RemoveAll(tmp)
 	name := strings.TrimSuffix(filepath.Base(input), ".gofa")
 	target := "."
-	projectRoot := ""
 	var code []byte
 	if strings.HasSuffix(input, ".gofa") {
 		if action == "test" {
@@ -109,14 +120,11 @@ func execute(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err = os.WriteFile(filepath.Join(tmp, "main.go"), code, 0600); err != nil {
-			return err
-		}
 		p, err := compiler.NewProject(filepath.Dir(input), false)
 		if err != nil {
 			return err
 		}
-		projectRoot = p.Root
+		p.Files["main.go"] = code
 		if err = p.Write(tmp); err != nil {
 			return err
 		}
@@ -198,7 +206,6 @@ func execute(args []string) error {
 		if action == "check" {
 			return nil
 		}
-		projectRoot = p.Root
 		if err = p.Write(tmp); err != nil {
 			return err
 		}
@@ -228,7 +235,15 @@ func execute(args []string) error {
 		_, err = os.Stdout.Write(code)
 		return err
 	}
-	binary := filepath.Join(tmp, "app")
+	var binary string
+	if action == "run" {
+		outDir, err := os.MkdirTemp("", "gofa-run-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(outDir)
+		binary = filepath.Join(outDir, "app")
+	}
 	if action == "build" {
 		if output == "" {
 			output = name
@@ -249,10 +264,14 @@ func execute(args []string) error {
 		}
 		cmd := exec.Command(binary)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		return cmd.Run()
+		err := cmd.Run()
+		if exit, ok := err.(*exec.ExitError); ok {
+			return &programExit{exit}
+		}
+		return err
 	}
-	if action == "build" || action == "run" {
-		if key, err := binaryCacheKey(projectRoot, tmp); err == nil {
+	if !noCache {
+		if key, err := binaryCacheKey(tmp, target); err == nil {
 			cachePath := cachedBinaryPath(key)
 			if cachePath != "" {
 				if _, statErr := os.Stat(cachePath); statErr == nil {
@@ -275,8 +294,8 @@ func execute(args []string) error {
 	}
 	return runBinary()
 }
-func runGo(dir string, args ...string) error {
-	if len(args) > 0 {
+func goCommand(dir string, args ...string) *exec.Cmd {
+	if len(args) > 0 && args[0] != "env" {
 		mod := ""
 		if info, err := os.Stat(filepath.Join(dir, "vendor", "modules.txt")); err == nil && !info.IsDir() {
 			mod = "vendor"
@@ -297,6 +316,11 @@ func runGo(dir string, args ...string) error {
 	} else {
 		cmd.Env = withEnv(os.Environ(), "GOWORK=off")
 	}
+	return cmd
+}
+
+func runGo(dir string, args ...string) error {
+	cmd := goCommand(dir, args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
 }

@@ -55,7 +55,11 @@ func Format(file string, data []byte) ([]byte, error) {
 	return []byte(strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"), nil
 }
 func FormatPath(input string, recursive, check bool) error {
-	changes := map[string][]byte{}
+	type change struct {
+		original, formatted []byte
+		info                os.FileInfo
+	}
+	changes := map[string]change{}
 	err := filepath.WalkDir(input, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -78,7 +82,11 @@ func FormatPath(input string, recursive, check bool) error {
 			return err
 		}
 		if !bytes.Equal(src, formatted) {
-			changes[path] = formatted
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			changes[path] = change{src, formatted, info}
 		}
 		return nil
 	})
@@ -88,7 +96,7 @@ func FormatPath(input string, recursive, check bool) error {
 	for path, b := range changes {
 		fmt.Println(path)
 		if !check {
-			if err := os.WriteFile(path, b, 0644); err != nil {
+			if err := replaceFormatted(path, b.original, b.formatted, b.info); err != nil {
 				return err
 			}
 		}
@@ -97,4 +105,43 @@ func FormatPath(input string, recursive, check bool) error {
 		return fmt.Errorf("%d file(s) need formatting", len(changes))
 	}
 	return nil
+}
+
+// Stage in the same directory so a failed write cannot truncate the source.
+// Recheck the snapshot before publishing to catch concurrent editor saves.
+func replaceFormatted(path string, original, formatted []byte, info os.FileInfo) error {
+	out, err := os.CreateTemp(filepath.Dir(path), ".gofa-fmt-*")
+	if err != nil {
+		return err
+	}
+	name := out.Name()
+	defer os.Remove(name)
+	if _, err = out.Write(formatted); err == nil {
+		err = out.Chmod(info.Mode().Perm())
+	}
+	if err == nil {
+		err = out.Sync()
+	}
+	closeErr := out.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	current, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, current) || current.Mode() != info.Mode() {
+		return fmt.Errorf("%s changed during formatting", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(data, original) {
+		return fmt.Errorf("%s changed during formatting", path)
+	}
+	return os.Rename(name, path)
 }

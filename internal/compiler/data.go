@@ -130,12 +130,14 @@ func (g *lowerer) special(e *expr, typ Type) value {
 			fields[f.name] = f
 		}
 		var parts []irField
+		o := operands{g: g}
 		for i, name := range e.names {
 			f, ok := fields[name]
 			if !ok {
 				fail(e.pos, "unknown or repeated field %s", name)
 			}
-			parts = append(parts, irField{key: f.goName(), value: g.expected(e.args[i], b.apply(f.typ)).code})
+			parts = append(parts, irField{key: f.goName()})
+			o.add(g.expected(e.args[i], b.apply(f.typ)).code)
 			delete(fields, name)
 		}
 		for _, f := range r.fields {
@@ -150,17 +152,23 @@ func (g *lowerer) special(e *expr, typ Type) value {
 				fail(f.initial.pos, "recursive field default for %s", f.name)
 			}
 			g.active[key] = true
-			parts = append(parts, irField{key: f.goName(), value: g.expected(f.initial, b.apply(f.typ)).code})
+			parts = append(parts, irField{key: f.goName()})
+			o.add(g.expected(f.initial, b.apply(f.typ)).code)
 			delete(g.active, key)
+		}
+		for i := range parts {
+			parts[i].value = o.values[i]
 		}
 		return value{irComposite{typ: recordType.String(), fields: parts}, recordType}
 	case "list", "map":
 		return g.literal(e, typ)
 	case "slice":
 		base := g.eval(e.base)
-		lo := g.eval(e.index)
-		hi := g.eval(e.right)
-		return value{irSlice{x: base.code, low: lo.code, high: hi.code}, base.typ}
+		o := operands{g: g}
+		o.add(base.code)
+		o.add(g.eval(e.index).code)
+		o.add(g.eval(e.right).code)
+		return value{irSlice{x: o.values[0], low: o.values[1], high: o.values[2]}, base.typ}
 	case "index":
 		return g.index(e, false)
 	}
@@ -246,11 +254,11 @@ func (g *lowerer) interpolate(e *expr) value {
 	if err != nil {
 		fail(e.pos, "invalid string")
 	}
-	var parts []irExpr
+	parts := operands{g: g}
 	for {
 		literal, rest, found := strings.Cut(text, "${")
 		if literal != "" {
-			parts = append(parts, irLit{strconv.Quote(literal)})
+			parts.add(irLit{strconv.Quote(literal)})
 		}
 		if !found {
 			break
@@ -271,11 +279,11 @@ func (g *lowerer) interpolate(e *expr) value {
 		}
 		x.pos = e.pos
 		v := g.eval(x)
-		parts = append(parts, irCallNamed("__gofaFmt.Sprint", v.code))
+		parts.add(irCallNamed("__gofaFmt.Sprint", v.code))
 		text = tail
 	}
 	g.imports["fmt"] = "__gofaFmt"
-	return value{irConcat{parts: parts}, typeBasic("string")}
+	return value{irConcat{parts: parts.values}, typeBasic("string")}
 }
 func (g *lowerer) isPackage(e *expr) bool {
 	return e.base != nil && e.base.base == nil && e.base.args == nil && g.vars[e.base.atom].IsZero() && g.packages[e.base.atom] != nil
@@ -292,11 +300,13 @@ func (g *lowerer) destructure(s statement) {
 		if !ok {
 			fail(e.pos, "getEntry requires Map")
 		}
-		key := g.expected(e.args[0], k)
+		o := operands{g: g}
+		o.add(v.code)
+		o.add(g.expected(e.args[0], k).code)
 		g.emit(irSimple{
 			lhs: []irExpr{irIdent(s.names[0]), irIdent(s.names[1])},
 			op:  ":=",
-			rhs: []irExpr{irIndex{x: v.code, index: key.code}},
+			rhs: []irExpr{irIndex{x: o.values[0], index: o.values[1]}},
 		})
 		g.bind(s.names[0], t, s.mutable)
 		g.bind(s.names[1], typeBasic("bool"), s.mutable)
@@ -322,10 +332,7 @@ func (g *lowerer) destructure(s statement) {
 	if types.Identical(results.At(results.Len()-1).Type(), types.Universe.Lookup("error").Type()) {
 		fail(e.pos, "cannot destructure unhandled error")
 	}
-	var args []irExpr
-	for _, a := range e.args {
-		args = append(args, g.eval(a).code)
-	}
+	args := g.evalArgs(e.args)
 	var lhs []irExpr
 	for _, n := range s.names {
 		lhs = append(lhs, irIdent(n))
