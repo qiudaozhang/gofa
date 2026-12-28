@@ -5,7 +5,7 @@
 ## 阅读顺序
 
 1. [根 README](../README.md)：语言目的、适用/不适用场景、快速开始、当前能力与边界。
-2. [架构说明](Architecture.md)：编译器分层、包加载、类型系统、IR、后端验证、缓存与 LSP 结构。
+2. [架构说明](Architecture.md)：编译器分层、包加载、模块工作区/vendor 环境、类型系统、IR、后端验证、缓存与 LSP 结构。
 3. [语言设计草案](Gofa-Design-v0.1.md)：目标语言规范、完整示例、语法与设计取舍；其中包含尚未实现的提案语法。
 4. [工程里程碑记录](#工程里程碑记录)：各阶段验收内容、设计决定和测试覆盖。
 5. [VS Code 扩展说明](../editors/vscode/README.md)：安装、功能与限制。
@@ -15,7 +15,7 @@
 - **当前实现能力与使用边界**：以根 [README](../README.md) 和代码/测试为准。
 - **架构与模块职责**：以 [Architecture.md](Architecture.md) 为准；细到模块的变更应同步更新。
 - **目标语言设计**：以 [Gofa-Design-v0.1.md](Gofa-Design-v0.1.md) 为准，但该文档是设计草案，不代表所有语法都已实现。
-- **工程里程碑记录**：M5 至 M9 文档是各阶段的历史验收记录；其中“当前边界”只代表该阶段当时的状态，后续能力变化以根 README 为当前口径，并在记录底部链接到后续里程碑。
+- **工程里程碑记录**：M5 至 M10 文档是各阶段的历史验收记录；其中“当前边界”只代表该阶段当时的状态，后续能力变化以根 README 为当前口径，并在记录底部链接到后续里程碑。
 
 若文档、代码和测试出现冲突，应优先修复文档并运行全量回归。
 
@@ -23,7 +23,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [Architecture.md](Architecture.md) | 编译器管线、源码/Go 包模型、类型检查与合成 `go/types`、lowering/IR、Go 后端、诊断、增量缓存、构建缓存、LSP 与后续扩展点 |
+| [Architecture.md](Architecture.md) | 编译器管线、源码/Go 包模型、工作区与 vendor 环境、类型检查与合成 `go/types`、lowering/IR、Go 后端、诊断、增量缓存、构建缓存、LSP 与后续扩展点 |
 | [Gofa-Design-v0.1.md](Gofa-Design-v0.1.md) | 语言设计草案与目标规范：语法、错误/缺值、结构体/接口/泛型、枚举、集合、Go 互操作、并发、模块、工具和交付顺序 |
 
 ## 工程里程碑记录
@@ -35,6 +35,7 @@
 | [M7](Engineering-M7.md) | 增量分析、hover 与构建缓存 | LSP 包级缓存与失效、失败/成功结果复用、hover 推导类型、`gofa build/run` 磁盘二进制缓存 |
 | [M8](Engineering-M8.md) | 可选泛型实参、回调推导与失败缓存 | 可选类型作为 Go 泛型实参、Go 泛型回调结果类型参数推导、解析/编译失败诊断缓存 |
 | [M9](Engineering-M9.md) | 单方法 Go 接口回调适配 | 顶层函数/函数值/Lambda 适配任意单方法 Go 接口、`throws` 与 `(T, error)` 映射、HTTP `Handler` 适配与诊断 |
+| [M10](Engineering-M10.md) | Go 工作区、vendor 与模块环境 | `go.work` 自动发现与模块校验、工作区 `replace`、模块/工作区 `vendor`、临时模块布局、LSP 清单失效与构建缓存键覆盖 |
 
 ## 编辑器文档
 

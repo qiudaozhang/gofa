@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync/atomic"
 )
 
@@ -87,13 +88,160 @@ func binaryCacheKey(projectRoot, tmp string) (string, error) {
 	if projectRoot != "" {
 		hashLocalReplacements(h, projectRoot)
 	}
+	if err := hashBuildInputs(h, tmp); err != nil {
+		return "", err
+	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func resolvePath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved
+	}
+	return p
+}
+
+func withEnv(env []string, updates ...string) []string {
+	keys := make(map[string]bool, len(updates))
+	for _, kv := range updates {
+		k, _, _ := strings.Cut(kv, "=")
+		keys[strings.ToLower(k)] = true
+	}
+	out := make([]string, 0, len(env)+len(updates))
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if keys[strings.ToLower(k)] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, updates...)
+}
+
+func hashTree(h io.Writer, label, root string) error {
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	var files []string
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != root && (d.Name() == ".git" || d.Name() == "vendor" || d.Name() == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() {
+			files = append(files, path)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	sort.Strings(files)
+	fmt.Fprintf(h, "%s\x00", label)
+	for _, path := range files {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%s\x00", filepath.ToSlash(rel))
+		if _, err = h.Write(data); err != nil {
+			return err
+		}
+		if _, err = h.Write([]byte{0}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hashBuildInputs(h io.Writer, tmp string) error {
+	vendorPath := filepath.Join(tmp, "vendor")
+	if info, err := os.Lstat(vendorPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(vendorPath)
+		if err != nil {
+			return err
+		}
+		if err = hashTree(h, "vendor", resolved); err != nil {
+			return err
+		}
+	}
+	workPath := filepath.Join(tmp, "go.work")
+	if _, err := os.Stat(workPath); err != nil {
+		return nil
+	}
+	cmd := exec.Command("go", "work", "edit", "-json")
+	cmd.Dir = tmp
+	cmd.Env = withEnv(os.Environ(), "GOWORK="+resolvePath(workPath), "GOFLAGS=")
+	raw, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+	var meta struct {
+		Use []struct {
+			DiskPath string
+		}
+		Replace []struct {
+			Old, New struct {
+				Path, Version string
+			}
+		}
+	}
+	if err = json.Unmarshal(raw, &meta); err != nil {
+		return err
+	}
+	tmpClean := filepath.Clean(tmp)
+	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
+		tmpClean = resolved
+	}
+	for i, use := range meta.Use {
+		dir := use.DiskPath
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(tmp, filepath.FromSlash(dir))
+		}
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
+		if filepath.Clean(dir) == tmpClean {
+			continue
+		}
+		if err := hashTree(h, fmt.Sprintf("workspace-use:%d", i), dir); err != nil {
+			return err
+		}
+	}
+	for i, rep := range meta.Replace {
+		p := rep.New.Path
+		if rep.New.Version != "" || !(p == "." || strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../") || filepath.IsAbs(p)) {
+			continue
+		}
+		dir := p
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(tmp, filepath.FromSlash(dir))
+		}
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
+		if filepath.Clean(dir) == tmpClean {
+			continue
+		}
+		if err := hashTree(h, fmt.Sprintf("workspace-replace:%d", i), dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func hashLocalReplacements(h io.Writer, root string) {
 	cmd := exec.Command("go", "mod", "edit", "-json")
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = withEnv(os.Environ(), "GOWORK=off")
 	raw, err := cmd.Output()
 	if err != nil {
 		return

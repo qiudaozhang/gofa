@@ -119,7 +119,11 @@ func Compile(file string, r io.Reader) (out []byte, err error) {
 	if prog.name == "" {
 		prog.name = "main"
 	}
-	result, err := compileUnit(file, prog, prog.name, newResolver(filepath.Dir(file)))
+	imp, err := newResolverChecked(filepath.Dir(file))
+	if err != nil {
+		return nil, err
+	}
+	result, err := compileUnit(file, prog, prog.name, imp)
 	if err != nil {
 		return nil, err
 	}

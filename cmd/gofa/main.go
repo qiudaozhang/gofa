@@ -276,9 +276,27 @@ func execute(args []string) error {
 	return runBinary()
 }
 func runGo(dir string, args ...string) error {
+	if len(args) > 0 {
+		mod := ""
+		if info, err := os.Stat(filepath.Join(dir, "vendor", "modules.txt")); err == nil && !info.IsDir() {
+			mod = "vendor"
+		} else if _, err := os.Stat(filepath.Join(dir, "go.work")); err == nil {
+			mod = "readonly"
+		}
+		if mod != "" {
+			next := make([]string, 0, len(args)+1)
+			next = append(next, args[0], "-mod="+mod)
+			next = append(next, args[1:]...)
+			args = next
+		}
+	}
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	if _, err := os.Stat(filepath.Join(dir, "go.work")); err == nil {
+		cmd.Env = withEnv(os.Environ(), "GOWORK="+resolvePath(filepath.Join(dir, "go.work")))
+	} else {
+		cmd.Env = withEnv(os.Environ(), "GOWORK=off")
+	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
 }

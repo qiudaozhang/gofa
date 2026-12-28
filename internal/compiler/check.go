@@ -17,14 +17,45 @@ type Checker struct {
 
 func (c *Checker) Reset() { *c = Checker{} }
 
+func appendManifestFile(b *strings.Builder, label, path string) {
+	b.WriteString(label)
+	b.WriteByte(0)
+	if data, err := os.ReadFile(path); err == nil {
+		b.Write(data)
+	} else {
+		b.WriteString("!missing")
+	}
+	b.WriteByte(0)
+}
+
+// projectManifest identifies the Go module inputs that invalidate resolver
+// and package caches: module files, the active workspace file and the vendor
+// module manifest when present.
+func projectManifest(p *Project) string {
+	var b strings.Builder
+	appendManifestFile(&b, "go.mod", filepath.Join(p.Root, "go.mod"))
+	appendManifestFile(&b, "go.sum", filepath.Join(p.Root, "go.sum"))
+	if p.imp != nil && p.imp.workspace != nil {
+		b.WriteString("workspace=")
+		b.WriteString(p.imp.workspace.Path)
+		b.WriteByte(0)
+		appendManifestFile(&b, "go.work", p.imp.workspace.Path)
+	}
+	if p.imp != nil && p.imp.vendorDir != "" {
+		b.WriteString("vendor=")
+		b.WriteString(p.imp.vendorDir)
+		b.WriteByte(0)
+		appendManifestFile(&b, "modules.txt", filepath.Join(p.imp.vendorDir, "modules.txt"))
+	}
+	return b.String()
+}
+
 func (c *Checker) prepare(dir string, tests bool, overlay map[string][]byte) (*Project, error) {
 	p, err := NewProject(dir, tests)
 	if err != nil {
 		return nil, err
 	}
-	mod, _ := os.ReadFile(filepath.Join(p.Root, "go.mod"))
-	sum, _ := os.ReadFile(filepath.Join(p.Root, "go.sum"))
-	key := string(mod) + "\x00" + string(sum)
+	key := projectManifest(p)
 	if c.root == p.Root && c.manifest == key && c.resolver != nil {
 		p.imp = c.resolver
 		p.imp.compiled = map[string]*compiledPackage{}
@@ -110,7 +141,7 @@ func (c *Checker) GoMembers(file, path string) map[string]string {
 		return nil
 	}
 	r := p.imp
-	if c.root == p.Root && c.resolver != nil {
+	if c.root == p.Root && c.resolver != nil && c.manifest == projectManifest(p) {
 		r = c.resolver
 	}
 	if r.prepare([]importSpec{{path: strconv.Quote(path)}}) != nil {

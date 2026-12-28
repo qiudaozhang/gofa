@@ -2,7 +2,7 @@
 
 > 文档索引：[文档中心](README.md) · [架构说明](Architecture.md) · [当前能力](../README.md)
 
-> 本文是 M5 阶段的历史验收记录。文中“当前边界/尚无”等描述代表 M5 当时状态；M6 至 M9 的能力变化见各里程碑记录和根 [README](../README.md)。
+> 本文是 M5 阶段的历史验收记录。文中“当前边界/尚无”等描述代表 M5 当时状态；M6 至 M10 的能力变化见各里程碑记录和根 [README](../README.md)。
 
 ## 从源码到可执行程序
 
@@ -19,7 +19,7 @@ fn main() {
 }
 ```
 
-依赖需要预先写入 go.mod 和 go.sum。示例已固定版本。普通 Go 工具链不识别 .gofa 导入，在纯 Gofa 项目里直接运行 go mod tidy 可能删掉这些依赖。当前不解析 go.work，未覆盖 vendor、多模块工作区和任意 CGO 环境。
+依赖需要预先写入 go.mod 和 go.sum。示例已固定版本。普通 Go 工具链不识别 .gofa 导入，在纯 Gofa 项目里直接运行 go mod tidy 可能删掉这些依赖。当前不解析 go.work，未覆盖 vendor、多模块工作区和任意 CGO 环境。工作区（`go.work`）与模块/工作区 vendor 已在 [M10](Engineering-M10.md) 补齐；任意 CGO 交叉编译环境仍未全面覆盖。
 
 跨包支持公开泛型函数、别名、显式或推导类型实参、可选结果、公开泛型结构体及其方法，以及公开枚举的构造、载荷访问和模式匹配。调用 Go 泛型函数时，类型检查器可从普通实参、复合字面量、函数值与 Lambda 回调推导类型实参，或使用 `pkg.Fn<Type>` 显式指定；实例化结果附加到表达式并供 Go 代码生成复用，覆盖普通调用、`raw` Go 多结果调用、解构和导出的泛型 Go 类型方法。包间的可选结果通过生成的 GofaUnwrap 方法转换。
 
@@ -92,4 +92,4 @@ node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 ## 相关文档
 
 - [文档中心](README.md) · [架构说明](Architecture.md) · [根 README](../README.md)
-- 后续里程碑：[M6](Engineering-M6.md) · [M7](Engineering-M7.md) · [M8](Engineering-M8.md) · [M9](Engineering-M9.md)
+- 后续里程碑：[M6](Engineering-M6.md) · [M7](Engineering-M7.md) · [M8](Engineering-M8.md) · [M9](Engineering-M9.md) · [M10](Engineering-M10.md)

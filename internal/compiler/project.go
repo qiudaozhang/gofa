@@ -21,9 +21,13 @@ type cacheEntry struct {
 }
 
 type resolver struct {
-	root     string
-	exports  map[string]string
-	compiled map[string]*compiledPackage
+	root         string
+	moduleRoot   string
+	workspace    *workspaceInfo
+	vendorDir    string
+	modFlagValue string
+	exports      map[string]string
+	compiled     map[string]*compiledPackage
 	// cache keeps completed local Gofa packages across incremental checks.
 	// Keys include the package's own source bytes, overlay, dependency
 	// fingerprints, module manifest and test mode.
@@ -94,7 +98,11 @@ func NewProject(dir string, tests bool) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Project{Root: root, Module: module, Target: target, tests: tests, Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{}, fingerprints: map[string]string{}, imp: newResolver(root)}, nil
+	imp, err := newResolverChecked(root)
+	if err != nil {
+		return nil, err
+	}
+	return &Project{Root: root, Module: module, Target: target, tests: tests, Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{}, fingerprints: map[string]string{}, imp: imp}, nil
 }
 func (p *Project) path(rel string) string {
 	if rel == "." {

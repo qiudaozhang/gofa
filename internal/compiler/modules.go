@@ -18,7 +18,24 @@ import (
 // same importer owns all package identities for a compilation, including
 // types shared between standard library and third-party dependencies.
 func newResolver(root string) *resolver {
-	r := &resolver{root: root, compiled: map[string]*compiledPackage{}, cache: map[string]*cacheEntry{}, exports: map[string]string{}}
+	env, _ := detectGoEnvironment(root)
+	return resolverFor(root, env)
+}
+
+func newResolverChecked(root string) (*resolver, error) {
+	env, err := detectGoEnvironment(root)
+	if err != nil {
+		return nil, err
+	}
+	return resolverFor(root, env), nil
+}
+
+func resolverFor(root string, env goEnvironment) *resolver {
+	r := &resolver{
+		root: root, moduleRoot: env.ModuleRoot, workspace: env.Workspace,
+		vendorDir: env.VendorDir, modFlagValue: env.ModFlag,
+		compiled: map[string]*compiledPackage{}, cache: map[string]*cacheEntry{}, exports: map[string]string{},
+	}
 	r.Importer = importer.ForCompiler(token.NewFileSet(), "gc", func(path string) (io.ReadCloser, error) {
 		file := r.exports[path]
 		if file == "" {
@@ -55,10 +72,10 @@ func (r *resolver) loadExports(paths []string) error {
 	if len(paths) == 0 {
 		return nil
 	}
-	args := []string{"list", "-mod=readonly", "-deps", "-export", "-f", "{{.ImportPath}}\t{{.Export}}"}
+	args := []string{"list", "-mod=" + r.modFlag(), "-deps", "-export", "-f", "{{.ImportPath}}\t{{.Export}}"}
 	cmd := exec.Command("go", append(args, paths...)...)
 	cmd.Dir = r.root
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = r.goEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -75,7 +92,9 @@ func (r *resolver) loadExports(paths []string) error {
 }
 
 // Build from a disposable module. Preserve pinned versions and checksums
-// and resolve local replacements relative to the original module.
+// and resolve local replacements relative to the original module. Workspace
+// and vendor projects carry their workspace/replacement layout into the
+// temporary module so the Go toolchain checks the same modules as the editor.
 func (p *Project) writeModule(dir string) error {
 	mod, err := os.ReadFile(filepath.Join(p.Root, "go.mod"))
 	if os.IsNotExist(err) {
@@ -94,12 +113,31 @@ func (p *Project) writeModule(dir string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if !bytes.Contains(mod, []byte("replace")) {
-		return nil
+	vendor := p.imp != nil && p.imp.vendorDir != ""
+	// Rewriting replace paths would make go.mod disagree with
+	// vendor/modules.txt, so keep the original spelling in vendor mode.
+	if !vendor && bytes.Contains(mod, []byte("replace")) {
+		if err := p.rewriteModuleReplaces(dir); err != nil {
+			return err
+		}
 	}
+	if p.imp != nil && p.imp.workspace != nil {
+		if err := writeTempWorkspace(dir, p.imp.workspace, p.Root, vendor); err != nil {
+			return err
+		}
+	}
+	if vendor {
+		if err := linkTempVendor(dir, p.imp.vendorDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Project) rewriteModuleReplaces(dir string) error {
 	cmd := exec.Command("go", "mod", "edit", "-json")
 	cmd.Dir = p.Root
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = withEnv(os.Environ(), "GOWORK=off")
 	raw, err := cmd.Output()
 	if err != nil {
 		return err
@@ -125,6 +163,6 @@ func (p *Project) writeModule(dir string) error {
 	}
 	cmd = exec.Command("go", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = withEnv(os.Environ(), "GOWORK=off")
 	return cmd.Run()
 }

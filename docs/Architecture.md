@@ -21,7 +21,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
     ├── parse (parser.go, syntax.go) ───────────────────────┐
     │                                                       │
     ├── project.Load (project.go) ── go.mod / go.sum ──┐    │
-    │        │                                          │    │
+    │        │        └─ environment.go：go.work / vendor │   │
     │        ├── import gofa "x" → 递归加载本地 .gofa 包  │    │
     │        └── import "go/pkg" → modules.go / go list │    │
     │                                                     │    │
@@ -47,7 +47,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | 路径 | 职责 |
 |---|---|
 | `cmd/gofa/main.go` | 命令入口、参数解析、单文件/项目编译、临时 Go 模块构建、`check`/`fmt`/`emit`/`build`/`run`/`test`/`lsp` 调度 |
-| `cmd/gofa/cache.go` | `build`/`run` 二进制缓存：缓存目录、键计算、本地 `replace` 目录哈希、原子复制 |
+| `cmd/gofa/cache.go` | `build`/`run` 二进制缓存：缓存目录、键计算、本地 `replace`/工作区模块/vendor 树哈希、原子复制 |
 
 ### 源模型与解析
 
@@ -63,7 +63,17 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | 路径 | 职责 |
 |---|---|
 | `internal/compiler/project.go` | 查找最近 `go.mod`、目录/文件扫描、`.gofa` 解析、本地包递归加载与循环检测、测试源生成、包级缓存与失败缓存 |
-| `internal/compiler/modules.go` | `resolver`、`go list -mod=readonly -deps -export` 批量加载 Go 导出、`go/importer` 统一包身份、临时 `go.mod`/`go.sum` 与相对 `replace` 写入 |
+| `internal/compiler/environment.go` | 活动 `go.work` 发现与解析缓存、模块成员校验、workspace/模块 vendor 检测、临时 `go.work`/相对 replace 镜像与 vendor 链接 |
+| `internal/compiler/modules.go` | `resolver`、`go list -mod=readonly`/`-mod=vendor -deps -export` 批量加载 Go 导出、统一 `GOWORK`/模块模式、`go/importer` 包身份、临时 `go.mod`/`go.sum` 与相对 `replace` 写入 |
+
+模块环境：
+
+- 编译器按 Go 规则确定活动工作区：`GOWORK=off` 禁用，显式 `GOWORK` 使用指定文件，否则从目标目录向上查找 `go.work`；
+- 当前模块必须出现在工作区 `use` 列表中，否则报 `E0301` 并提示 `go work use`；独立脚本（无 `go.mod`）不进入工作区模式；
+- 工作区模式只在工作区根检测 `vendor/modules.txt`；普通模块模式在模块根检测；
+- `go list`、临时模块构建与测试显式使用 `-mod=readonly`（或 `-mod=vendor`）和对应的 `GOWORK`，不受外部 `GOFLAGS=-mod=mod` 干扰；
+- 临时模块在工作区模式生成 `go.work`（当前模块为 `.`，其他 `use` 模块使用绝对路径，保留 `replace`），在 vendor 模式链接或复制原始 vendor，并保持 `go.mod` 与 `vendor/modules.txt` 的 replace 路径一致；
+- `import gofa` 仍以当前模块根为边界，不跨工作区模块搜索 Gofa 包。
 
 包模型：
 
@@ -140,9 +150,9 @@ lowering 负责的语义展开：
 缓存层次：
 
 1. **Go 导出缓存**：`resolver.exports` 缓存 `go list` 结果与导出文件路径，一次加载供整个编译和请求复用；保存文件/变更通知时清空 Checker。
-2. **本地包结果缓存**：键包含包路径、文件内容/overlay、`go.mod`/`go.sum` 指纹、测试模式与依赖递归指纹；命中时直接复用 `compiledPackage`（源码、`typesPkg`、公开符号、枚举/接口/结构体元数据、hover `typeInfo`、测试源码）。
+2. **本地包结果缓存**：键包含包路径、文件内容/overlay、`go.mod`/`go.sum`、活动 `go.work`、`vendor/modules.txt` 指纹、测试模式与依赖递归指纹；命中时直接复用 `compiledPackage`（源码、`typesPkg`、公开符号、枚举/接口/结构体元数据、hover `typeInfo`、测试源码）。
 3. **失败诊断缓存**：解析失败按已读取前缀指纹缓存；声明/类型/控制流/生成/最终 Go 校验失败按完整包指纹缓存，内容变化后自然失效。
-4. **构建二进制缓存**：`cmd/gofa/cache.go` 以生成模块全部文件、模块清单、本地 `replace` 目录树、`GOVERSION`/`GOOS`/`GOARCH`/`CGO_ENABLED`/`GOFLAGS` 计算 SHA-256，原子写缓存；`GOFA_CACHE_DIR` 可隔离/覆盖缓存目录。
+4. **构建二进制缓存**：`cmd/gofa/cache.go` 以生成模块全部文件、模块清单、本地 `replace` 目录树、工作区使用模块与工作区本地 replace 目标、vendor 内容、`GOVERSION`/`GOOS`/`GOARCH`/`CGO_ENABLED`/`GOFLAGS` 计算 SHA-256，原子写缓存；`GOFA_CACHE_DIR` 可隔离/覆盖缓存目录。
 
 ### 语言服务器与 VS Code
 
@@ -157,7 +167,7 @@ lowering 负责的语义展开：
 
 - `fail`/`failCode` 通过 panic 携带 `Diagnostic`，由编译器边界 `recoverDiagnostic` 捕获为返回错误；
 - 可恢复的多处错误由 `collector` 收集为 `DiagnosticList`，CLI 与 LSP 逐条展示；
-- 诊断码包括 `E0100`（未分类）、`E0102`（未知名称）、`E0103`（类型/语义/互操作）、`E0104`（重复声明）、`E0201`（遗漏错误处理）、`E0301`（Go 依赖加载）、`E0401`（match 未穷尽）；
+- 诊断码包括 `E0100`（未分类）、`E0102`（未知名称）、`E0103`（类型/语义/互操作）、`E0104`（重复声明）、`E0201`（遗漏错误处理）、`E0301`（Go 依赖/工作区/vendor 加载）、`E0401`（match 未穷尽）；
 - 生成 Go 后 `go/parser`/`go/types` 错误用 `//line` 映射回 `.gofa` 位置；无法映射的保留 Go 信息；
 - `emit` 输出会移除 `//line` 指令，`check`/`build` 临时生成文件保留位置映射供最终校验。
 
@@ -165,7 +175,7 @@ lowering 负责的语义展开：
 
 1. `Project.Load` 递归加载本地 Gofa 包并解析 Go 导入；
 2. 每个包独立执行语义检查、lowering、Go 渲染和最终校验；
-3. `Project.Write` 生成临时 Go 模块，保留 `go.mod`/`go.sum` 并改写相对 `replace` 为原根绝对路径；
+3. `Project.Write` 生成临时 Go 模块，保留 `go.mod`/`go.sum` 并改写相对 `replace` 为原根绝对路径；工作区项目生成对应 `go.work`，vendor 项目链接/复制原始 vendor 并保持 go.mod 与 `modules.txt` 的路径拼写一致；
 4. `gofa test` 生成 `gofa_test.go` 调用 `_test.gofa` 中的 `test`/`assert`，在源码目录执行，使相对文件访问符合开发预期；
 5. `gofa build`/`run` 在构建前后计算/命中二进制缓存；`gofa test` 仍由 Go 自身构建/测试缓存加速。
 
@@ -176,11 +186,11 @@ lowering 负责的语义展开：
 - **回调适配**：单方法 Go 接口由函数/Lambda 适配；多方法接口依赖带方法的结构体，可变参数接口方法和 Lambda `throws` 尚未支持；
 - **泛型约束**：复杂 Go 联合/交叉约束直接交由 `go/types` 校验，诊断尚未本地化；
 - **调试**：无 DAP/调试适配器；可通过 `gofa emit` 查看生成 Go 并使用 Go 工具链调试；
-- **模块环境**：仅解析最近 `go.mod`，不支持 `go.work`、vendor 矩阵或任意 CGO 构建环境；
+- **模块环境**：支持当前模块所属活动 `go.work`、工作区 `replace`、模块/工作区 `vendor` 与本地 `replace`；`import gofa` 仍限定在当前模块根，未支持跨独立模块的 Gofa 包；workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 路径仍受 Go vendor 一致性规则限制，未全面覆盖任意 CGO 交叉编译环境；
 - **后续扩展建议**：
   - 在 `callbacks.go` 扩展多方法/泛型回调适配器；
   - 在 `project.go`/`emit.go` 探索函数级增量与依赖失败汇总缓存；
-  - 在 `modules.go` 增加 `go.work`/构建环境指纹；
+  - 在 `modules.go` 完善 CGO 工具链/环境指纹与跨模块 Gofa 包解析；
   - 新增 `cmd/gofa dap` 或编辑器调试桥接生成 Go 的调试信息。
 
 ## 7. 相关文档
@@ -188,4 +198,4 @@ lowering 负责的语义展开：
 - [文档中心](README.md)
 - [根 README](../README.md)
 - [语言设计草案](Gofa-Design-v0.1.md)
-- [M5 工程化验收](Engineering-M5.md) · [M6](Engineering-M6.md) · [M7](Engineering-M7.md) · [M8](Engineering-M8.md) · [M9](Engineering-M9.md)
+- [M5 工程化验收](Engineering-M5.md) · [M6](Engineering-M6.md) · [M7](Engineering-M7.md) · [M8](Engineering-M8.md) · [M9](Engineering-M9.md) · [M10](Engineering-M10.md)

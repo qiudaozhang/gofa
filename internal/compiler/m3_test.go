@@ -38,9 +38,21 @@ func runGenerated(t *testing.T, p *Project, extra map[string]string) string {
 	for name, src := range extra {
 		put(t, filepath.Join(dir, name), src)
 	}
-	cmd := exec.Command("go", "test", "-v", "./...")
+	args := []string{"test", "-v", "./..."}
+	env := withEnv(os.Environ(), "GOWORK=off")
+	if info, err := os.Stat(filepath.Join(dir, "vendor", "modules.txt")); err == nil && !info.IsDir() {
+		args = []string{"test", "-mod=vendor", "-v", "./..."}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "go.work")); err == nil {
+		work := canonicalPath(filepath.Join(dir, "go.work"))
+		env = withEnv(os.Environ(), "GOWORK="+work)
+		if len(args) == 3 {
+			args = []string{"test", "-mod=readonly", "-v", "./..."}
+		}
+	}
+	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
