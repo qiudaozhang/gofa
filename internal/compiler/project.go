@@ -1,0 +1,247 @@
+package compiler
+
+import (
+	"bytes"
+	"fmt"
+	"go/token"
+	"go/types"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type resolver struct {
+	records   map[string]map[string]*record
+	root      string
+	exports   map[string]string
+	functions map[string]map[string]*function
+	types.Importer
+	packages map[string]*types.Package
+}
+
+func (r *resolver) Import(path string) (*types.Package, error) {
+	if p := r.packages[path]; p != nil {
+		return p, nil
+	}
+	return r.Importer.Import(path)
+}
+
+type Project struct {
+	Overlay              map[string][]byte
+	Root, Module, Target string
+	Files                map[string][]byte
+	main                 map[string]bool
+	visiting             map[string]bool
+	imp                  *resolver
+	tests                bool
+}
+
+func (p *Project) Executable() bool { return p.main[p.Target] }
+func NewProject(dir string, tests bool) (*Project, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	root := abs
+	module := "gora.local/app"
+	for {
+		b, err := os.ReadFile(filepath.Join(root, "go.mod"))
+		if err == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				words := strings.Fields(line)
+				if len(words) >= 2 && words[0] == "module" {
+					module = strings.Trim(words[1], "\"")
+					break
+				}
+			}
+			break
+		}
+		if !os.IsNotExist(err) {
+			return nil, err
+		}
+		next := filepath.Dir(root)
+		if next == root {
+			root = abs
+			break
+		}
+		root = next
+	}
+	target, err := filepath.Rel(root, abs)
+	if err != nil {
+		return nil, err
+	}
+	return &Project{Root: root, Module: module, Target: target, tests: tests, Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{}, imp: newResolver(root)}, nil
+}
+func (p *Project) path(rel string) string {
+	if rel == "." {
+		return p.Module
+	}
+	return p.Module + "/" + filepath.ToSlash(rel)
+}
+func (p *Project) Load(rel string) error {
+	if !filepath.IsLocal(rel) {
+		return fmt.Errorf("invalid local import %q", rel)
+	}
+	rel = filepath.Clean(rel)
+	if p.visiting[rel] {
+		return fmt.Errorf("Gora import cycle at %s", rel)
+	}
+	if _, ok := p.main[rel]; ok {
+		return nil
+	}
+	p.visiting[rel] = true
+	defer delete(p.visiting, rel)
+	dir := filepath.Join(p.Root, rel)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	all := program{interfaces: map[string][]*function{}}
+	files := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".gora") {
+			continue
+		}
+		test := strings.HasSuffix(name, "_test.gora")
+		if test && !p.tests {
+			continue
+		}
+		file := filepath.Join(dir, name)
+		data, ok := p.Overlay[file]
+		var err error
+		if !ok {
+			data, err = os.ReadFile(file)
+		}
+		if err != nil {
+			return err
+		}
+		unit, err := parseUnit(file, bytes.NewReader(data))
+		if err != nil {
+			return err
+		}
+		files++
+		if unit.name != "" {
+			if all.name != "" && all.name != unit.name {
+				return fmt.Errorf("%s: conflicting package names", file)
+			}
+			all.name = unit.name
+		}
+		for _, spec := range unit.imports {
+			if spec.local {
+				dep, err := strconv.Unquote(spec.path)
+				if err != nil {
+					return err
+				}
+				if !filepath.IsLocal(dep) || filepath.Clean(dep) != dep {
+					return fmt.Errorf("invalid local import %q", dep)
+				}
+				if err = p.Load(dep); err != nil {
+					return err
+				}
+				if p.main[dep] {
+					return fmt.Errorf("cannot import executable %s", dep)
+				}
+				spec.path = strconv.Quote(p.path(dep))
+			}
+			all.imports = append(all.imports, spec)
+		}
+		for name, methods := range unit.interfaces {
+			if _, ok := all.interfaces[name]; ok {
+				return fmt.Errorf("duplicate interface %s", name)
+			}
+			all.interfaces[name] = methods
+		}
+		for _, f := range unit.funcs {
+			if f.test != "" && !test {
+				return fmt.Errorf("%s: tests belong in _test.gora files", file)
+			}
+			all.funcs = append(all.funcs, f)
+		}
+		all.enums = append(all.enums, unit.enums...)
+		all.records = append(all.records, unit.records...)
+	}
+	if files == 0 {
+		return fmt.Errorf("%s: no Gora files", dir)
+	}
+	if all.hasMain() && all.name != "" && all.name != "main" {
+		return fmt.Errorf("%s: main in a library package", dir)
+	}
+	if all.hasMain() {
+		all.name = "main"
+	} else if all.name == "" {
+		all.name = filepath.Base(dir)
+	}
+	if !token.IsIdentifier(all.name) || all.name == "_" || all.name == "main" && !all.hasMain() {
+		return fmt.Errorf("invalid package or missing main in %s", dir)
+	}
+	code, err := compileUnit(dir, all, p.path(rel), p.imp)
+	if err != nil {
+		return err
+	}
+	p.Files[filepath.Join(rel, "gora.go")] = code
+	p.main[rel] = all.hasMain()
+	var tests strings.Builder
+	for _, f := range all.funcs {
+		if f.test == "" {
+			continue
+		}
+		fmt.Fprintf(&tests, "t.Run(%s,func(t *testing.T){ if err:=%s();err!=nil{t.Fatal(err)} })\n", f.test, f.name)
+	}
+	if tests.Len() > 0 {
+		p.Files[filepath.Join(rel, "gora_test.go")] = []byte("package " + all.name + "\nimport \"testing\"\nimport \"os\"\nfunc TestGora(t *testing.T){\nif err:=os.Chdir(" + strconv.Quote(dir) + ");err!=nil{t.Fatal(err)}\n" + tests.String() + "}\n")
+	}
+	return nil
+}
+func (p *Project) Write(dir string) error {
+	if err := p.writeModule(dir); err != nil {
+		return err
+	}
+	for file, data := range p.Files {
+		path := filepath.Join(dir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// IndependentCommands identifies a directory of standalone scripts only if
+// every source declares its own entry point and none declares a package.
+func IndependentCommands(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, d := range entries {
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".gora") {
+			continue
+		}
+		if strings.HasSuffix(d.Name(), "_test.gora") {
+			return nil, nil
+		}
+		files = append(files, filepath.Join(dir, d.Name()))
+	}
+	if len(files) < 2 {
+		return nil, nil
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		unit, err := parseUnit(file, bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		if !unit.hasMain() || unit.name != "" {
+			return nil, nil
+		}
+	}
+	return files, nil
+}

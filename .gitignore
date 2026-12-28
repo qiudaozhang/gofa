@@ -1,0 +1,17 @@
+# Build outputs
+/bin/
+/gora
+/hello
+/tasks-api
+*.exe
+*.test
+
+# Local databases
+*.db
+*.db-*
+
+# Tooling and OS files
+.DS_Store
+node_modules/
+*.vsix
+coverage.out

@@ -1,0 +1,5 @@
+package model
+
+pub fn validPriority(n: int) -> bool {
+    return n >= 1 && n <= 5
+}

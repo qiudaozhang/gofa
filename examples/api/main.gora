@@ -1,0 +1,10 @@
+import "net/http"
+
+fn register() {
+    http.HandleFunc("/tasks", listTasks)
+}
+
+fn main() throws {
+    register()
+    try http.ListenAndServe("127.0.0.1:8080", nil)
+}

@@ -1,0 +1,9 @@
+package domain
+
+import gora "collections"
+import "strings"
+
+pub fn valid(title: string, priority: int) -> bool {
+    let size = strings.TrimSpace(title).len()
+    return size > 0 && size <= 200 && collections.within(priority, [1, 2, 3, 4, 5])
+}

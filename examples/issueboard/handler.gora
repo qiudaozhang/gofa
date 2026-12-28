@@ -1,0 +1,78 @@
+import "database/sql"
+import "modernc.org/sqlite" as _
+import "github.com/google/uuid"
+import "encoding/json"
+import "errors"
+import "strconv"
+import "strings"
+import gora "collections"
+import gora "domain"
+
+struct Issue {
+    pub id: string
+    pub title: string
+    pub priority: int
+    pub closed: bool
+}
+
+fn respond(w: http.ResponseWriter, status: int, issue: Issue) throws {
+    let body = try json.Marshal(issue)
+    w.Header().Set("Content-Type", "application/json")
+    w.WriteHeader(status)
+    discard try w.Write(body) catch err {
+        println(err)
+        0
+    }
+}
+
+fn handle(w: http.ResponseWriter, r: http.Request, path: string) throws {
+    let query = r.URL.Query()
+    if !collections.within(r.Method, ["POST", "GET", "PATCH"]) {
+        w.Header().Set("Allow", "GET, POST, PATCH")
+        http.Error(w, "unsupported method", 405)
+        return
+    }
+    let db = try sql.Open("sqlite", path) ?? throw error("database unavailable")
+    defer try db.Close() catch err { println(err) }
+    discard try db.Exec("CREATE TABLE IF NOT EXISTS issues (id TEXT PRIMARY KEY, title TEXT NOT NULL, priority INTEGER NOT NULL CHECK(priority BETWEEN 1 AND 5), closed INTEGER NOT NULL DEFAULT 0)")
+    if r.Method == "POST" {
+        let title = strings.TrimSpace(query.Get("title"))
+        let raw = collections.first<string>(query["priority"] ?? ["3"]) ?? "3"
+        let priority = try strconv.Atoi(raw) catch err { 0 }
+        if !domain.valid(title, priority) {
+            http.Error(w, "invalid title or priority", 400)
+            return
+        }
+        let id = uuid.NewString()
+        discard try db.Exec("INSERT INTO issues(id, title, priority) VALUES (?, ?, ?)", id, title, priority)
+        try respond(w, 201, Issue { id, title, priority, closed: false })
+        return
+    }
+
+    let id = query.Get("id")
+    if id == "" {
+        http.Error(w, "missing id", 400)
+        return
+    }
+    var title = ""
+    var priority = 0
+    var closed = false
+    let row = db.QueryRow("SELECT title, priority, closed FROM issues WHERE id = ?", id) ?? throw error("missing row")
+    try row.Scan(mut title, mut priority, mut closed) catch err {
+        if errors.Is(err, sql.ErrNoRows) {
+            http.Error(w, "not found", 404)
+            return
+        }
+        throw err
+    }
+    if r.Method == "PATCH" {
+        let result = try db.Exec("UPDATE issues SET closed = 1 WHERE id = ? AND closed = 0", id) ?? throw error("missing result")
+        let changed = try result.RowsAffected()
+        if changed == 0 {
+            http.Error(w, "already closed", 409)
+            return
+        }
+        closed = true
+    }
+    try respond(w, 200, Issue { id, title, priority, closed })
+}

@@ -1,0 +1,66 @@
+pub interface Named {
+    fn display() -> string
+}
+
+fn show(item: Named) {
+    println(item.display())
+}
+
+fn first<T>(items: List<T>) -> T? {
+    if items.len() == 0 { return nil }
+    return items[0]
+}
+
+fn labels<T: Named>(items: List<T>) -> List<string> {
+    return items.map(item => item.display())
+}
+
+struct User {
+    name: string
+
+    pub fn display() -> string => self.name
+}
+
+enum Command {
+    Add(title: string, priority: int)
+    Done(id: int)
+    ListAll
+}
+
+fn describe(cmd: Command) -> string {
+    return match cmd {
+        Command.Add(title, p) => "新增 ${title}，优先级 ${p}",
+        Command.Done(id) => "完成 #${id}",
+        Command.ListAll => "列出全部",
+    }
+}
+fn status(code: int) {
+    let text = match code {
+        200 => "成功",
+        401 | 403 => "没有权限",
+        n if n >= 500 => "服务异常",
+        _ => "其他",
+    }
+    return text
+}
+
+fn main() {
+    let cmd = Command.Add("写测试", 3)
+    println(describe(cmd))
+    let names = labels([User { name: "Ada" }])
+    println(first(names) ?? "空")
+    println(first<int>([]) ?? 42)
+    println(status(503))
+}
+
+struct Box<T> {
+    value: T
+
+    fn get() -> T => self.value
+
+    mut fn set(next: T) {
+        self.value = next
+    }
+}
+
+fn unbox<T>(box: Box<T>) -> T => box.get()

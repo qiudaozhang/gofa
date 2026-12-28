@@ -1,0 +1,63 @@
+fn managed(input: Recv<int>, output: Send<int>, stop: Recv<bool>, done: Send<bool>) {
+    defer close(done)
+    forward(input, output, stop)
+}
+
+test "输入为空时取消" {
+    let input = channel<int>()
+    let output = channel<int>()
+    let stop = channel<bool>()
+    let done = channel<bool>()
+    go managed(input, output, stop, done)
+    close(stop)
+    let (value, ok) = <-done
+    assert !ok && !value
+}
+
+test "输出阻塞时取消" {
+    let input = channel<int>()
+    let output = channel<int>()
+    let stop = channel<bool>()
+    let done = channel<bool>()
+    go managed(input, output, stop, done)
+    input <- 7
+    close(stop)
+    let (value, ok) = <-done
+    assert !ok && !value
+}
+
+test "正常转发并关闭输入" {
+    let input = channel<int>()
+    let output = channel<int>()
+    let stop = channel<bool>()
+    let done = channel<bool>()
+    go managed(input, output, stop, done)
+    input <- 7
+    let (item, received) = <-output
+    assert received && item == 7
+    close(input)
+    let (value, ok) = <-done
+    assert !ok && !value
+}
+
+test "缓冲通道与非阻塞选择" {
+    let ch = channel<int>(1)
+    var n = 0
+    select {
+        case ch <- 8 => {}
+        default => { n = -1 }
+    }
+    select {
+        case (value, ok) = <-ch => {
+            assert ok
+            n += value
+        }
+        default => { n = -1 }
+    }
+    assert n == 8
+    select {
+        case _ = <-ch => { n = -1 }
+        default => { n += 1 }
+    }
+    assert n == 9
+}

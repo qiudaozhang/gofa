@@ -1,0 +1,12 @@
+import "fmt"
+import "strconv"
+
+fn twice(text: string) throws {
+    let n = try strconv.Atoi(text)
+    return n + n
+}
+
+fn main() throws {
+    let answer = try twice("21")
+    discard try fmt.Println("你好，Gora！", answer)
+}

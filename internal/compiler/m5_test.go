@@ -1,0 +1,68 @@
+package compiler
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCrossPackageGenerics(t *testing.T) {
+	d := t.TempDir()
+	put(t, filepath.Join(d, "go.mod"), "module example.org/test\n\ngo 1.23\n")
+	put(t, filepath.Join(d, "lib/types.gora"), `
+package lib
+pub struct Box<T> {
+    pub value: T
+    pub fn get() -> T => self.value
+}
+pub fn first<T>(items: List<T>) -> T? {
+    if items.len() == 0 { return nil }
+    return items[0]
+}
+pub fn makeBox<T>(x: T) -> Box<T> => Box<T> { value: x }
+pub fn identity<T>(x: T) -> T throws { return x }
+`)
+	put(t, filepath.Join(d, "main.gora"), `
+import gora "lib" as util
+fn main() throws {
+    let a = util.Box<int> { value: 42 }
+    let b = util.makeBox("hello")
+    println(a.get(), b.get(), try util.identity<int>(4))
+    println(util.first([1,2]) ?? 0, util.first<string>([]) ?? "empty")
+}
+`)
+	p := runProject(t, d, false)
+	runGenerated(t, p, map[string]string{"main_test.go": `package main
+func Example() {
+ main()
+ // Output:
+ // 42 hello 4
+ // 1 empty
+}
+`})
+}
+func TestLocalReplacement(t *testing.T) {
+	d := t.TempDir()
+	put(t, filepath.Join(d, "go.mod"), "module example.org/app\n\ngo 1.23\nrequire example.org/local v0.0.0\nreplace example.org/local => ./lib\n")
+	put(t, filepath.Join(d, "lib/go.mod"), "module example.org/local\n\ngo 1.23\n")
+	put(t, filepath.Join(d, "lib/add.go"), "package local\nfunc Double(n int) int { return 2*n }")
+	put(t, filepath.Join(d, "main.gora"), "import \"example.org/local\"\nfn main(){println(local.Double(21))}")
+	p := runProject(t, d, false)
+	runGenerated(t, p, map[string]string{"main_test.go": "package main\nfunc Example(){main()\n// Output: 42\n}"})
+}
+func TestSourceHint(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "bad.gora")
+	src := "fn main() {\n    missing()\n}"
+	if err := os.WriteFile(file, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Compile(file, strings.NewReader(src))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	text := Explain(err)
+	if !strings.Contains(text, "bad.gora:2:5: E0102") || !strings.Contains(text, "missing()") || !strings.Contains(text, "^") {
+		t.Fatal(text)
+	}
+}

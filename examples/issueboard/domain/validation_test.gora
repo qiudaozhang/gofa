@@ -1,0 +1,10 @@
+package domain
+
+test "标题与优先级边界" {
+    assert valid(" 修复 ", 1)
+    assert valid("上线", 5)
+    assert !valid(" ", 1)
+    assert !valid("任务", 6)
+    assert !valid("任务", 0)
+    assert (collections.first<int>([]) ?? 8) == 8
+}

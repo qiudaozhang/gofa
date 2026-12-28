@@ -1,0 +1,25 @@
+import "strconv"
+
+pub fn parsePort(text: string) -> int throws {
+    let n = try strconv.Atoi(text) catch err {
+        throw wrap(err, "端口格式错误")
+    }
+    if n < 1 || n > 65535 {
+        throw error("端口超出范围")
+    }
+    return n
+}
+
+fn portOrDefault(text: string) {
+    let port = try parsePort(text) catch err {
+        println(err)
+        8080
+    }
+    return port
+}
+
+fn main() {
+    println(portOrDefault("3000"))
+    println(portOrDefault("70000"))
+    println(portOrDefault("bad"))
+}

@@ -1,0 +1,27 @@
+test "枚举载荷与空成员" {
+    assert describe(Command.Add("阅读", 2)) == "新增 阅读，优先级 2"
+    assert describe(Command.Done(3)) == "完成 #3"
+    assert describe(Command.ListAll) == "列出全部"
+}
+
+test "开放模式按顺序匹配" {
+    assert status(200) == "成功"
+    assert status(403) == "没有权限"
+    assert status(501) == "服务异常"
+    assert status(302) == "其他"
+}
+
+test "类型推导与显式类型实参" {
+    assert (first<int>([]) ?? 5) == 5
+    assert (first([7, 9]) ?? 0) == 7
+    let names = labels([User { name: "Ada" }])
+    assert names[0] == "Ada"
+}
+
+test "泛型结构体与值接收者" {
+    var box = Box<int> { value: 3 }
+    box.set(9)
+    assert unbox(box) == 9
+    let words = Box<List<string>> { value: ["hello"] }
+    assert words.get()[0] == "hello"
+}

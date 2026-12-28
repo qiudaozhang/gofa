@@ -1,0 +1,95 @@
+package lsp
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestProtocol(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "model"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, text string) string {
+		file := filepath.Join(root, path)
+		if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return uriOf(file)
+	}
+	write("go.mod", "module demo.local/example\n\ngo 1.23\n")
+	model := write("model/box.gora", "package model\npub fn twice(n: int) -> int => n + n\n")
+	prefix := "    println(\"🍎你好\", model."
+	code := "import gora \"model\"\nfn main() {\n" + prefix + "twice(3))\n}\n"
+	uri := write("main.gora", code)
+	var input, output bytes.Buffer
+	sender := &server{out: &input}
+	send := func(id int, method string, p object) {
+		m := object{"method": method, "params": p}
+		if id > 0 {
+			m["id"] = id
+		}
+		sender.send(m)
+	}
+	send(1, "initialize", object{})
+	send(0, "textDocument/didOpen", object{"textDocument": document{uri, code, 1}})
+	for i, method := range []string{"definition", "hover", "completion", "references", "prepareRename", "rename", "formatting", "documentSymbol"} {
+		send(i+2, "textDocument/"+method, object{"textDocument": object{"uri": uri}, "position": position{2, units(prefix)}, "newName": "doubleIt", "context": object{"includeDeclaration": true}})
+	}
+	for i, text := range []string{strings.Replace(code, "twice", "missing", 1), code} {
+		send(0, "textDocument/didChange", object{"textDocument": document{URI: uri, Version: i + 2}, "contentChanges": []object{{"text": text}}})
+	}
+	send(10, "shutdown", object{})
+	send(0, "exit", object{})
+	if err := Serve(&input, &output); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(&output)
+	replies := map[int]string{}
+	var diagnostics []string
+	for i := 0; i < 13; i++ {
+		b, err := read(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m struct {
+			ID     int
+			Result json.RawMessage
+			Params json.RawMessage
+			Error  any
+		}
+		if err = json.Unmarshal(b, &m); err != nil || m.Error != nil {
+			t.Fatalf("%v %s", err, b)
+		}
+		if m.ID == 0 {
+			diagnostics = append(diagnostics, string(m.Params))
+		} else {
+			replies[m.ID] = string(m.Result)
+		}
+	}
+	for i, expected := range map[int]string{1: "utf-16", 2: model, 3: "pub fn twice", 4: "twice", 5: model, 6: fmt.Sprintf("\"character\":%d", units(prefix)), 7: "doubleIt", 8: "newText", 9: "main", 10: "null"} {
+		if !strings.Contains(replies[i], expected) {
+			t.Errorf("response %d: %s", i, replies[i])
+		}
+	}
+	if len(diagnostics) != 3 || !strings.Contains(diagnostics[0], "\"diagnostics\":[]") || !strings.Contains(diagnostics[1], "missing") && !strings.Contains(diagnostics[1], "Missing") || !strings.Contains(diagnostics[2], "\"diagnostics\":[]") {
+		t.Fatal(diagnostics)
+	}
+}
+
+func TestGoCompletionOnIncompleteBuffer(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "main.gora")
+	doc := document{URI: uriOf(file), Text: "import \"strconv\" as conv\nfn main() {\nconv.\n}"}
+	s := server{docs: map[string]document{file: doc}}
+	result, err := s.symbolRequest("textDocument/completion", file, params{Position: position{2, 5}})
+	if err != nil || !strings.Contains(fmt.Sprint(result), "Atoi") {
+		t.Fatalf("%v %v", err, result)
+	}
+}

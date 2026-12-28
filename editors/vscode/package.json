@@ -1,0 +1,24 @@
+{
+  "name": "gora-language",
+  "displayName": "Gora Language",
+  "publisher": "gora-local",
+  "description": "Gora language server, navigation, diagnostics, syntax and snippets.",
+  "version": "0.5.0",
+  "engines": {"vscode": "^1.85.0"},
+  "categories": ["Programming Languages", "Formatters"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:gora"],
+  "capabilities": {"untrustedWorkspaces": {"supported": "limited", "description": "Compiler execution is disabled in untrusted workspaces."}},
+  "contributes": {
+    "languages": [{"id":"gora","aliases":["Gora","gora"],"extensions":[".gora"],"configuration":"./language.json"}],
+    "grammars": [{"language":"gora","scopeName":"source.gora","path":"./grammar.json"}],
+    "snippets": [{"language":"gora","path":"./snippets.json"}],
+    "configuration": {
+      "title":"Gora",
+      "properties":{
+        "gora.compilerPath":{"type":"string","default":"gora","scope":"machine","description":"Gora executable on PATH or absolute path to bin/gora."},
+        "gora.checkOnSave":{"type":"boolean","default":true,"description":"Refresh imported package metadata on save. Live diagnostics remain enabled."}
+      }
+    }
+  }
+}

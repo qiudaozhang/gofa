@@ -1,0 +1,6 @@
+{
+ "Function":{"prefix":"fn","body":["fn ${1:name}(${2:x: int}) -> ${3:int} {","    return ${4:x}","}"]},
+ "Test":{"prefix":"test","body":["test \"${1:description}\" {","    assert ${2:true}","}"]},
+ "Match":{"prefix":"match","body":["match ${1:value} {","    ${2:pattern} => ${3:result},","    _ => ${4:fallback},","}"]},
+ "Select":{"prefix":"select","body":["select {","    case (value, ok) = <-${1:input} => {","        if !ok { return }","        ${2:println(value)}","    }","    case _ = <-${3:stop} => { return }","}"]}
+}

@@ -1,0 +1,10 @@
+package collections
+
+pub fn first<T>(items: List<T>) -> T? {
+    if items.len() == 0 { return nil }
+    return items[0]
+}
+
+pub fn within<T: comparable>(item: T, allowed: List<T>) -> bool {
+    return allowed.filter(x => x == item).len() > 0
+}

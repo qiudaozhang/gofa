@@ -1,0 +1,31 @@
+import "net/http/httptest"
+
+fn request(method: string, url: string, path: string, status: int) -> string throws {
+    let w = httptest.NewRecorder() ?? throw error("missing recorder")
+    let r = httptest.NewRequest(method, url, nil) ?? throw error("missing request")
+    try handle(w, r, path)
+    if w.Code != status {
+        throw error("unexpected HTTP status ${w.Code} for ${method} ${url}")
+    }
+    return w.Body.String()
+}
+
+test "工单持久化和重复关闭" {
+    let dir = try os.MkdirTemp("", "gora-issues-")
+    defer try os.RemoveAll(dir) catch err { println(err) }
+    let path = dir + "/test.db"
+    let body = try request("POST", "/issues?title=alpha", path, 201)
+    var item = Issue { id: "", title: "", priority: 0, closed: false }
+    try json.Unmarshal(bytes(body), mut item)
+    assert item.priority == 3 && !item.closed
+    let url = "/issues?id=" + item.id
+    assert try request("GET", url, path, 200) == body
+    let updated = try request("PATCH", url, path, 200)
+    assert strings.Contains(updated, "\"Closed\":true")
+    discard try request("PATCH", url, path, 409)
+    discard try request("GET", "/issues?id=none", path, 404)
+    discard try request("GET", "/issues", path, 400)
+    discard try request("POST", "/issues?title=a&priority=9", path, 400)
+    discard try request("POST", "/issues?title=%20", path, 400)
+    discard try request("DELETE", url, path, 405)
+}

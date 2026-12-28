@@ -1,0 +1,131 @@
+package compiler
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"go/importer"
+	"go/token"
+	"go/types"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// Load all export files for an import group in one go list invocation. The
+// same importer owns all package identities for a compilation, including
+// types shared between standard library and third-party dependencies.
+func newResolver(root string) *resolver {
+	r := &resolver{records: map[string]map[string]*record{}, root: root, packages: map[string]*types.Package{}, exports: map[string]string{}, functions: map[string]map[string]*function{}}
+	r.Importer = importer.ForCompiler(token.NewFileSet(), "gc", func(path string) (io.ReadCloser, error) {
+		file := r.exports[path]
+		if file == "" {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(file)
+	})
+	return r
+}
+func (r *resolver) prepare(specs []importSpec) error {
+	var paths []string
+	if len(specs) == 0 {
+		return nil
+	}
+
+	for _, spec := range specs {
+		if spec.local {
+			continue
+		}
+		path, err := strconv.Unquote(spec.path)
+		if err != nil {
+			return err
+		}
+		if path == "" || strings.HasPrefix(path, "-") || strings.Contains(path, "...") || strings.ContainsAny(path, " \n\r\t@") {
+			return fmt.Errorf("invalid Go import %q", path)
+		}
+		if r.exports[path] == "" {
+			paths = append(paths, path)
+		}
+	}
+	return r.loadExports(paths)
+}
+func (r *resolver) loadExports(paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	args := []string{"list", "-mod=readonly", "-deps", "-export", "-f", "{{.ImportPath}}\t{{.Export}}"}
+	cmd := exec.Command("go", append(args, paths...)...)
+	cmd.Dir = r.root
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("E0301: go list: %s (%w)", strings.TrimSpace(stderr.String()), err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		key, file, ok := strings.Cut(line, "\t")
+		if ok && file != "" {
+			r.exports[key] = file
+		}
+	}
+	return nil
+}
+
+// Build from a disposable module. Preserve pinned versions and checksums
+// and resolve local replacements relative to the original module.
+func (p *Project) writeModule(dir string) error {
+	mod, err := os.ReadFile(filepath.Join(p.Root, "go.mod"))
+	if os.IsNotExist(err) {
+		mod = []byte("module " + p.Module + "\n\ngo 1.23\n")
+	} else if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(dir, "go.mod"), mod, 0600); err != nil {
+		return err
+	}
+	sum, err := os.ReadFile(filepath.Join(p.Root, "go.sum"))
+	if err == nil {
+		if err = os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0600); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if !bytes.Contains(mod, []byte("replace")) {
+		return nil
+	}
+	cmd := exec.Command("go", "mod", "edit", "-json")
+	cmd.Dir = p.Root
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	raw, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+	type module struct{ Path, Version string }
+	var meta struct{ Replace []struct{ Old, New module } }
+	if err = json.Unmarshal(raw, &meta); err != nil {
+		return err
+	}
+	args := []string{"mod", "edit"}
+	for _, rep := range meta.Replace {
+		if rep.New.Version != "" || filepath.IsAbs(rep.New.Path) {
+			continue
+		}
+		key := rep.Old.Path
+		if rep.Old.Version != "" {
+			key += "@" + rep.Old.Version
+		}
+		args = append(args, "-replace="+key+"="+filepath.Join(p.Root, rep.New.Path))
+	}
+	if len(args) == 2 {
+		return nil
+	}
+	cmd = exec.Command("go", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	return cmd.Run()
+}

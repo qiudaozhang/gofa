@@ -1,0 +1,8 @@
+package model
+
+test "优先级边界" {
+    assert !validPriority(0)
+    assert validPriority(1)
+    assert validPriority(5)
+    assert !validPriority(6)
+}

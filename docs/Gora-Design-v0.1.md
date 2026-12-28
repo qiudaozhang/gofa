@@ -1,0 +1,725 @@
+# Gora 语言设计草案 0.1
+
+**讨论稿 · 已合并两轮语法决议。** 目标读者是准备写第一个 Gora 程序的人和实现编译器的人。第 1 节记录当前实现范围，第 2 节为 M2 可运行验收程序。其余章节包含尚未实现的目标语法。第 16 节汇总已定规则，其余细节仍可讨论。短例可省略所在函数、导入和业务类型，第 2 节是一份完整的目标程序。
+
+希望写一个命令行工具时，读者只需看函数签名就能知道输入、输出、可能的失败和修改行为。希望调用 Go 库时，可以直接对照它的文档。发生性能问题时，能找到对应的 Go 代码。
+
+**阅读路径**　先看 [完整程序](#demo)，再看 [错误与缺值](#failure)、[值与共享](#values)、[Go 边界](#interop)。最后的 [决议清单](#choices) 区分已确定的设计与待验证的细节。
+
+## 1. M1 至 M5 实现范围
+
+M5 接入第三方 Go 模块、跨包泛型、源码诊断和常驻语言服务器，使用 SQLite 工单服务验收。详见 [工程化记录](Engineering-M5.md)。
+
+M4 增加泛型函数和结构体、接口约束、枚举、穷尽匹配、通道、go 和 select。可运行示例见 [表达式](../examples/expressions/main.gora) 与 [并发](../examples/pipeline/main.gora)。[VS Code 扩展](../editors/vscode/README.md) 支持语法高亮、片段、保存诊断和文档格式化。M5 扩展了泛型的跨包支持，枚举仍以包内使用为主。
+
+M3 增加多文件与本地多包、test / assert、基础格式化、接口、表达式闭包、Go 方法和引用适配、raw 与 defer。[任务 API](../examples/api) 直接使用第 11 节的 HTTP 处理函数。已验证 Go 调用生成的库、读取数据与 EOF 同时到达、路由成功响应与异常响应。命令和使用限制见 [README](../README.md)。
+
+M2 新增结构体、可变参数、可选值、列表与映射、遍历、Go 多值解构、插值和集合 Lambda。[任务清单示例](../examples/tasks.gora) 与下节保持一致。当前边界见 [README](../README.md)。
+
+M1 已支持单文件编译、Go 包级函数签名检查、公开返回类型约束、私有返回类型推导、if / else、比较与短路、显式错误处理。以下代码可直接运行。twice 的成功结果推导为 int。fmt.Println 写入失败时传播错误，成功时丢弃字节数。
+
+```gora
+import "fmt"
+import "strconv"
+
+fn twice(text: string) throws {
+    let n = try strconv.Atoi(text)
+    return n + n
+}
+
+fn main() throws {
+    let answer = try twice("21")
+    discard try fmt.Println(answer)
+}
+```
+
+<a id="demo"></a>
+## 2. 先读一个完整的程序
+
+**任务清单工具**　读入文本，每行格式为“优先级|标题”。跳过空行和注释，拒绝坏数据，按优先级从高到低打印。文件缺失是一次失败，注释行只是没有任务。下面的写法把两者分开。
+
+```gora
+import "os"
+import "strconv"
+import "strings"
+
+struct Task {
+    title: string
+    priority: int
+
+    fn label() -> string {
+        return "[${self.priority}] ${self.title}"
+    }
+}
+
+fn parseLine(raw: string, line: int) -> Task? throws {
+    let text = strings.TrimSpace(raw)
+    if text == "" || strings.HasPrefix(text, "#") {
+        return nil
+    }
+
+    let (head, tail, found) = strings.Cut(text, "|")
+    if !found {
+        throw error("第 ${line} 行缺少 |")
+    }
+
+    let priority = try strconv.Atoi(strings.TrimSpace(head)) catch err {
+        throw wrap(err, "第 ${line} 行优先级无效")
+    }
+    let title = strings.TrimSpace(tail)
+    if priority < 1 || priority > 5 || title == "" {
+        throw error("第 ${line} 行需要 1 到 5 的优先级和非空标题")
+    }
+    return Task { title, priority }
+}
+
+fn load(path: string) -> List<Task> throws {
+    let data = try os.ReadFile(path)
+    var tasks: List<Task> = []
+    for (i, raw) in strings.Split(string(data), "\n").enumerated() {
+        if let task = try parseLine(raw, i + 1) {
+            tasks.push(task)
+        }
+    }
+    return tasks
+}
+
+fn main() throws {
+    let tasks = try load("tasks.txt")
+    for task in tasks.sortedBy(t => -t.priority) {
+        println(task.label())
+    }
+}
+```
+
+输入文件 tasks.txt
+
+```text
+# 今天
+2|更新文档
+5|修复登录
+2|补测试
+```
+
+预期标准输出
+
+```text
+[5] 修复登录
+[2] 更新文档
+[2] 补测试
+```
+
+相同优先级保持原顺序。将第 3 行改为 `x|修复登录`，程序在打印清单前退出，状态码为 1，标准错误包含“第 3 行优先级无效”和原始原因。空文件正常退出。自动化测试 TestTaskList 直接提取本节的程序与输入输出，覆盖 11 个场景。
+
+## 3. 书写与名字
+
+- UTF-8，标识符区分大小写，允许 Unicode 字母，后续字符允许数字。保留双下划线前缀供生成器使用。单行注释用 //，块注释用 /* */，文档注释用 ///。
+- 花括号界定块。行末能结束语句时换行结束语句，括号和方括号内可续行。下一行以点开头时延续调用链。多行列表允许末尾逗号。分号仅用于同一行分隔语句。
+- 类型用 PascalCase，函数、局部变量、字段用 lowerCamelCase，常量用 UPPER_SNAKE_CASE。Go 名字保留原拼写。格式化器统一四空格缩进。
+- 同一作用域禁止重名，内层遮蔽由 lint 提示。局部声明必须初始化。条件必须是 bool。赋值没有返回值。
+
+```gora
+const MAX_ROWS = 1_000
+let name = "Gora"
+var count: int = 0
+count += 1
+let greeting = "你好，${name}，共 ${count} 项"
+let literal = `原样保留 ${name} 和 \n`
+let mask: u8 = 0b1010_0001
+let port: u16 = 8_080
+let hex = 0xff
+```
+
+双引号支持转义与插值，反引号原样保留。插值表达式从左到右各求值一次，使用与 println 相同的默认格式。打印为便捷操作，忽略输出设备错误，要求可靠写入时用可失败的 I/O API。
+
+## 4. 类型、转换与运算
+
+| Gora | 语义与 Go 表示 |
+|---|---|
+| bool、string | Go bool、string。字符串允许任意字节 |
+| int、uint | 与 Go 目标机字长一致，持久化格式用定宽类型 |
+| i8、i16、i32、i64、u8、u16、u32、u64 | 对应 Go 有符号、无符号整数 |
+| byte、rune、f32、f64 | u8、i32、float32、float64 |
+| ()、never | 无结果、无法正常返回。首版仅用于控制流分析 |
+| T? | 明确缺值，不能直接作为 T 使用 |
+| (A, B) | 首版仅限多返回解构及迭代绑定 |
+| `List<T>`、`Map<K, V>`、`[T; N]` | 切片、映射、定长数组 |
+| 外部 Go 引用 | 编译器保留引用身份和可空信息，普通业务代码无需拼写指针 |
+| any | Go 动态值，仅在互操作或显式动态操作中使用，可携带 nil |
+
+```gora
+let x: i32 = 12
+let wide = i64(x)
+let small = try u8.checked(wide)       // 越界返回错误
+let low = u8.truncating(wide)       // 显式截取低位
+let ratio = f64(3) / 2.0
+let bytes = "秋".byteLen()          // 3
+let points = "秋".runes().len()     // 1
+let pair: [int; 2] = [10, 20]
+```
+
+整数常量按上下文定型，默认 int，浮点默认 f64。变量间不隐式转换。保证精确的拓宽可直接写目标类型，整数缩窄和符号不安全的转换必须明确策略。整数运算沿用 Go 溢出、向零整除及取余语义。整数除零、非法下标为 panic。浮点遵循 IEEE 754。字符串不开放整数下标，用 bytes() 或 runes() 表明单位。string(data) 接受字节切片，不校验 UTF-8。
+
+**绑定优先级由高到低**　调用、下标、成员、?. → 前缀 try、!、-、~ → 乘除余 → 加减 → 移位 → 按位与、异或、或 → 比较 → && → || → ?? → catch。比较不可连写，?? 右结合，其余二元运算左结合。区间用于 for 和切片。泛型调用显式实参采用 `f<Type>(x)`，只有紧贴名字且类型列表后紧跟左括号才按泛型调用解析，歧义比较用括号。
+
+<a id="values"></a>
+## 5. 值、修改与共享
+
+**推荐 let 固定绑定，var 允许修改。** 类似 Go，结构体和数组复制值，切片、映射、指针、通道复制描述符或地址。let 不提供深冻结或线程安全保证。
+
+```gora
+struct Counter {
+    value: int = 0
+
+    fn current() -> int { return self.value }
+    mut fn bump() { self.value += 1 }
+}
+
+var a = Counter {}
+var b = a
+b.bump()
+println(a.value, b.value)     // 0 1
+
+let fixed = Counter {}
+fixed.bump()                  // 编译错误，修改值接收者需要 var
+```
+
+实例字段和方法通过 self 访问。普通方法按值接收，mut fn 允许修改当前实例，由编译器生成 Go 指针接收者。调用写作 b.bump()，接收者必须可修改。普通参数默认只读。需要改写调用者的值时，声明和调用两端都写 mut，只接受 var 变量及其可寻址的可变字段或列表元素。let、临时值和 Map 下标不能直接传给 mut 参数。
+
+```gora
+let source = [1, 2]
+var alias = source
+alias[0] = 9
+println(source[0])            // 9，底层存储共享
+var copy = source.clone()
+copy[0] = 7
+println(source[0])            // 9，clone 只复制一层
+
+fn reset(mut counter: Counter) {
+    counter.value = 0
+}
+reset(mut b)
+println(b.value)              // 0
+
+var counters = [a, b]
+for mut counter in counters {
+    counter.bump()
+}
+```
+
+普通 for 按值读取。for mut 逐项修改原列表，循环体不能增删该列表的元素。编译器用下标访问原元素，避免修改临时副本。列表和映射的写操作要求通过可变路径进行。
+
+push 是否重新分配沿用 Go 切片规则，赋值不复制底层元素。调用外部 Go 函数时，传入切片仍可能被修改。若希望 let 保证观察到的值永不变化，需要选择不同的集合策略，见第 16 节。
+
+## 6. 函数、闭包与控制流
+
+```gora
+fn square(x: int) -> int => x * x
+fn greet(name: string, prefix: string = "你好") -> string {
+    return "${prefix}，${name}"
+}
+let a = greet("Ada")
+let b = greet("Ada", prefix: "早上好")
+
+fn apply(x: int, f: fn(int) -> int) -> int {
+    return f(x)
+}
+let base = 10
+let add: fn(int) -> int = n => n + base
+let result = apply(2, add)
+let (before, after, found) = strings.Cut("a=b", "=")
+```
+
+### 函数签名与推导
+
+- 公开函数、公开方法和公开接口方法必须显式写出返回类型。无返回值统一写作 `-> ()`。参数类型始终显式声明，Lambda 可从上下文获得参数类型。
+- 私有函数和私有方法可以省略结果类型。块函数从所有正常返回路径推导，单表达式函数从表达式推导。没有值返回时推导为 ()。存在不一致的返回类型、仅返回 nil 或递归依赖无法推导时，要求补写类型。
+- throws 独立于结果推导。向外传播错误时必须写明 throws，即使函数是私有的。throw 路径不参与成功值推导。
+
+```gora
+pub fn double(n: int) -> int => n * 2
+pub fn logName(name: string) -> () { println(name) }
+pub fn saveAll(tasks: List<Task>) -> () throws { try save(tasks) }
+
+fn triple(n: int) => n * 3
+fn larger(a: int, b: int) {
+    if a > b { return a }
+    return b
+}
+fn parseCount(text: string) throws => try strconv.Atoi(text)
+```
+
+### Lambda 与调用
+
+```gora
+let titles = tasks.map(task => task.title)
+let plus: fn(int, int) -> int = (a, b) => a + b
+let ready: fn() -> bool = () => true
+```
+
+单参数可省略括号，零参数或多参数使用括号。暂不引入 apply、also 等作用域函数，也不注入隐式 it。实例方法中的 self 始终指向当前接收者。
+
+默认参数限尾部编译期常量，命名参数排在位置参数后，按书写顺序求值。只对 Gora 直接调用开放。函数值保留完整参数表。闭包捕获 let 的值和 var 的共享变量，每轮循环创建新绑定。
+
+```gora
+let grade = if score >= 60 { "通过" } else { "重试" }
+var total = 0
+for i in 0..<10 {
+    if i == 3 { continue }
+    total += i
+}
+for n in 1..=3 { println(n) }
+while total > 0 { total -= 1 }
+loop {
+    if ready() { break }
+}
+```
+
+区间上界显式开闭，端点各求值一次，降序区间为空。if 作表达式必须有 else，取被选分支末表达式，两个正常分支结果类型一致。&&、||、??、?. 短路，失败传播不得提前执行另一分支。函数实参和操作数从左到右各求值一次。
+
+<a id="failure"></a>
+## 7. 缺值、失败与资源释放
+
+用任务查找说明四种返回契约。
+
+| 签名 | 调用者知道什么 | 典型场景 |
+|---|---|---|
+| `-> Task` | 一定得到任务 | 根据已验证参数构造 |
+| `-> Task?` | 可能没有任务 | 内存查找 |
+| `-> Task throws` | 得到任务或失败 | 严格解析必填行 |
+| `-> Task? throws` | 成功时也可能没有任务 | 数据库查找或解析注释行 |
+
+throws 标注函数可能返回错误，? 只参与可选类型、可选访问和缺值处理。私有无值函数可写 `fn save() throws`，公开形式为 `pub fn save() -> () throws`。try 只处理紧随其后的可失败调用，成功后保留原结果的可空性。没有 catch 时，错误返回给调用者，因此外层函数必须声明 throws。带 catch 时可以在普通函数内恢复。
+
+```gora
+let task = try find(id)                     // Task?
+let title = task?.title ?? "未分配"       // string
+if let t = task {
+    println(t.label())
+}
+let required = task ?? throw error("任务不存在")
+
+// 等价的紧凑写法，先传播查询错误，再检查缺值
+let foundTask = try find(id) ?? throw error("任务不存在")
+```
+
+nil 只能写入可选类型或动态边界。普通可选值内部可生成含 value 和 ok 的结构，指针可选值可直接用 nil 表示。禁止重复可选类型。泛型将产生嵌套可选值时拒绝实例化，需显式使用枚举表达两层状态。?. 对已可选结果扁平化，?? 右侧惰性求值。空串、0、false 和空列表都是有效值。
+
+```gora
+fn save(tasks: List<Task>) throws {
+    let data = try encode(tasks)
+    try os.WriteFile("tasks.txt", data, 0o600)
+}
+
+fn refresh() throws {
+    let tasks = try load("tasks.txt") catch err {
+        throw wrap(err, "刷新清单失败")
+    }
+    try save(tasks)
+}
+
+let limit = try strconv.Atoi(input) catch err {
+    println("采用默认条数", err)
+    20
+}
+```
+
+catch 只接收紧邻调用产生的 error。恢复分支的值必须与成功值一致，也允许 return、throw 等终止控制流。throw 只能出现在可失败函数中，接受非空 error。wrap 保留原始错误供 Go errors.Is / As 检查。panic 表示程序缺陷，catch 不拦截它。
+
+```gora
+save(tasks)                     // 错误，失败未处理
+try save(tasks)                    // 传播
+try save(tasks) catch err { println(err) }
+discard save(tasks)             // 明确放弃所有结果，包括错误
+discard try fmt.Println("完成")    // 仅丢弃写入字节数，传播错误
+```
+
+**清理**　defer 在注册点求值参数，在函数返回前逆序执行，循环内也遵循函数作用域。清理出错需要明确策略。
+
+```gora
+fn inspect(path: string) throws {
+    let file = try os.Open(path) ?? throw error("没有文件句柄")
+    defer try file.Close() catch err { println("关闭失败", err) }
+    let info = try file.Stat() ?? throw error("没有文件信息")
+    println(info.Name())
+}
+```
+
+defer 的 catch 在清理时运行，首版禁止从清理块向外 return、throw 或未捕获的 try。要求 Close 成功的写入流程应在成功路径显式检查关闭结果。入口 main() throws 返回错误时，先完成函数清理，再向 stderr 打印错误并退出 1。
+
+## 8. 结构体、接口与泛型
+
+```gora
+pub struct User {
+    pub id: i64
+    pub name: string
+    pub nickname: string? = nil
+
+    pub fn display() -> string {
+        return self.nickname ?? self.name
+    }
+}
+
+let user = User { id: 1, name: "Ada" }
+let renamed = User { ..user, name: "Grace" }
+```
+
+字段按名初始化，无默认值的字段必须提供。展开只能置于首位且最多一次，复制规则见第 5 节。可见性默认包内，pub 跨包公开。带不可见必填字段的类型由所在包提供工厂函数。组合使用显式字段和转发，避免隐式方法提升。
+
+```gora
+pub interface Named {
+    fn display() -> string
+}
+
+fn show(item: Named) {
+    println(item.display())
+}
+
+fn first<T>(items: List<T>) -> T? {
+    if items.len() == 0 { return nil }
+    return items[0]
+}
+
+fn labels<T: Named>(items: List<T>) -> List<string> {
+    return items.map(item => item.display())
+}
+
+show(user)
+let names = labels([user, renamed])
+let empty = first<int>([])
+```
+
+泛型结构体在构造时显式指定类型。方法沿用接收者上的类型参数。
+
+```gora
+struct Box<T> {
+    value: T
+
+    fn get() -> T => self.value
+
+    mut fn set(next: T) {
+        self.value = next
+    }
+}
+
+fn unbox<T>(box: Box<T>) -> T => box.get()
+```
+
+接口按方法集隐式满足，公开接口的方法默认公开。只读方法可由值和指针提供，mut 方法只有指针进入相应接口方法集。泛型无隐式数值提升，不能推断时显式指定。Map 键必须满足 comparable。首版不支持给方法新增独立类型参数，map 等集合操作由编译器解析成泛型自由函数。
+
+## 9. 枚举与穷尽匹配
+
+```gora
+enum Command {
+    Add(title: string, priority: int)
+    Done(id: int)
+    ListAll
+}
+
+fn describe(cmd: Command) -> string {
+    return match cmd {
+        Command.Add(title, p) => "新增 ${title}，优先级 ${p}",
+        Command.Done(id) => "完成 #${id}",
+        Command.ListAll => "列出全部",
+    }
+}
+let cmd = Command.Add("写测试", 3)
+```
+
+match 自上而下匹配，只执行一个分支，无穿透。枚举必须穷尽，新增成员会使遗漏分支的调用方编译失败。带守卫的分支不计入穷尽性。开放类型必须有兜底。
+
+```gora
+let text = match code {
+    200 => "成功",
+    401 | 403 => "没有权限",
+    n if n >= 500 => "服务异常",
+    _ => "其他",
+}
+```
+
+初版按标签和载荷字段生成 Go 结构体，避免依赖反射。载荷之和可能增加内存占用。直接递归的枚举需要间接存储，具体表示由编译器处理。公开枚举提供构造和检查方法，对 Go 传入的非法标签显式报错。
+
+## 10. 集合与计算成本
+
+```gora
+let titles = tasks
+    .filter(t => t.priority >= 3)
+    .map(t => t.title)
+    .take(10)
+
+var counts: Map<string, int> = {}
+for title in titles {
+    counts[title] = (counts[title] ?? 0) + 1
+}
+for (key, count) in counts {
+    println(key, count)
+}
+```
+
+enumerated() 依次产生从 0 开始的索引和元素，仅用于迭代。区间切片 buf[a..<b] 与原列表共享底层存储。列表基于 0 下标，越界 panic，get(i) 返回可选值。push 修改原列表。map、filter 和 sortedBy 返回新列表。sortedBy 稳定排序，键对每个元素计算一次。take(n) 取前 n 项，负数拒绝，超过长度取全部，结果为浅拷贝。Map 无迭代顺序保证。空字面量需要上下文推断。
+
+Map 下标读取返回 V?。当 V 自身可选时，要求用 getEntry(k) 解构为 (V, bool)，避免把“存在且为空”和“键不存在”合并。写入 nil 对可选值表示存储空值，删除用 remove。
+
+**默认立即计算。** 先完成所有 filter，再执行 map。若回调记录日志或可能失败，融合循环会改变观察顺序。编译器仅在证明等价后才能融合。需要严格提前停止时直接写循环。
+
+```gora
+var top: List<string> = []
+for task in tasks {
+    if task.priority < 3 { continue }
+    top.push(task.title)
+    if top.len() == 10 { break }
+}
+```
+
+<a id="interop"></a>
+## 11. Go 互操作边界
+
+直接 import Go 包，保持导出名和参数顺序，调用方可对照原包文档。由静态签名决定行为，避免按函数名猜测。
+
+| Go 返回类型 | Gora 默认视图 |
+|---|---|
+| int 或 string | int 或 string |
+| (string, string, bool) | 三值解构，bool 不自动转可选 |
+| error | 无值可失败调用 |
+| (T, error) | `-> T throws` |
+| (A, B, error) | `-> (A, B) throws` |
+| (*T, error) | `-> T? throws`，保留外部引用身份，成功后仍须证明非空 |
+| []byte | `List<byte>`，保留底层 nil 与空切片表示 |
+| 非 error 的接口、指针、函数、通道 | 默认可空，在使用前显式解包 |
+
+只识别末位静态类型为 Go 内建 error 或其类型别名的结果。已知成功必不为空的 API 以后可用受审查的声明文件收窄。接口内装有带类型的 nil 指针时，接口本身仍可能非 nil。Gora 不承诺检测 Go 实现内部的空指针。
+
+**部分成功是最容易漏掉的例外。** 例如读取时可能同时返回有效字节和错误。对这样的调用用 raw 保留原始返回值，避免 try 提前退出。
+
+```gora
+let (n, err) = raw reader.Read(buf)
+if n > 0 {
+    consume(buf[0..<n])
+}
+if let cause = err {
+    if !errors.Is(cause, io.EOF) { throw cause }
+}
+```
+
+raw 仅允许直接 Go 调用，此处 err 类型为 error?。对已知有部分结果的标准库函数，lint 提醒检查 raw。Go 返回的 nil map 可读，写入前应 clone 到可写映射，直接写 nil map 沿用 Go panic。涉及 nil 差异的 API 通过 go.isNil(x) 明确检测底层表示。
+
+**隐藏指针**　保留 Go 标准库和第三方包的原始导出名，例如 os.ReadFile、json.Unmarshal。传递地址时用 mut 标明可能写回。以下示例中，编译器为 mut config 生成 Go 的 &config，即使 json.Unmarshal 的第二个参数声明为 any。普通 config 依旧按值传递。
+
+```gora
+import "os"
+import "encoding/json"
+
+struct Config {
+    pub port: int = 8080
+}
+
+fn loadConfig(path: string) -> Config throws {
+    let data = try os.ReadFile(path)
+    var config = Config {}
+    try json.Unmarshal(data, mut config)
+    return config
+}
+```
+
+对 Go 返回的指针和由回调签名确定的引用参数，编译器保留底层引用，成员访问自动解引用。若无法从签名或互操作声明确认传递方式，应报告诊断，禁止猜测并静默复制对象。
+
+**反向导出**　pub fn loadTasks 生成 Go 的 LoadTasks，pub 字段同理，名称碰撞报错。Go 接口实现按最终 Go 方法名、完整签名和接收者匹配。可选标量需要生成具名辅助类型，不承诺第三方 Go 库自动理解其含义。首版不承诺任意 Gora 类型都能作为 Go 公共 API。
+
+### 一个 HTTP 处理函数
+
+```gora
+import "net/http"
+import "encoding/json"
+
+fn listTasks(w: http.ResponseWriter, r: http.Request) {
+    let tasks = try load("tasks.txt") catch err {
+        println(err)
+        http.Error(w, "读取失败", 500)
+        return
+    }
+    let titles = tasks.map(t => t.title)
+    let data = try json.Marshal(titles) catch err {
+        println(err)
+        http.Error(w, "编码失败", 500)
+        return
+    }
+    let headers = w.Header()
+    headers.Set("Content-Type", "application/json")
+    discard try w.Write(data) catch err {
+        println("响应写入失败", err)
+        0
+    }
+}
+```
+
+这个例子展示已知 http.HandlerFunc 签名下的处理逻辑。适配器保留底层 *http.Request 引用，不复制请求。注册到 Go 回调时，需要适配层对外部传入的接口和指针做非空检查。不能把收窄了入参类型的函数直接冒充任意 Go 回调。输出标题列表避免依赖私有字段的 JSON 序列化。
+
+## 12. 并发与取消
+
+保留 goroutine、通道和 select。首版不用 async/await。发送用 <-，接收用前缀 <-，单次接收必须解构出是否仍有值，遍历自动处理关闭。
+
+```gora
+fn produce(out: Send<int>) {
+    defer close(out)
+    for n in 1..=3 {
+        out <- n
+    }
+}
+
+fn main() {
+    let ch = channel<int>(1)
+    go produce(ch)
+    var sum = 0
+    for n in ch {
+        sum += n
+    }
+    println(sum)                     // 6
+}
+```
+
+`Channel<T>` 可以收窄为 `Send<T>` 或 `Recv<T>`。go 只接受无结果且不可失败的调用，父线程先求值实参。子任务的失败必须显式发送或在子任务内处理。main 返回不会自动等待后台任务。发送者负责关闭，重复关闭或向已关闭通道发送会 panic。
+
+```gora
+fn forward(input: Recv<int>, output: Send<int>, stop: Recv<bool>) {
+    loop {
+        select {
+            case (value, ok) = <-input => {
+                if !ok { return }
+                select {
+                    case output <- value => {}
+                    case _ = <-stop => { return }
+                }
+            }
+            case _ = <-stop => { return }
+        }
+    }
+}
+```
+
+关闭 stop 广播取消，_ 显式忽略整次接收。多个分支同时就绪沿用 Go select 规则，取消没有绝对优先级。这个函数只转发，输出通道由调用方管理。并发访问共享 var 仍须同步，测试支持 Go 竞态检测。网络库优先透传 context.Context。结构化任务组留给标准库讨论。
+
+## 13. 模块、依赖与测试
+
+一个目录一个包，默认用目录名。带 main 的命令包生成 Go package main。入口省略 package，库允许显式声明。import 默认引用 Go 包，gora 前缀引用本项目包。
+
+```text
+tasks/
+    go.mod
+    cmd/tasks/main.gora
+    model/task.gora
+    model/task_test.gora
+```
+
+```gora
+package model
+
+pub fn validPriority(n: int) -> bool {
+    return n >= 1 && n <= 5
+}
+```
+
+```gora
+import gora "model"
+import "fmt" as f
+
+fn main() throws {
+    discard try f.Println(model.validPriority(4))
+}
+```
+
+先复用 go.mod 和 go.sum，不新增包管理器。Gora 项目内路径相对于模块根，禁止循环依赖。外部 Gora 包首阶段以生成的 Go API 分发。测试文件仅在测试构建中编译。
+
+```gora
+package model
+
+test "优先级边界" {
+    assert !validPriority(0)
+    assert validPriority(1)
+    assert validPriority(5)
+    assert !validPriority(6)
+}
+```
+
+test 是测试入口，可用 try 将失败报告到测试框架。assert 的表达式只执行一次，失败展示源文件、行号和表达式。生产代码不引入测试依赖。
+
+## 14. 编译、诊断与工具
+
+以下命令均已实现。单文件示例从仓库根目录运行，项目命令可以在 examples/api 下运行。fmt 目前统一缩进与行尾，使用 --check 可仅检查。
+
+```sh
+gora run examples/hello.gora
+gora build examples/hello.gora
+gora emit examples/hello.gora
+gora check examples/hello.gora
+gora check ./...
+gora check --tests ./...
+gora fmt ./...
+gora test -race ./...
+gora build -o tasks-api .
+```
+
+建议的实现顺序为解析带位置的 AST → 收集包和函数签名 → 导入 Go 类型信息 → 类型和控制流检查 → 展开错误传播、可选值与模式匹配 → 生成 Go 并记录源码位置 → 调用 Go 工具链。先用显式临时变量保存求值顺序，等有优化需求后再决定是否需要通用 IR。
+
+```gora
+fn readCount(text: string) -> int throws {
+    let n = try strconv.Atoi(text)
+    return n + 1
+}
+```
+
+对应的 Go 代码可以长这样。
+
+```go
+func readCount(text string) (int, error) {
+    n, err := strconv.Atoi(text)
+    if err != nil {
+        return 0, err
+    }
+    return n + 1, nil
+}
+```
+
+生成器实际使用避免名字冲突的临时变量。条件右侧的 try 必须留在条件内部。诊断优先定位到用户源码，保留生成文件用于排查。
+
+```text
+tasks.gora:8:13  E0201  调用 load 返回的错误没有处理
+  8 | let tasks = load(path)
+                  ^^^^^^^^^^
+当前函数允许失败，可写 try load(path)。
+若要在这里恢复，请使用 catch。
+```
+
+构建缓存键至少包含源文件、依赖公开签名、编译器版本、Go 工具链版本、目标平台和构建选项。用等价手写 Go 做基准，分别记录冷构建、无改动构建、修改单个函数体后的构建、二进制大小、启动时间和运行期分配。尚无数据前不承诺零开销。
+
+## 15. 交付顺序与验收
+
+| 阶段 | 交付范围 | 通过条件 |
+|---|---|---|
+| 起点 | 单文件、简单函数、Go 调用 | hello 可运行，坏输入退出 1 |
+| M1 失败路径（已实现） | Go 签名、公开返回类型检查、私有推导、throws / try / catch / throw、discard、if 与比较 | 未处理错误定位到源码，失败时调用只执行一次，短路不误执行 |
+| M2 数据处理（验收通过） | struct、self、mut、可选值、列表、循环、解构、插值、箭头 Lambda 与基础集合函数 | 第 2 节原样编译，正常、空文件、坏行、文件缺失、同优先级均通过 |
+| M3 真实项目（验收通过） | 多包、测试、格式化、接口、闭包、Go 引用适配、raw、回调适配、defer | HTTP 示例能注册并测试，部分读取不会丢数据，Go 调用导出的库 |
+| M4 表达能力（验收通过） | 泛型、枚举、match、并发、select、编辑器支持 | 新增枚举分支能诊断漏匹配，取消测试无遗留任务，竞态测试通过 |
+| M5 工程化 | Go 模块、跨包泛型、性能测量、源码诊断、LSP | SQLite API 重启持久化、错误状态、跨包调用与编辑器协议测试 |
+
+阶段按依赖拆分，没有时间承诺。默认参数、命名实参和完整数值转换可以独立延后。每阶段都保留生成 Go 快照、负例诊断和实际运行测试。
+
+<a id="choices"></a>
+## 16. 已定规则与后续验证
+
+| 已定规则 | 应通过的检查 |
+|---|---|
+| fn、显式公开签名、私有返回类型可推导 | 公开函数省略结果报错，私有的块函数和单表达式函数都能推导 |
+| throws、try、catch、throw | 查无记录返回 nil，读取失败走错误路径，恢复分支能给默认值 |
+| struct、self、mut | 可变参数修改调用者的值，let 和临时值不能传给 mut 参数 |
+| `List<T>`、`Map<K, V>`、箭头 Lambda | 从集合元素推导参数类型，显式参数名不依赖隐式 it |
+| 保留 Go API 拼写，隐藏常规指针操作 | os.ReadFile 保持原名，mut config 传递地址，回调避免复制请求对象 |
+| 暂不引入作用域函数 | 用普通局部变量、结构体初始化、if let 和显式 Lambda 表达相同逻辑 |
+
+**仍需验证的实现细节**
+
+- 外部 Go 回调的非空契约由哪些声明提供，缺少契约时如何报告无法安全适配的签名？
+- 可变迭代时如何诊断通过别名修改列表长度的操作？
+- 哪些 Go API 会返回部分结果，需要优先提示使用 raw？
+
+集合的浅层共享、立即计算和显式 discard 目前沿用草案建议。后续通过实际程序评估分配成本和可读性。
