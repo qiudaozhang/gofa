@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"fmt"
-	"go/types"
 	"maps"
 	"strconv"
 	"strings"
@@ -164,48 +163,33 @@ func (g *lowerer) field(e *expr) value {
 		}
 		return value{irSelector{x: irIdent(e.base.atom), name: e.atom}, g.goType(obj.Type())}
 	}
+	plan := e.selectorPlan
+	if plan == nil {
+		fail(e.pos, "missing field resolution")
+	}
 	v := g.eval(e.base)
-	typ := v.typ
-	if t := g.lookupType(typ); t != nil {
-		obj, _, _ := types.LookupFieldOrMethod(t, true, nil, e.atom)
-		if obj != nil && obj.Exported() {
-			return value{irSel(v.code, e.atom), g.goType(obj.Type())}
+	switch plan.kind {
+	case selectorGoField:
+		return value{irSel(v.code, e.atom), plan.typ}
+	case selectorRecordField:
+		if !e.safe {
+			return value{irSel(v.code, plan.name), plan.typ}
 		}
-	}
-	if e.safe {
-		elem, ok := typ.OptionalElem()
-		if !ok {
-			fail(e.pos, "?. requires optional receiver")
+		result := plan.typ
+		rhs := irExpr(irSel(irSel(v.code, "item"), plan.name))
+		if !result.IsOptional() {
+			result = typeOptional(result)
+			rhs = irComposite{typ: result.String(), fields: []irField{
+				{key: "item", value: rhs},
+				{key: "ok", value: irLit{"true"}},
+			}}
 		}
-		typ = elem
+		t := g.temp()
+		g.emit(irVar{name: t, typ: result.String()})
+		g.emit(irIf{cond: irSel(v.code, "ok"), body: []irStmt{irOne("=", irIdent(t), rhs)}})
+		return value{irIdent(t), result}
 	}
-	if r, b := g.recordType(typ); r != nil {
-		for _, f := range r.fields {
-			if f.name == e.atom {
-				if strings.Contains(r.name, ".") && !f.public {
-					fail(e.pos, "private field %s", f.name)
-				}
-				f.typ = b.apply(f.typ)
-				if !e.safe {
-					return value{irSel(v.code, f.goName()), f.typ}
-				}
-				result := f.typ
-				rhs := irExpr(irSel(irSel(v.code, "item"), f.goName()))
-				if !result.IsOptional() {
-					result = typeOptional(result)
-					rhs = irComposite{typ: result.String(), fields: []irField{
-						{key: "item", value: rhs},
-						{key: "ok", value: irLit{"true"}},
-					}}
-				}
-				t := g.temp()
-				g.emit(irVar{name: t, typ: result.String()})
-				g.emit(irIf{cond: irSel(v.code, "ok"), body: []irStmt{irOne("=", irIdent(t), rhs)}})
-				return value{irIdent(t), result}
-			}
-		}
-	}
-	fail(e.pos, "unknown field %s on %s", e.atom, typ.String())
+	fail(e.pos, "missing field resolution")
 	return value{}
 }
 func (g *lowerer) coalesce(e *expr, v value) value {

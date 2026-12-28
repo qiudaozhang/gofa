@@ -2591,7 +2591,9 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 	if gt := tc.c.lookupType(base); gt != nil {
 		obj, _, _ := types.LookupFieldOrMethod(gt, true, nil, e.atom)
 		if obj != nil && obj.Exported() {
-			return tc.c.goType(obj.Type())
+			typ := tc.c.goType(obj.Type())
+			e.selectorPlan = &selectorPlan{kind: selectorGoField, typ: typ}
+			return typ
 		}
 	}
 	if e.safe {
@@ -2617,6 +2619,7 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 					return Type{}
 				}
 				ft := b.apply(f.typ)
+				e.selectorPlan = &selectorPlan{kind: selectorRecordField, name: f.goName(), typ: ft}
 				if e.safe {
 					if ft.IsOptional() {
 						return ft

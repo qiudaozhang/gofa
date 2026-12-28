@@ -80,13 +80,27 @@ type recordLiteralPlan struct {
 	defaults []field
 }
 
+type selectorKind uint8
+
+const (
+	selectorGoField selectorKind = iota + 1
+	selectorRecordField
+)
+
+type selectorPlan struct {
+	kind selectorKind
+	name string
+	typ  Type
+}
+
 type expr struct {
 	scopeStart, scopeEnd, recoveryStart, recoveryEnd int
-	// Enum constructors, record literals and match subjects are resolved by
-	// the type checker before lowering.
-	enumType    *enumeration
-	enumVariant variant
-	recordPlan  *recordLiteralPlan
+	// Enum constructors, record literals, selectors and match subjects are
+	// resolved by the type checker before lowering.
+	enumType     *enumeration
+	enumVariant  variant
+	recordPlan   *recordLiteralPlan
+	selectorPlan *selectorPlan
 	// Free calls and function references are resolved by the type checker
 	// before lowering.
 	target              *function

@@ -90,3 +90,9 @@ fn main() { echo(value()) println("${value()}") }
 [类型检查](../internal/compiler/typecheck.go) 在解析记录字面量时把结构体定义、泛型替换、与 `e.names` 对齐的字段列表以及缺失字段的默认值列表保存为 [记录字面量计划](../internal/compiler/parser.go)。[lowering](../internal/compiler/data.go) 直接按计划生成复合字面量和默认值求值顺序，不再重新查找结构体、比较字段名或重复校验私有字段/缺失字段；递归默认值的运行时防护保持不变。
 
 [记录字面量运行测试](../internal/compiler/m13_test.go) 覆盖部分显式字段加默认值、字段乱序、泛型字段替换和默认值求值副作用；既有样例与 golden 快照保持一致。
+
+## 13.11 字段选择计划
+
+[类型检查](../internal/compiler/typecheck.go) 在字段选择时记录实际命中的分支：[选择计划](../internal/compiler/parser.go) 区分 Go 字段/方法与记录字段，记录结构体字段的生成 Go 名称以及泛型替换后的字段类型（可选接收者 `?.` 保留原始字段类型供 lowering 包装）。[lowering](../internal/compiler/data.go) 直接消费该计划生成选择器或可选字段访问，不再重新调用 `lookupType`/`LookupFieldOrMethod`、查找记录字段或重复校验私有字段和 `?.` 接收者类型。
+
+[字段选择运行测试](../internal/compiler/m13_test.go) 覆盖泛型记录字段、可选接收者的普通字段与可空字段以及缺失值默认路径；既有 Go 字段访问、示例与 golden 快照保持一致。

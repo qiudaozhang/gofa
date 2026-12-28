@@ -196,3 +196,35 @@ fn main() {
 		t.Fatalf("%v: got %q, want %q", err, out, want)
 	}
 }
+
+// Field selectors reuse the branch and substituted field type selected by type
+// checking, including optional receiver `?.` unwrapping for record fields.
+func TestResolvedFieldSelectionPlanRuntime(t *testing.T) {
+	src := `struct Box<T> {
+    value: T
+    label: string = "box"
+}
+
+struct Maybe {
+    count: int?
+}
+
+fn main() {
+    let b = Box<int> { value: 41 }
+    let opt: Box<int>? = b
+    let none: Box<int>? = nil
+    println(b.value, b.label)
+    println(opt?.value ?? 0, opt?.label ?? "none")
+    println(none?.value ?? 7, none?.label ?? "missing")
+    let some: Maybe? = Maybe { count: 5 }
+    let empty: Maybe? = Maybe { count: nil }
+    println(some?.count ?? -1, empty?.count ?? -2)
+}
+`
+	bin := compileBinary(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	const want = "41 box\n41 box\n7 missing\n5 -2\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%v: got %q, want %q", err, out, want)
+	}
+}
