@@ -8,6 +8,9 @@ import (
 )
 
 func TestRecursiveCheck(t *testing.T) {
+	if testing.Short() {
+		t.Skip("recursive examples include issueboard, which requires Go 1.26+")
+	}
 	if err := execute([]string{"check", "../../examples/..."}); err != nil {
 		t.Fatal(err)
 	}
