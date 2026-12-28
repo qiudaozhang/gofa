@@ -174,7 +174,7 @@ func (p *parser) typeParams() []param {
 	var out []param
 	seen := map[string]bool{}
 	for {
-		t := param{name: p.ident(), typ: typeBasic("any")}
+		t := param{name: p.ident(), typ: typeBasic("any"), pos: p.pos}
 		if seen[t.name] {
 			fail(p.pos, "duplicate type parameter %s", t.name)
 		}

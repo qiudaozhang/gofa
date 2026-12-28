@@ -38,6 +38,7 @@ type param struct {
 	name    string
 	typ     Type
 	mutable bool
+	pos     scanner.Position
 }
 type function struct {
 	generic                  []param
@@ -89,81 +90,6 @@ type parser struct {
 	pos       scanner.Position
 }
 
-// Diagnostic carries a source position, a stable error code and a message.
-// Compiler-generated diagnostics use this type directly; diagnostics that
-// originate in generated Go are converted at the codegen boundary.
-type Diagnostic struct {
-	Pos     scanner.Position
-	Code    string
-	Message string
-}
-
-func (d *Diagnostic) Error() string {
-	body := d.Message
-	if d.Code != "" {
-		body = d.Code + ": " + body
-	}
-	if d.Pos.Filename == "" && d.Pos.Line == 0 {
-		return body
-	}
-	return d.Pos.String() + ": " + body
-}
-
-func newDiagnostic(pos scanner.Position, message string) *Diagnostic {
-	code, rest := splitCode(message)
-	if code == "" {
-		code = classifyCode(message)
-	}
-	return &Diagnostic{Pos: pos, Code: code, Message: rest}
-}
-
-func splitCode(message string) (string, string) {
-	if len(message) >= 7 && message[0] == 'E' && message[5] == ':' &&
-		message[1] >= '0' && message[1] <= '9' &&
-		message[2] >= '0' && message[2] <= '9' &&
-		message[3] >= '0' && message[3] <= '9' &&
-		message[4] >= '0' && message[4] <= '9' {
-		return message[:5], strings.TrimSpace(message[6:])
-	}
-	return "", message
-}
-
-func classifyCode(message string) string {
-	switch {
-	case strings.HasPrefix(message, "E0201:"):
-		return "E0201"
-	case strings.HasPrefix(message, "E0301:"):
-		return "E0301"
-	case strings.Contains(message, "non-exhaustive"):
-		return "E0401"
-	case strings.Contains(message, "undefined:") || strings.Contains(message, "unknown "):
-		return "E0102"
-	case strings.Contains(message, "cannot use"):
-		return "E0103"
-	default:
-		return "E0100"
-	}
-}
-
-func fail(pos scanner.Position, format string, args ...any) {
-	panic(newDiagnostic(pos, fmt.Sprintf(format, args...)))
-}
-
-func failCode(pos scanner.Position, code, format string, args ...any) {
-	panic(&Diagnostic{Pos: pos, Code: code, Message: fmt.Sprintf(format, args...)})
-}
-
-func recoverDiagnostic(err *error) {
-	if v := recover(); v != nil {
-		if d, ok := v.(*Diagnostic); ok {
-			*err = d
-		} else if d, ok := v.(Diagnostic); ok {
-			*err = &d
-		} else {
-			panic(v)
-		}
-	}
-}
 func parse(file string, r io.Reader) (out program, err error) {
 	out, err = parseUnit(file, r)
 	if err == nil && (out.name == "" || out.name == "main") && !out.hasMain() {
@@ -398,10 +324,11 @@ func (p *parser) signature(public bool, owner string) *function {
 	}
 	p.need("(")
 	for !p.take(")") {
+		pos := p.pos
 		mut := p.take("mut")
 		name := p.ident()
 		p.need(":")
-		f.params = append(f.params, param{name, p.typeName(), mut})
+		f.params = append(f.params, param{name: name, typ: p.typeName(), mutable: mut, pos: pos})
 		if !p.take(",") {
 			p.need(")")
 			break

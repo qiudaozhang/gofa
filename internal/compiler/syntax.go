@@ -36,13 +36,14 @@ func (p *parser) enumeration(public bool) *enumeration {
 		if p.take("(") {
 			fields := map[string]bool{}
 			for !p.take(")") {
+				pos := p.pos
 				name := p.ident()
 				p.need(":")
 				if fields[name] {
 					fail(p.pos, "duplicate payload field %s", name)
 				}
 				fields[name] = true
-				v.fields = append(v.fields, param{name: name, typ: p.typeName()})
+				v.fields = append(v.fields, param{name: name, typ: p.typeName(), pos: pos})
 				if !p.take(",") {
 					p.need(")")
 					break

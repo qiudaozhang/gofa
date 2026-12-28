@@ -145,23 +145,29 @@ func (s *server) diagnose() {
 	seen := map[string]bool{}
 	for file := range s.docs {
 		err := s.checker.Check(file, overlay)
-		if err == nil || seen[err.Error()] {
+		if err == nil {
 			continue
 		}
-		seen[err.Error()] = true
-		p := compiler.Locate(err)
-		if _, ok := s.docs[p.File]; ok {
-			file = p.File
-		} else if p.File != "" && p.File != file {
-			p.Message = err.Error()
-			p.Line = 1
-			p.Column = 1
+		for _, p := range compiler.Diagnostics(err) {
+			target := file
+			if _, ok := s.docs[p.File]; ok {
+				target = p.File
+			} else if p.File != "" && p.File != file {
+				p.Message = err.Error()
+				p.Line = 1
+				p.Column = 1
+			}
+			key := fmt.Sprintf("%s:%d:%d:%s:%s", target, p.Line, p.Column, p.Code, p.Message)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			lines := strings.Split(s.docs[target].Text, "\n")
+			l := min(len(lines)-1, max(0, p.Line-1))
+			chars := []rune(lines[l])
+			col := units(string(chars[:min(len(chars), max(0, p.Column-1))]))
+			reports[target] = append(reports[target], object{"source": "gora", "code": p.Code, "severity": 1, "message": p.Message, "range": span{position{l, col}, position{l, col + 1}}})
 		}
-		lines := strings.Split(s.docs[file].Text, "\n")
-		l := min(len(lines)-1, max(0, p.Line-1))
-		chars := []rune(lines[l])
-		col := units(string(chars[:min(len(chars), max(0, p.Column-1))]))
-		reports[file] = append(reports[file], object{"source": "gora", "code": p.Code, "severity": 1, "message": p.Message, "range": span{position{l, col}, position{l, col + 1}}})
 	}
 	for file, d := range s.docs {
 		issues := reports[file]

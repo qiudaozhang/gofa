@@ -32,22 +32,25 @@ type packageSymbols struct {
 // collectSymbols validates and indexes all declarations in a package before
 // code generation begins. Declaration conflicts are diagnosed here rather than
 // being discovered as a side effect of emitting Go code.
-func collectSymbols(prog program) *packageSymbols {
+func collectSymbols(prog program) (*packageSymbols, error) {
 	s := &packageSymbols{
 		funcs:      map[string]*function{},
 		records:    map[string]*record{},
 		enums:      map[string]*enumeration{},
 		interfaces: map[string][]*function{},
 	}
+	var diags collector
 	for _, d := range prog.enums {
 		if s.enums[d.name] != nil {
-			fail(d.pos, "duplicate enum %s", d.name)
+			diags.report(d.pos, "duplicate enum %s", d.name)
+			continue
 		}
 		s.enums[d.name] = d
 	}
 	for _, rec := range prog.records {
 		if s.records[rec.name] != nil {
-			fail(rec.pos, "duplicate struct %s", rec.name)
+			diags.report(rec.pos, "duplicate struct %s", rec.name)
+			continue
 		}
 		s.records[rec.name] = rec
 	}
@@ -59,11 +62,12 @@ func collectSymbols(prog program) *packageSymbols {
 	add := func(f *function) {
 		key := f.key()
 		if s.funcs[key] != nil {
-			fail(f.pos, "duplicate function %s", key)
+			diags.report(f.pos, "duplicate function %s", key)
+			return
 		}
 		generatedName := f.owner + "." + f.goName()
 		if generated[generatedName] {
-			fail(f.pos, "duplicate generated name %s", f.goName())
+			diags.report(f.pos, "duplicate generated name %s", f.goName())
 		}
 		generated[generatedName] = true
 		s.funcs[key] = f
@@ -76,7 +80,7 @@ func collectSymbols(prog program) *packageSymbols {
 			add(m)
 		}
 	}
-	return s
+	return s, diags.err()
 }
 
 // bindLocalImport copies the public declarations of a compiled Gora package

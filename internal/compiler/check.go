@@ -1,12 +1,9 @@
 package compiler
 
 import (
-	"errors"
-	"fmt"
 	"go/types"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -48,60 +45,6 @@ func (c *Checker) Check(file string, overlay map[string][]byte) error {
 		return err
 	}
 	return p.Load(p.Target)
-}
-
-var atSource = regexp.MustCompile(`(?m)^(.+\.gora):(\d+):(\d+): (.+)$`)
-
-type Problem struct {
-	File, Message, Code string
-	Line, Column        int
-}
-
-func Locate(err error) Problem {
-	var d *Diagnostic
-	if errors.As(err, &d) {
-		p := Problem{File: d.Pos.Filename, Line: d.Pos.Line, Column: d.Pos.Column, Code: d.Code, Message: d.Message}
-		if p.Line < 1 {
-			p.Line = 1
-		}
-		if p.Column < 1 {
-			p.Column = 1
-		}
-		return p
-	}
-	p := Problem{Message: err.Error(), Line: 1, Column: 1}
-	if m := atSource.FindStringSubmatch(p.Message); m != nil {
-		p.File = m[1]
-		p.Line, _ = strconv.Atoi(m[2])
-		p.Column, _ = strconv.Atoi(m[3])
-		p.Message = m[4]
-	}
-	p.Code = classifyCode(p.Message)
-	return p
-}
-func Explain(err error) string {
-	p := Locate(err)
-	if p.File == "" {
-		return err.Error()
-	}
-	b, readErr := os.ReadFile(p.File)
-	if readErr != nil {
-		return err.Error()
-	}
-	lines := strings.Split(string(b), "\n")
-	if p.Line < 1 || p.Line > len(lines) {
-		return err.Error()
-	}
-	line := lines[p.Line-1]
-	indent := []rune(line)
-	indent = indent[:min(max(p.Column-1, 0), len(indent))]
-	for i, r := range indent {
-		if r != '\t' {
-			indent[i] = ' '
-		}
-	}
-	msg := strings.TrimPrefix(p.Message, p.Code+": ")
-	return fmt.Sprintf("%s:%d:%d: %s: %s\n  %s\n  %s^", p.File, p.Line, p.Column, p.Code, msg, line, string(indent))
 }
 
 // GoMembers shares the export cache with diagnostics. This also works when

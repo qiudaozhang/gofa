@@ -125,7 +125,11 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (res
 			f.name = fmt.Sprintf("__goraTest%d", i)
 		}
 	}
-	c.syms = collectSymbols(prog)
+	syms, err := collectSymbols(prog)
+	if err != nil {
+		return nil, err
+	}
+	c.syms = syms
 	if err := imp.prepare(prog.imports); err != nil {
 		return nil, fmt.Errorf("%s:1:1: %w", file, err)
 	}
@@ -185,6 +189,9 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (res
 				}
 			}
 		}
+	}
+	if err := validateProgram(prog, c); err != nil {
+		return nil, err
 	}
 	var declarations strings.Builder
 	c.declareEnums(&declarations, prog)
