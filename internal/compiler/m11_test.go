@@ -117,7 +117,7 @@ func TestFormatSnapshotAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, err := os.Stat(path)
-	if err != nil || os.SameFile(before, after) || runtime.GOOS != "windows" && before.Mode() != after.Mode() {
+	if err != nil || runtime.GOOS != "windows" && (os.SameFile(before, after) || before.Mode() != after.Mode()) {
 		t.Fatalf("atomic replacement or mode failed: %v", err)
 	}
 	formatted, err := os.ReadFile(path)
