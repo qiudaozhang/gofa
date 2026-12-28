@@ -155,3 +155,44 @@ fn main() {
 		t.Fatalf("%v: got %q, want %q", err, out, want)
 	}
 }
+
+// Record literal field lookup, generic substitution and defaults are resolved
+// during type checking; lowering consumes the recorded field/default plan.
+func TestResolvedRecordLiteralPlanRuntime(t *testing.T) {
+	src := `struct Defaults {
+    name: string
+    count: int = 3
+    label: string = "ready"
+}
+
+struct Pair<T> {
+    left: T
+    right: T
+}
+
+fn next() -> int {
+    println("default")
+    return 9
+}
+
+struct Lazy {
+    value: int = next()
+}
+
+fn main() {
+    let a = Defaults { name: "first", count: 5 }
+    let b = Defaults { name: "second" }
+    let p = Pair<string> { right: "R", left: "L" }
+    let lazy = Lazy {}
+    println(a.name, a.count, a.label)
+    println(b.name, b.count, b.label)
+    println(p.left, p.right, lazy.value)
+}
+`
+	bin := compileBinary(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	const want = "default\nfirst 5 ready\nsecond 3 ready\nL R 9\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%v: got %q, want %q", err, out, want)
+	}
+}

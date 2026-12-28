@@ -116,43 +116,25 @@ func (g *lowerer) special(e *expr, typ Type) value {
 	case "match":
 		return g.matchValue(e, typ)
 	case "record":
-		recordType := typeNamed(e.atom, e.types)
-		r, b := g.recordType(recordType)
-		if r == nil {
-			fail(e.pos, "unknown struct or wrong type arguments for %s", e.atom)
+		plan := e.recordPlan
+		if plan == nil {
+			fail(e.pos, "missing record resolution")
 		}
-		fields := map[string]field{}
-		for _, f := range r.fields {
-			if strings.Contains(r.name, ".") && !f.public {
-				fail(e.pos, "cannot construct type with private field %s", f.name)
-			}
-			fields[f.name] = f
-		}
+		recordType := e.typ
 		var parts []irField
 		o := operands{g: g}
-		for i, name := range e.names {
-			f, ok := fields[name]
-			if !ok {
-				fail(e.pos, "unknown or repeated field %s", name)
-			}
+		for i, f := range plan.fields {
 			parts = append(parts, irField{key: f.goName()})
-			o.add(g.expected(e.args[i], b.apply(f.typ)).code)
-			delete(fields, name)
+			o.add(g.expected(e.args[i], plan.binding.apply(f.typ)).code)
 		}
-		for _, f := range r.fields {
-			if _, ok := fields[f.name]; !ok {
-				continue
-			}
-			if f.initial == nil {
-				fail(e.pos, "missing field %s", f.name)
-			}
-			key := "default:" + r.name + "." + f.name
+		for _, f := range plan.defaults {
+			key := "default:" + plan.rec.name + "." + f.name
 			if g.active[key] {
 				fail(f.initial.pos, "recursive field default for %s", f.name)
 			}
 			g.active[key] = true
 			parts = append(parts, irField{key: f.goName()})
-			o.add(g.expected(f.initial, b.apply(f.typ)).code)
+			o.add(g.expected(f.initial, plan.binding.apply(f.typ)).code)
 			delete(g.active, key)
 		}
 		for i := range parts {

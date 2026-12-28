@@ -1382,6 +1382,7 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 	for _, f := range rec.fields {
 		fields[f.name] = f
 	}
+	plan := &recordLiteralPlan{rec: rec, binding: b, fields: make([]field, len(e.names))}
 	provided := map[string]bool{}
 	for i, name := range e.names {
 		f, ok := fields[name]
@@ -1393,6 +1394,7 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 			continue
 		}
 		provided[name] = true
+		plan.fields[i] = f
 		if i < len(e.fieldLabeled) && e.fieldLabeled[i] && i < len(e.fieldPos) {
 			tc.c.use(f.name, FieldSymbol, f.pos, e.fieldPos[i], f.public, false)
 		}
@@ -1408,11 +1410,16 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 		tc.require(e.args[i], actual, want, " in field "+name)
 	}
 	for _, f := range rec.fields {
-		if provided[f.name] || f.initial != nil {
+		if provided[f.name] {
+			continue
+		}
+		if f.initial != nil {
+			plan.defaults = append(plan.defaults, f)
 			continue
 		}
 		tc.diags.reportCode(e.pos, "E0103", "missing field %s", f.name)
 	}
+	e.recordPlan = plan
 	return typeNamed(rec.name, e.types)
 }
 

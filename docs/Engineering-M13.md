@@ -84,3 +84,9 @@ fn main() { echo(value()) println("${value()}") }
 类型检查在 [枚举解析](../internal/compiler/typecheck.go) 阶段把枚举构造的枚举/变体（[AST 字段](../internal/compiler/parser.go)）以及 `match` 的枚举类型和逐分支变体（[模式位置](../internal/compiler/syntax.go)）记录到表达式上：[lowering](../internal/compiler/lower.go) 的 `eval`/`call` 直接进入枚举构造，[枚举生成](../internal/compiler/enums.go) 不再重新识别构造函数、解析变体或重复检查参数个数、`try` 与模式合法性。匹配生成使用记录的枚举和变体生成标签分支、载荷绑定与导入枚举访问器，不再从求值结果反查枚举或重做穷尽/重复分支检查；诊断仍只在语义与类型检查阶段报告。
 
 [枚举与匹配运行测试](../internal/compiler/m13_test.go) 覆盖带去重/守卫的载荷匹配、字面量模式、嵌套 `match` 和枚举列表运行；既有跨包枚举测试、行为样例与 golden 快照保持一致。
+
+## 13.10 记录字面量计划
+
+[类型检查](../internal/compiler/typecheck.go) 在解析记录字面量时把结构体定义、泛型替换、与 `e.names` 对齐的字段列表以及缺失字段的默认值列表保存为 [记录字面量计划](../internal/compiler/parser.go)。[lowering](../internal/compiler/data.go) 直接按计划生成复合字面量和默认值求值顺序，不再重新查找结构体、比较字段名或重复校验私有字段/缺失字段；递归默认值的运行时防护保持不变。
+
+[记录字面量运行测试](../internal/compiler/m13_test.go) 覆盖部分显式字段加默认值、字段乱序、泛型字段替换和默认值求值副作用；既有样例与 golden 快照保持一致。

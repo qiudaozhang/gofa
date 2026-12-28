@@ -73,12 +73,20 @@ type statement struct {
 	pos                                      scanner.Position
 	namePos                                  scanner.Position
 }
+type recordLiteralPlan struct {
+	rec      *record
+	binding  bindings
+	fields   []field
+	defaults []field
+}
+
 type expr struct {
 	scopeStart, scopeEnd, recoveryStart, recoveryEnd int
-	// Enum constructors and match subjects are resolved by the type checker
-	// before lowering.
+	// Enum constructors, record literals and match subjects are resolved by
+	// the type checker before lowering.
 	enumType    *enumeration
 	enumVariant variant
+	recordPlan  *recordLiteralPlan
 	// Free calls and function references are resolved by the type checker
 	// before lowering.
 	target              *function
