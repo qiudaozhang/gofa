@@ -402,9 +402,9 @@ func (c *compiler) generate(f *function) {
 	if f.key() == "main" && !f.result.IsZero() {
 		fail(f.pos, "main cannot return a value")
 	}
-	if !ends && !f.result.IsZero() {
-		fail(f.pos, "missing return in %s", f.name)
-	}
+	// Missing-return analysis belongs to the semantic pass. Keeping the
+	// generator free of it lets terminating loops participate in that analysis
+	// while generated Go still gets the toolchain's final validation.
 	result := f.result.String()
 	if f.throws {
 		if result == "" {

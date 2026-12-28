@@ -65,12 +65,31 @@ type funcCheckCtx struct {
 	generics    map[string]Type
 }
 
+// controlFlow records how a statement or block can finish. A block continues
+// to its next statement only while flowNormal is present. Other bits describe
+// paths that leave the current block through a function exit or loop control.
+type controlFlow uint8
+
+const (
+	flowNormal controlFlow = 1 << iota
+	flowReturn
+	flowBreak
+	flowContinue
+)
+
 type typeChecker struct {
 	c       *compiler
 	diags   collector
 	state   map[*function]int
 	results map[*function]Type
 	current *funcCheckCtx
+
+	// Function-local semantic context. ensureFunction saves and resets these
+	// when it type-checks a callee before finishing the caller.
+	loopDepth   int
+	cleanup     int
+	iterating   map[string]bool
+	discardCall *expr
 }
 
 func checkTypes(prog program, c *compiler) error {
@@ -100,8 +119,8 @@ func (tc *typeChecker) checkRecord(rec *record) {
 	for _, gp := range rec.generic {
 		ctx.generics[gp.name] = gp.typ
 	}
-	prev := tc.current
-	tc.current = ctx
+	prev, prevLoops, prevCleanup, prevIterating, prevDiscard := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = ctx, 0, 0, map[string]bool{}, nil
 	for _, f := range rec.fields {
 		if f.initial == nil {
 			continue
@@ -110,7 +129,7 @@ func (tc *typeChecker) checkRecord(rec *record) {
 		actual := tc.expr(f.initial, scope, f.typ)
 		tc.require(f.initial, actual, f.typ, " in default for "+rec.name+"."+f.name)
 	}
-	tc.current = prev
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
 }
 
 func (tc *typeChecker) ensureFunction(f *function) {
@@ -155,15 +174,18 @@ func (tc *typeChecker) ensureFunction(f *function) {
 	for _, p := range f.params {
 		scope.declare(p.name, p.typ, p.mutable)
 	}
-	prev := tc.current
-	tc.current = ctx
-	tc.block(f.body, scope)
-	tc.current = prev
+	prev, prevLoops, prevCleanup, prevIterating, prevDiscard := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = ctx, 0, 0, map[string]bool{}, nil
+	flow := tc.block(f.body, scope)
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
 	if !f.explicit {
 		if !ctx.resultKnown {
 			ctx.result = Type{}
 		}
 		tc.results[f] = ctx.result
+	}
+	if !ctx.result.IsZero() && flow&flowNormal != 0 {
+		tc.diags.reportCode(f.pos, "E0103", "missing return in %s", f.name)
 	}
 	tc.state[f] = 2
 }
@@ -221,23 +243,38 @@ func (tc *typeChecker) functionValueType(f *function) Type {
 	return typeFunc(params, result)
 }
 
-func (tc *typeChecker) block(body []statement, scope *typedScope) {
-	tc.blockWithYield(body, scope, Type{})
+func (tc *typeChecker) block(body []statement, scope *typedScope) controlFlow {
+	flow, _ := tc.blockWithYield(body, scope, Type{})
+	return flow
 }
 
-func (tc *typeChecker) blockWithYield(body []statement, scope *typedScope, yield Type) {
+func (tc *typeChecker) blockWithYield(body []statement, scope *typedScope, yield Type) (controlFlow, bool) {
+	out := flowNormal
+	yielded := false
 	for i := range body {
 		s := &body[i]
+		reachable := out&flowNormal != 0
+		if !reachable {
+			tc.diags.reportCode(s.pos, "E0103", "unreachable statement")
+		}
 		if !yield.IsZero() && i == len(body)-1 && s.kind == "expr" {
 			actual := tc.expr(s.value, scope, yield)
 			tc.require(s.value, actual, yield, " in catch expression")
+			if reachable {
+				out = (out &^ flowNormal) | flowNormal
+			}
+			yielded = true
 			continue
 		}
-		tc.statement(s, scope)
+		next := tc.statement(s, scope)
+		if reachable {
+			out = (out &^ flowNormal) | next
+		}
 	}
+	return out, yielded
 }
 
-func (tc *typeChecker) statement(s *statement, scope *typedScope) {
+func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 	switch s.kind {
 	case "let":
 		tc.checkLet(s, scope)
@@ -248,39 +285,88 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) {
 	case "send":
 		tc.checkSend(s, scope)
 	case "select":
-		tc.checkSelect(s, scope)
+		return tc.checkSelect(s, scope)
 	case "for":
-		tc.checkFor(s, scope)
+		return tc.checkFor(s, scope)
 	case "if":
-		tc.checkIf(s, scope)
+		return tc.checkIf(s, scope)
 	case "loop":
-		tc.block(s.body, newTypedScope(scope))
+		tc.loopDepth++
+		body := tc.block(s.body, newTypedScope(scope))
+		tc.loopDepth--
+		after := body & flowReturn
+		if body&flowBreak != 0 {
+			after |= flowNormal
+		}
+		return after
 	case "return", "arrow":
 		tc.checkReturn(s, scope)
+		return flowReturn
 	case "throw":
+		tc.checkThrow(s.pos)
 		actual := tc.expr(s.value, scope, typeBasic("error"))
 		tc.require(s.value, actual, typeBasic("error"), " in throw")
+		return flowReturn
 	case "assert":
+		if tc.current == nil || !tc.current.test {
+			tc.diags.reportCode(s.pos, "E0103", "assert outside test")
+		}
 		actual := tc.expr(s.value, scope, typeBasic("bool"))
 		tc.require(s.value, actual, typeBasic("bool"), " in assert")
 	case "defer":
 		if s.value == nil || s.value.args == nil || s.value.kind != "" {
 			tc.diags.reportCode(s.pos, "E0103", "defer requires a call")
-			return
+			break
 		}
+		s.value.deferred = true
 		tc.expr(s.value, scope, Type{})
 	case "go":
 		if s.value == nil || s.value.args == nil || s.value.kind != "" {
 			tc.diags.reportCode(s.pos, "E0103", "go requires a call")
-			return
+			break
 		}
+		s.value.async = true
 		tc.expr(s.value, scope, Type{})
-	case "discard", "expr":
+	case "discard":
 		if s.value == nil || s.value.args == nil {
 			tc.diags.reportCode(s.pos, "E0103", "expected function call")
-			return
+			break
+		}
+		prev := tc.discardCall
+		tc.discardCall = s.value
+		tc.expr(s.value, scope, Type{})
+		tc.discardCall = prev
+	case "expr":
+		if s.value == nil || s.value.args == nil {
+			tc.diags.reportCode(s.pos, "E0103", "expected function call")
+			break
 		}
 		tc.expr(s.value, scope, Type{})
+	case "break":
+		if tc.cleanup > 0 {
+			tc.diags.reportCode(s.pos, "E0103", "break inside deferred cleanup")
+		} else if tc.loopDepth == 0 {
+			tc.diags.reportCode(s.pos, "E0103", "expected loop")
+		}
+		return flowBreak
+	case "continue":
+		if tc.cleanup > 0 {
+			tc.diags.reportCode(s.pos, "E0103", "continue inside deferred cleanup")
+		} else if tc.loopDepth == 0 {
+			tc.diags.reportCode(s.pos, "E0103", "expected loop")
+		}
+		return flowContinue
+	}
+	return flowNormal
+}
+
+func (tc *typeChecker) checkThrow(pos scanner.Position) {
+	name := "function"
+	if tc.current != nil && tc.current.f != nil && tc.current.f.name != "" {
+		name = tc.current.f.name
+	}
+	if tc.current == nil || !tc.current.throws || tc.cleanup > 0 {
+		tc.diags.reportCode(pos, "E0103", "throw requires throws on %s", name)
 	}
 }
 
@@ -472,7 +558,8 @@ func (tc *typeChecker) checkSend(s *statement, scope *typedScope) {
 	}
 }
 
-func (tc *typeChecker) checkSelect(s *statement, scope *typedScope) {
+func (tc *typeChecker) checkSelect(s *statement, scope *typedScope) controlFlow {
+	out := controlFlow(0)
 	for _, arm := range s.body {
 		child := newTypedScope(scope)
 		for _, name := range arm.names {
@@ -501,30 +588,39 @@ func (tc *typeChecker) checkSelect(s *statement, scope *typedScope) {
 				tc.expr(arm.value, scope, Type{})
 			}
 		}
-		tc.block(arm.body, child)
+		body := tc.block(arm.body, child)
+		// An unlabelled break inside a select arm leaves the select, not an
+		// enclosing loop. Continue still belongs to the enclosing loop.
+		if body&flowBreak != 0 {
+			body = (body &^ flowBreak) | flowNormal
+		}
+		out |= body
 	}
+	return out
 }
 
-func (tc *typeChecker) checkIf(s *statement, scope *typedScope) {
+func (tc *typeChecker) checkIf(s *statement, scope *typedScope) controlFlow {
 	cond := tc.expr(s.value, scope, Type{})
-	yes := newTypedScope(scope)
+	yesScope := newTypedScope(scope)
 	if s.name != "" {
-		yes.declare(s.name, Type{}, false)
+		yesScope.declare(s.name, Type{}, false)
 		if elem, ok := cond.OptionalElem(); ok {
-			yes.declare(s.name, elem, false)
+			yesScope.declare(s.name, elem, false)
 		} else if !cond.IsZero() && !isVoidType(cond) {
 			tc.diags.reportCode(s.pos, "E0103", "if let requires optional value")
 		}
 	} else {
 		tc.require(s.value, cond, typeBasic("bool"), " in if condition")
 	}
-	tc.block(s.body, yes)
-	if s.other != nil {
-		tc.block(s.other, newTypedScope(scope))
+	yes := tc.block(s.body, yesScope)
+	if s.other == nil {
+		return yes | flowNormal
 	}
+	no := tc.block(s.other, newTypedScope(scope))
+	return yes | no
 }
 
-func (tc *typeChecker) checkFor(s *statement, scope *typedScope) {
+func (tc *typeChecker) checkFor(s *statement, scope *typedScope) controlFlow {
 	if s.target != nil {
 		if len(s.names) != 1 || s.mutable {
 			tc.diags.reportCode(s.pos, "E0103", "range requires one immutable binding")
@@ -540,8 +636,8 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) {
 		if len(s.names) == 1 {
 			child.declare(s.names[0], typeBasic("int"), false)
 		}
-		tc.block(s.body, child)
-		return
+		body := tc.block(s.body, child)
+		return flowNormal | body&flowReturn
 	}
 	e := s.value
 	indexed := e != nil && e.base != nil && e.atom == "enumerated" && e.args != nil
@@ -558,6 +654,7 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) {
 	for _, name := range s.names {
 		child.declare(name, Type{}, false)
 	}
+	iterKey := ""
 	if dir, elem, ok := v.ChanInfo(); ok && dir != chanSend {
 		if len(s.names) != 1 || indexed || s.mutable {
 			tc.diags.reportCode(s.pos, "E0103", "channel iteration needs one immutable binding")
@@ -573,6 +670,7 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) {
 			if len(s.names) == 2 {
 				if s.mutable {
 					tc.requireMutable(e.base, scope)
+					iterKey = collectionPath(e.base)
 				}
 				child.declare(s.names[0], typeBasic("int"), false)
 				child.declare(s.names[1], elem, s.mutable)
@@ -581,6 +679,7 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) {
 			if len(s.names) == 1 {
 				if s.mutable {
 					tc.requireMutable(e, scope)
+					iterKey = collectionPath(e)
 				}
 				child.declare(s.names[0], elem, s.mutable)
 			}
@@ -591,7 +690,22 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) {
 	} else if !v.IsZero() && !isVoidType(v) {
 		tc.diags.reportCode(s.pos, "E0103", "expected List or key/value Map iteration")
 	}
-	tc.block(s.body, child)
+	if iterKey != "" {
+		if tc.iterating == nil {
+			tc.iterating = map[string]bool{}
+		}
+		prev := tc.iterating[iterKey]
+		tc.iterating[iterKey] = true
+		body := tc.block(s.body, child)
+		if prev {
+			tc.iterating[iterKey] = true
+		} else {
+			delete(tc.iterating, iterKey)
+		}
+		return flowNormal | body&flowReturn
+	}
+	body := tc.block(s.body, child)
+	return flowNormal | body&flowReturn
 }
 
 func (tc *typeChecker) checkAssign(s *statement, scope *typedScope) {
@@ -601,6 +715,9 @@ func (tc *typeChecker) checkAssign(s *statement, scope *typedScope) {
 		targetType = tc.indexExpr(s.target, scope, Type{}, true)
 	} else {
 		targetType = tc.expr(s.target, scope, Type{})
+	}
+	if key := collectionPath(s.target); key != "" && tc.iterating[key] {
+		tc.diags.reportCode(s.pos, "E0103", "cannot replace list during mutable iteration")
 	}
 	var rhs Type
 	if s.op == "+=" || s.op == "-=" {
@@ -622,6 +739,13 @@ func (tc *typeChecker) checkAssign(s *statement, scope *typedScope) {
 func (tc *typeChecker) checkReturn(s *statement, scope *typedScope) {
 	ctx := tc.current
 	if ctx == nil {
+		return
+	}
+	if tc.cleanup > 0 {
+		tc.diags.reportCode(s.pos, "E0103", "return inside deferred cleanup")
+		if s.value != nil {
+			tc.expr(s.value, scope, Type{})
+		}
 		return
 	}
 	if s.value == nil {
@@ -1091,7 +1215,10 @@ func (tc *typeChecker) lambdaExpr(e *expr, scope *typedScope, want Type) Type {
 	for i, name := range names {
 		child.declare(name, params[i], false)
 	}
-	actual := tc.expr(e.right, child, result)
+	var actual Type
+	tc.withLambdaContext(result, true, func() {
+		actual = tc.expr(e.right, child, result)
+	})
 	if result.IsZero() {
 		if !actual.IsZero() && !isVoidType(actual) {
 			tc.diags.reportCode(e.right.pos, "E0103", "cannot use %s as () in lambda", actual)
@@ -1108,7 +1235,15 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 	subject := tc.expr(e.base, scope, Type{})
 	if len(e.arms) == 0 {
 		tc.diags.reportCode(e.pos, "E0103", "empty match")
+		return want
 	}
+	var enum *enumeration
+	if !subject.IsZero() {
+		enum = tc.c.syms.lookupEnum(subject.String())
+	}
+	seen := map[string]bool{}
+	exhaustive := false
+	patternError := false
 	result := want
 	for _, arm := range e.arms {
 		child := newTypedScope(scope)
@@ -1118,17 +1253,27 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 		if arm.binding != "" && arm.binding != "_" {
 			child.declare(arm.binding, Type{}, false)
 		}
+		if exhaustive {
+			tc.diags.reportCode(arm.pos, "E0103", "unreachable match arm")
+		}
 		switch {
 		case arm.owner != "":
 			if !subject.IsZero() {
-				d := tc.c.syms.lookupEnum(subject.String())
-				if d == nil || arm.owner != subject.String() {
+				if enum == nil || arm.owner != subject.String() {
 					tc.diags.reportCode(arm.pos, "E0103", "expected pattern for %s", subject)
+					patternError = true
 				} else {
-					v := d.find(arm.variant)
+					v := enum.find(arm.variant)
 					if v.tag == 0 || len(v.fields) != len(arm.names) {
-						tc.diags.reportCode(arm.pos, "E0103", "invalid pattern %s.%s", d.name, arm.variant)
+						tc.diags.reportCode(arm.pos, "E0103", "invalid pattern %s.%s", enum.name, arm.variant)
+						patternError = true
 					} else {
+						if !exhaustive && seen[arm.variant] {
+							tc.diags.reportCode(arm.pos, "E0103", "unreachable variant %s", arm.variant)
+						}
+						if !exhaustive && arm.guard == nil {
+							seen[arm.variant] = true
+						}
 						for i, name := range arm.names {
 							if name != "_" {
 								child.declare(name, v.fields[i].typ, false)
@@ -1150,6 +1295,9 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 			if arm.binding != "" && arm.binding != "_" {
 				child.declare(arm.binding, subject, false)
 			}
+			if arm.guard == nil {
+				exhaustive = true
+			}
 		}
 		if arm.guard != nil {
 			guard := tc.expr(arm.guard, child, typeBasic("bool"))
@@ -1166,6 +1314,21 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 				tc.diags.reportCode(arm.result.pos, "E0103", "expression has no value")
 			} else {
 				tc.require(arm.result, actual, result, " in match arm")
+			}
+		}
+	}
+	if !exhaustive && !patternError && !subject.IsZero() {
+		if enum == nil {
+			tc.diags.reportCode(e.pos, "E0401", "non-exhaustive match: missing _")
+		} else {
+			var missing []string
+			for _, v := range enum.variants {
+				if !seen[v.name] {
+					missing = append(missing, enum.name+"."+v.name)
+				}
+			}
+			if len(missing) > 0 {
+				tc.diags.reportCode(e.pos, "E0401", "non-exhaustive match: missing %s", strings.Join(missing, ", "))
 			}
 		}
 	}
@@ -1268,6 +1431,7 @@ func (tc *typeChecker) indexExpr(e *expr, scope *typedScope, want Type, write bo
 }
 
 func (tc *typeChecker) raiseExpr(e *expr, scope *typedScope) Type {
+	tc.checkThrow(e.pos)
 	actual := tc.expr(e.right, scope, typeBasic("error"))
 	tc.require(e.right, actual, typeBasic("error"), " in throw")
 	return Type{}
@@ -1657,17 +1821,37 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 }
 
 func (tc *typeChecker) finishCall(e *expr, scope *typedScope, result Type, throws bool, name string) Type {
+	noResult := result.IsZero() || isVoidType(result)
+	if e.async {
+		if throws || !noResult {
+			tc.diags.reportCode(e.pos, "E0103", "go requires a non-throwing function without results")
+			return typeVoid()
+		}
+	}
 	if e.attempt && !throws {
 		tc.diags.reportCode(e.pos, "E0103", "%s does not throw", name)
 	}
-	if e.handler != "" && throws {
+	if throws {
+		funcName := "function"
+		if tc.current != nil && tc.current.f != nil && tc.current.f.name != "" {
+			funcName = tc.current.f.name
+		}
+		canThrow := tc.current != nil && tc.current.throws
+		if e.attempt && e.handler == "" && (!canThrow || tc.cleanup > 0 || e.deferred) {
+			tc.diags.reportCode(e.pos, "E0103", "try requires throws on %s or a catch block", funcName)
+		}
+		if !e.attempt && !e.async && e != tc.discardCall {
+			tc.diags.reportCode(e.pos, "E0201", "unhandled error from %s; use try, try ... catch or discard", name)
+		}
+	}
+	if e.handler != "" {
 		yield := result
-		if yield.IsZero() || isVoidType(yield) {
+		if noResult {
 			yield = Type{}
 		}
 		tc.recovery(e, scope, yield)
 	}
-	if result.IsZero() || isVoidType(result) {
+	if noResult {
 		return typeVoid()
 	}
 	return result
@@ -1678,7 +1862,15 @@ func (tc *typeChecker) recovery(e *expr, scope *typedScope, yield Type) {
 	if e.handler != "" {
 		child.declare(e.handler, typeBasic("error"), false)
 	}
-	tc.blockWithYield(e.recovery, child, yield)
+	prevCleanup := tc.cleanup
+	if e.deferred {
+		tc.cleanup++
+	}
+	flow, yielded := tc.blockWithYield(e.recovery, child, yield)
+	tc.cleanup = prevCleanup
+	if !yield.IsZero() && !yielded && flow != flowReturn {
+		tc.diags.reportCode(e.pos, "E0103", "catch must yield a value or exit the function")
+	}
 }
 
 func (tc *typeChecker) callGoSignature(e *expr, scope *typedScope, fn *types.Signature, name string) Type {
@@ -1827,7 +2019,7 @@ func (tc *typeChecker) goAssignableToTarget(actual Type, targetGo types.Type) bo
 }
 
 func (tc *typeChecker) channelCall(e *expr, scope *typedScope) Type {
-	if len(e.types) != 1 || len(e.args) > 1 || e.attempt {
+	if len(e.types) != 1 || len(e.args) > 1 || e.attempt || e.async || e.deferred {
 		tc.diags.reportCode(e.pos, "E0103", "expected channel<T>(capacity)")
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
@@ -2129,6 +2321,23 @@ func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
 	return Type{}
 }
 
+func (tc *typeChecker) withLambdaContext(result Type, resultKnown bool, check func()) {
+	prev := tc.current
+	prevCleanup, prevLoops, prevDiscard := tc.cleanup, tc.loopDepth, tc.discardCall
+	ctx := &funcCheckCtx{
+		f:           &function{name: "lambda", explicit: resultKnown, result: result},
+		result:      result,
+		resultKnown: resultKnown,
+		explicit:    resultKnown,
+	}
+	if prev != nil {
+		ctx.generics = prev.generics
+	}
+	tc.current, tc.cleanup, tc.loopDepth, tc.discardCall = ctx, 0, 0, nil
+	check()
+	tc.current, tc.cleanup, tc.loopDepth, tc.discardCall = prev, prevCleanup, prevLoops, prevDiscard
+}
+
 func (tc *typeChecker) callbackLambda(e *expr, elem Type, scope *typedScope, want Type) Type {
 	if e == nil || e.kind != "lambda" {
 		pos := scanner.Position{}
@@ -2148,7 +2357,10 @@ func (tc *typeChecker) callbackLambda(e *expr, elem Type, scope *typedScope, wan
 	}
 	child := newTypedScope(scope)
 	child.declare(names[0], elem, false)
-	actual := tc.expr(e.right, child, want)
+	var actual Type
+	tc.withLambdaContext(want, !want.IsZero(), func() {
+		actual = tc.expr(e.right, child, want)
+	})
 	if !want.IsZero() {
 		if isVoidType(actual) {
 			tc.diags.reportCode(e.right.pos, "E0103", "expression has no value")
@@ -2160,6 +2372,20 @@ func (tc *typeChecker) callbackLambda(e *expr, elem Type, scope *typedScope, wan
 }
 
 func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type) (Type, bool) {
+	if e.async {
+		tc.diags.reportCode(e.pos, "E0103", "go requires a void function")
+		for _, a := range e.args {
+			tc.expr(a, scope, Type{})
+		}
+		return Type{}, true
+	}
+	if e.deferred {
+		tc.diags.reportCode(e.pos, "E0103", "cannot defer a collection operation")
+		for _, a := range e.args {
+			tc.expr(a, scope, Type{})
+		}
+		return Type{}, true
+	}
 	if e.attempt || e.safe {
 		tc.diags.reportCode(e.pos, "E0103", "invalid collection call")
 		for _, a := range e.args {
@@ -2201,6 +2427,9 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 	switch e.atom {
 	case "push":
 		tc.requireMutable(e.base, scope)
+		if key := collectionPath(e.base); key != "" && tc.iterating[key] {
+			tc.diags.reportCode(e.pos, "E0103", "cannot push during mutable iteration")
+		}
 		actual := tc.expr(e.args[0], scope, elem)
 		tc.require(e.args[0], actual, elem, " in push")
 		return typeVoid(), true
@@ -2262,6 +2491,28 @@ func (tc *typeChecker) requireMutable(e *expr, scope *typedScope) {
 	if e.args != nil || e.kind != "" || !scope.isMutable(e.atom) {
 		tc.diags.reportCode(e.pos, "E0103", "expected mutable target, use var or mut for %s", e.atom)
 	}
+}
+
+// collectionPath names a mutable collection expression in the same simple
+// form code generation uses for its iteration guard.
+func collectionPath(e *expr) string {
+	if e == nil {
+		return ""
+	}
+	if e.base != nil {
+		if e.args != nil || e.safe || e.kind != "" {
+			return ""
+		}
+		base := collectionPath(e.base)
+		if base == "" {
+			return ""
+		}
+		return base + "." + e.atom
+	}
+	if e.kind == "" && e.args == nil && e.left == nil && e.right == nil && e.atom != "" {
+		return e.atom
+	}
+	return ""
 }
 
 func (tc *typeChecker) require(e *expr, actual, want Type, context string) bool {
