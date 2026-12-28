@@ -39,6 +39,7 @@ type compiler struct {
 	active    map[string]bool
 	imports   map[string]string
 	imp       types.Importer
+	probe     *probeState
 }
 
 func (f *function) key() string {
@@ -112,7 +113,11 @@ func Compile(file string, r io.Reader) (out []byte, err error) {
 	}
 	return result.source, nil
 }
-func compileUnit(file string, prog program, pathName string, imp *resolver) (result *compiledPackage, err error) {
+func compileUnit(file string, prog program, pathName string, imp *resolver) (*compiledPackage, error) {
+	return compileUnitProbe(file, prog, pathName, imp, nil)
+}
+
+func compileUnitProbe(file string, prog program, pathName string, imp *resolver, probe *probeState) (result *compiledPackage, err error) {
 	defer recoverDiagnostic(&err)
 	c := &compiler{
 		local: map[string]bool{}, foreign: map[string]types.Type{}, aliases: map[string]string{},
@@ -121,6 +126,7 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (res
 		active:    make(map[string]bool),
 		imports:   make(map[string]string),
 		imp:       imp,
+		probe:     probe,
 	}
 	for i, f := range prog.funcs {
 		if f.test != "" {
@@ -192,11 +198,17 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (res
 			}
 		}
 	}
-	if err := validateProgram(prog, c); err != nil {
+	if err := validateProgram(prog, c); err != nil && probe == nil {
 		return nil, err
 	}
-	if err := checkTypes(prog, c); err != nil {
+	if err := checkTypes(prog, c); err != nil && probe == nil {
 		return nil, err
+	}
+	if probe != nil {
+		if probe.found {
+			probe.members = c.membersOf(probe.receiver)
+		}
+		return &compiledPackage{path: pathName, name: prog.name}, nil
 	}
 	var declarations strings.Builder
 	c.declareEnums(&declarations, prog)

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"gora/internal/compiler"
 )
@@ -133,6 +134,33 @@ func at(text string, offset int) position {
 	s := text[:min(len(text), max(0, offset))]
 	return position{strings.Count(s, "\n"), units(s[strings.LastIndexByte(s, '\n')+1:])}
 }
+
+// offsetAt converts an LSP UTF-16 position into a byte offset in text.
+func offsetAt(text string, p position) int {
+	if p.Line < 0 || p.Character < 0 {
+		return 0
+	}
+	lineStart := 0
+	for line := 0; line < p.Line; line++ {
+		i := strings.IndexByte(text[lineStart:], '\n')
+		if i < 0 {
+			return len(text)
+		}
+		lineStart += i + 1
+	}
+	idx, units := lineStart, 0
+	for idx < len(text) && text[idx] != '\n' && units < p.Character {
+		r, size := utf8.DecodeRuneInString(text[idx:])
+		width := len(utf16.Encode([]rune{r}))
+		if units+width > p.Character {
+			break
+		}
+		units += width
+		idx += size
+	}
+	return idx
+}
+
 func (s *server) publish(doc document, issues []object) {
 	s.send(object{"method": "textDocument/publishDiagnostics", "params": object{"uri": doc.URI, "version": doc.Version, "diagnostics": issues}})
 }

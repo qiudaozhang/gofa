@@ -43,6 +43,7 @@ type Project struct {
 	visiting             map[string]bool
 	imp                  *resolver
 	tests                bool
+	probe                *probeState
 }
 
 func (p *Project) Executable() bool { return p.main[p.Target] }
@@ -188,9 +189,16 @@ func (p *Project) Load(rel string) error {
 	if !token.IsIdentifier(all.name) || all.name == "_" || all.name == "main" && !all.hasMain() {
 		return fmt.Errorf("invalid package or missing main in %s", dir)
 	}
-	compiled, err := compileUnit(dir, all, p.path(rel), p.imp)
+	probe := p.probe
+	if rel != p.Target {
+		probe = nil
+	}
+	compiled, err := compileUnitProbe(dir, all, p.path(rel), p.imp, probe)
 	if err != nil {
 		return err
+	}
+	if probe != nil {
+		return nil
 	}
 	p.Files[filepath.Join(rel, "gora.go")] = compiled.source
 	p.imp.register(compiled)

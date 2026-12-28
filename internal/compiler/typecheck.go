@@ -545,7 +545,7 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		tc.expr(s.value, scope, Type{})
 		tc.discardCall = prev
 	case "expr":
-		if s.value == nil || s.value.args == nil {
+		if s.value == nil || s.value.args == nil && !(tc.c.probe != nil && s.value.base != nil && s.value.atom == "_goraProbe") {
 			tc.diags.reportCode(s.pos, "E0103", "expected function call")
 			break
 		}
@@ -2466,6 +2466,22 @@ func (tc *typeChecker) lenSupported(t Type) bool {
 }
 
 func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
+	if tc.c.probe != nil && e.atom == "_goraProbe" {
+		if tc.isPackageExpr(e.base, scope) {
+			return Type{}
+		}
+		base := tc.expr(e.base, scope, Type{})
+		if e.safe {
+			if elem, ok := base.OptionalElem(); ok {
+				base = elem
+			}
+		}
+		if !base.IsZero() && !isVoidType(base) {
+			tc.c.probe.receiver = tc.constraintOf(base)
+			tc.c.probe.found = true
+		}
+		return Type{}
+	}
 	if tc.isPackageExpr(e.base, scope) {
 		pkg := e.base.atom
 		if tc.c.local[pkg] {

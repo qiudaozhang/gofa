@@ -205,6 +205,23 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 		}
 	}
 	if method == "textDocument/completion" {
+		if doc, ok := s.docs[file]; ok {
+			overlay := map[string][]byte{}
+			for path, d := range s.docs {
+				overlay[path] = []byte(d.Text)
+			}
+			if members := s.checker.CompleteAt(file, overlay, offsetAt(doc.Text, p.Position)); len(members) > 0 {
+				for _, m := range members {
+					kind := 5
+					if m.Kind == "method" {
+						kind = 2
+					}
+					list = append(list, object{"label": m.Name, "detail": m.Detail, "kind": kind})
+				}
+				sort.Slice(list, func(i, j int) bool { return list[i]["label"].(string) < list[j]["label"].(string) })
+				return list, nil
+			}
+		}
 		if idx > 0 && src.words[idx-1].text == "." {
 			last = idx - 1
 		}

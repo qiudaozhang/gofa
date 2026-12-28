@@ -161,6 +161,39 @@ func TestMultipleTypeDiagnostics(t *testing.T) {
 	}
 }
 
+func TestGoraMemberCompletionOnIncompleteBuffer(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo.local/member\n\ngo 1.23\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "main.gora")
+	text := `struct Task {
+    title: string
+    priority: int
+    fn label() -> string => self.title
+}
+fn main() {
+    let task = Task { title: "x", priority: 1 }
+    task.
+}
+`
+	if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := server{docs: map[string]document{file: {URI: uriOf(file), Text: text, Version: 1}}}
+	line := "    task."
+	result, err := s.symbolRequest("textDocument/completion", file, params{Position: position{7, units(line)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprint(result)
+	for _, want := range []string{"title", "priority", "label", "fn label() -> string"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("completion missing %q: %s", want, got)
+		}
+	}
+}
+
 func TestGoCompletionOnIncompleteBuffer(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "main.gora")
