@@ -24,7 +24,7 @@ func (c *compiler) declareEnums(src *strings.Builder, p program) {
 		fmt.Fprintf(src, "type %s struct {\n tag int\n", d.name)
 		for _, v := range d.variants {
 			for i, f := range v.fields {
-				fmt.Fprintln(src, v.slot(i), f.typ)
+				fmt.Fprintln(src, v.slot(i), f.typ.String())
 			}
 		}
 		fmt.Fprintln(src, "}")
@@ -33,7 +33,7 @@ func (c *compiler) declareEnums(src *strings.Builder, p program) {
 				var params, init []string
 				for i, p := range v.fields {
 					slot := v.slot(i)
-					params = append(params, slot+" "+p.typ)
+					params = append(params, slot+" "+p.typ.String())
 					init = append(init, slot+":"+slot)
 				}
 				fmt.Fprintf(src, "func New%s%s(%s) %s { return %s{tag:%d,%s} }\n", d.name, v.name, strings.Join(params, ","), d.name, d.name, v.tag, strings.Join(init, ","))
@@ -57,11 +57,11 @@ func (g *generator) enumValue(e *expr, d *enumeration) value {
 	for i, a := range e.args {
 		parts = append(parts, v.slot(i)+":"+g.expected(a, v.fields[i].typ).code)
 	}
-	return value{d.name + "{" + strings.Join(parts, ",") + "}", d.name}
+	return value{d.name + "{" + strings.Join(parts, ",") + "}", typeNamed(d.name, nil)}
 }
-func (g *generator) matchValue(e *expr, expected string) value {
+func (g *generator) matchValue(e *expr, expected Type) value {
 	input := g.eval(e.base)
-	d := g.enums[input.typ]
+	d := g.enums[input.typ.String()]
 	if len(e.arms) == 0 {
 		fail(e.pos, "empty match")
 	}
@@ -84,8 +84,8 @@ func (g *generator) matchValue(e *expr, expected string) value {
 		sub.mark(arm.pos)
 		switch {
 		case arm.owner != "":
-			if d == nil || arm.owner != input.typ {
-				fail(arm.pos, "expected pattern for %s", input.typ)
+			if d == nil || arm.owner != input.typ.String() {
+				fail(arm.pos, "expected pattern for %s", input.typ.String())
 			}
 			v := d.find(arm.variant)
 			if v.tag == 0 || len(v.fields) != len(arm.names) {
@@ -124,7 +124,7 @@ func (g *generator) matchValue(e *expr, expected string) value {
 			sub.line("if %s {", cond.code)
 		}
 		v := sub.expected(arm.result, typ)
-		if typ == "" {
+		if typ.IsZero() {
 			typ = v.typ
 		}
 		sub.line("%s = %s\nbreak", result, v.code)
@@ -149,6 +149,6 @@ func (g *generator) matchValue(e *expr, expected string) value {
 		}
 	}
 	g.seq = sub.seq
-	g.line("var %s %s\nswitch { default:\n%s}", result, typ, sub.b.String())
+	g.line("var %s %s\nswitch { default:\n%s}", result, typ.String(), sub.b.String())
 	return value{result, typ}
 }

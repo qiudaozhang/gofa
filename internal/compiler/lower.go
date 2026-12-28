@@ -4,7 +4,10 @@ import (
 	"strings"
 )
 
-type value struct{ code, typ string }
+type value struct {
+	code string
+	typ  Type
+}
 
 // A catch block either exits the surrounding function or yields its last
 // expression into the success slot. No closure or panic is involved.
@@ -55,8 +58,8 @@ func (g *generator) block(body []statement, yield *value) bool {
 			cond := g.eval(s.value)
 			restore := g.scope()
 			if s.name != "" {
-				typ := inner(cond.typ)
-				if typ == "" {
+				typ, ok := cond.typ.OptionalElem()
+				if !ok {
 					fail(s.pos, "if let requires optional value")
 				}
 				t := g.temp()
@@ -81,8 +84,8 @@ func (g *generator) block(body []statement, yield *value) bool {
 			}
 			v := g.expected(s.value, s.typ)
 			g.mark(s.pos)
-			if s.typ != "" {
-				g.line("var %s %s = %s", s.name, s.typ, v.code)
+			if !s.typ.IsZero() {
+				g.line("var %s %s = %s", s.name, s.typ.String(), v.code)
 				v.typ = s.typ
 			} else {
 				g.line("%s := %s", s.name, v.code)
@@ -93,7 +96,7 @@ func (g *generator) block(body []statement, yield *value) bool {
 				fail(s.pos, "return inside deferred cleanup")
 			}
 			var v value
-			if s.kind == "arrow" && s.value.args != nil && s.value.kind == "" && s.value.base == nil && g.vars[s.value.atom] == "" && g.resolve(s.value).result == "" {
+			if s.kind == "arrow" && s.value.args != nil && s.value.kind == "" && s.value.base == nil && g.vars[s.value.atom].IsZero() && g.resolve(s.value).result.IsZero() {
 				g.call(s.value, true, false)
 			} else if s.value != nil {
 				v = g.expected(s.value, g.f.result)
@@ -102,7 +105,7 @@ func (g *generator) block(body []statement, yield *value) bool {
 				g.f.result = v.typ
 				g.inferred = true
 			}
-			if (v.typ == "") != (g.f.result == "") {
+			if v.typ.IsZero() != g.f.result.IsZero() {
 				fail(s.pos, "inconsistent return in %s", g.f.name)
 			}
 			g.mark(s.pos)
@@ -144,7 +147,7 @@ func (g *generator) eval(e *expr) value {
 		return g.enumValue(e, g.enums[e.base.atom])
 	}
 	if e.kind != "" {
-		return g.special(e, "")
+		return g.special(e, Type{})
 	}
 	if e.args != nil {
 		return g.call(e, false, false)
@@ -156,24 +159,28 @@ func (g *generator) eval(e *expr) value {
 		typ := g.vars[e.atom]
 		switch {
 		case e.atom == "true" || e.atom == "false":
-			typ = "bool"
+			typ = typeBasic("bool")
 		case strings.HasPrefix(e.atom, "\""):
 			if strings.Contains(e.atom, "${") {
 				return g.interpolate(e)
 			}
-			typ = "string"
+			typ = typeBasic("string")
 		case e.atom[0] >= '0' && e.atom[0] <= '9':
-			typ = "int"
-		case typ == "":
+			typ = typeBasic("int")
+		case typ.IsZero():
 			if f := g.funcs[e.atom]; f != nil {
 				if !f.explicit {
 					g.generate(f)
 				}
-				var args []string
+				var params []Type
 				for _, p := range f.params {
-					args = append(args, pointer(p.mutable)+p.typ)
+					paramType := p.typ
+					if p.mutable {
+						paramType = typePointer(p.typ)
+					}
+					params = append(params, paramType)
 				}
-				return value{g.callback(f), "func(" + strings.Join(args, ",") + ") " + f.result}
+				return value{g.callback(f), typeFunc(params, f.result)}
 			}
 			fail(e.pos, "unknown value %s", e.atom)
 		}
@@ -190,12 +197,12 @@ func (g *generator) eval(e *expr) value {
 	if e.atom == "??" {
 		return g.coalesce(e, left)
 	}
-	if e.right.atom == "nil" && inner(left.typ) != "" && (e.atom == "==" || e.atom == "!=") {
+	if _, optional := left.typ.OptionalElem(); optional && e.right.atom == "nil" && (e.atom == "==" || e.atom == "!=") {
 		code := left.code + ".ok"
 		if e.atom == "==" {
 			code = "!" + code
 		}
-		return value{code, "bool"}
+		return value{code, typeBasic("bool")}
 	}
 	// Keep calls, try and catch on the conditional side of && and ||.
 	if e.atom == "&&" || e.atom == "||" {
@@ -208,12 +215,12 @@ func (g *generator) eval(e *expr) value {
 		g.line("if %s {", test)
 		right := g.eval(e.right)
 		g.line("%s = %s\n}", t, right.code)
-		return value{t, "bool"}
+		return value{t, typeBasic("bool")}
 	}
 	right := g.eval(e.right)
 	typ := left.typ
 	if precedence[e.atom] == 3 {
-		typ = "bool"
+		typ = typeBasic("bool")
 	}
 	return value{"(" + left.code + " " + e.atom + " " + right.code + ")", typ}
 }
@@ -224,7 +231,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 	var sig signature
 	var f *function
 	foreign := false
-	if _, result, ok := functionParts(g.vars[e.atom]); e.base == nil && ok {
+	if _, result, ok := g.vars[e.atom].Func(); e.base == nil && ok {
 		sig = signature{name: e.atom, result: result}
 	} else if e.base == nil || g.isPackage(e) {
 		foreign = e.base != nil && !g.local[e.base.atom]
@@ -238,8 +245,9 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 		f = g.funcs[name]
 	} else {
 		receiver := g.eval(e.base)
-		owner := g.f.constraint(receiver.typ)
-		rec, b := g.recordType(owner)
+		ownerType := g.f.constraint(receiver.typ)
+		rec, b := g.recordType(ownerType)
+		owner := ownerType.String()
 		if rec != nil {
 			owner = rec.name
 		}
@@ -276,7 +284,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 			sig = signature{receiver.code + "." + f.goName(), f.result, f.throws}
 		}
 	}
-	if e.async && (sig.throws || sig.result != "") {
+	if e.async && (sig.throws || !sig.result.IsZero()) {
 		fail(e.pos, "go requires a non-throwing function without results")
 	}
 	if sig.throws && !e.attempt && !discard {
@@ -288,7 +296,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 	if e.attempt && e.handler == "" && (!g.f.throws || g.cleanup || e.deferred) {
 		fail(e.pos, "try requires throws on %s or a catch block", g.f.name)
 	}
-	if !statement && sig.result == "" {
+	if !statement && sig.result.IsZero() {
 		fail(e.pos, "%s has no value", e.atom)
 	}
 	var args []string
@@ -352,8 +360,10 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 		}
 		t := g.temp()
 		g.line("%s := %s", t, call)
-		if e.base != nil && g.isPackage(e) && g.local[e.base.atom] && inner(sig.result) != "" {
-			return g.localOptional(t, sig.result)
+		if e.base != nil && g.isPackage(e) && g.local[e.base.atom] {
+			if _, ok := sig.result.OptionalElem(); ok {
+				return g.localOptional(t, sig.result)
+			}
 		}
 		if foreign {
 			return g.foreignResult(t, sig.result)
@@ -363,7 +373,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 	errName := g.temp()
 	lhs := errName
 	var result *value
-	if sig.result != "" {
+	if !sig.result.IsZero() {
 		result = &value{g.temp(), sig.result}
 		lhs = result.code + "," + lhs
 	}
@@ -371,7 +381,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 	g.line("if %s != nil {", errName)
 	if e.handler != "" {
 		restore := g.scope()
-		g.bind(e.handler, "error", false)
+		g.bind(e.handler, typeBasic("error"), false)
 		g.line("%s := %s\n_ = %s", e.handler, errName, e.handler)
 		g.block(e.recovery, result)
 		restore()
@@ -385,8 +395,10 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 	if statement {
 		g.line("_ = %s", result.code)
 	}
-	if !statement && g.isPackage(e) && g.local[e.base.atom] && inner(sig.result) != "" {
-		return g.localOptional(result.code, result.typ)
+	if !statement && g.isPackage(e) && g.local[e.base.atom] {
+		if _, ok := result.typ.OptionalElem(); ok {
+			return g.localOptional(result.code, result.typ)
+		}
 	}
 	if foreign && !statement {
 		return g.foreignResult(result.code, result.typ)
@@ -394,9 +406,9 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 	return *result
 }
 
-func (g *generator) localOptional(tmp, typ string) value {
+func (g *generator) localOptional(tmp string, typ Type) value {
 	v := g.temp()
-	g.line("var %s %s", v, typ)
+	g.line("var %s %s", v, typ.String())
 	g.line("%s.item,%s.ok = %s.GoraUnwrap()", v, v, tmp)
 	return value{v, typ}
 }

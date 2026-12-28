@@ -27,13 +27,15 @@ type record struct {
 	fields  []field
 }
 type field struct {
-	name, typ string
-	initial   *expr
-	public    bool
+	name    string
+	typ     Type
+	initial *expr
+	public  bool
 }
 type param struct {
-	name, typ string
-	mutable   bool
+	name    string
+	typ     Type
+	mutable bool
 }
 type function struct {
 	generic                  []param
@@ -41,7 +43,8 @@ type function struct {
 	abstract                 bool
 	owner                    string
 	mutable                  bool
-	name, result             string
+	name                     string
+	result                   Type
 	params                   []param
 	public, explicit, throws bool
 	body                     []statement
@@ -49,7 +52,8 @@ type function struct {
 }
 type statement struct {
 	names       []string
-	typ, op     string
+	typ         Type
+	op          string
 	mutable     bool
 	target      *expr
 	kind, name  string
@@ -59,7 +63,7 @@ type statement struct {
 }
 type expr struct {
 	arms          []matchArm
-	types         []string
+	types         []Type
 	async         bool
 	raw, deferred bool
 	base, index   *expr
@@ -329,10 +333,10 @@ func (p *parser) typeEnd() {
 	}
 	p.need(">")
 }
-func (p *parser) typeName() string {
+func (p *parser) typeName() Type {
 	if p.take("fn") {
 		p.need("(")
-		var args []string
+		var args []Type
 		for !p.take(")") {
 			args = append(args, p.typeName())
 			if !p.take(",") {
@@ -341,34 +345,39 @@ func (p *parser) typeName() string {
 			}
 		}
 		p.need("->")
-		return "func(" + strings.Join(args, ",") + ") " + p.typeName()
+		return typeFunc(args, p.typeName())
 	}
-	typ := p.ident()
+	name := p.ident()
 	if p.take(".") {
-		typ += "." + p.ident()
+		name += "." + p.ident()
 	}
-	if prefix, ok := channelType[typ]; ok {
+	var typ Type
+	switch name {
+	case "List":
 		p.need("<")
-		typ = prefix + p.typeName()
+		typ = typeList(p.typeName())
 		p.typeEnd()
-	}
-	if typ == "List" {
+	case "Map":
 		p.need("<")
-		typ = "[]" + p.typeName()
-		p.typeEnd()
-	}
-	if typ == "Map" {
-		p.need("<")
-		k := p.typeName()
+		key := p.typeName()
 		p.need(",")
-		typ = "map[" + k + "]" + p.typeName()
+		typ = typeMap(key, p.typeName())
 		p.typeEnd()
-	}
-	if p.word == "<" {
-		typ = withTypes(typ, p.typeArgs())
+	default:
+		if dir, ok := channelType[name]; ok {
+			p.need("<")
+			typ = typeChan(dir, p.typeName())
+			p.typeEnd()
+		} else {
+			var args []Type
+			if p.word == "<" {
+				args = p.typeArgs()
+			}
+			typ = typeNamed(name, args)
+		}
 	}
 	if p.take("?") {
-		typ = optional(typ)
+		typ = typeOptional(typ)
 	}
 	return typ
 }
@@ -405,7 +414,7 @@ func (p *parser) signature(public bool, owner string) *function {
 		fail(p.pos, "replace ! with throws")
 	}
 	f.throws = p.take("throws")
-	if f.name == "main" && (f.public || len(f.params) > 0 || f.result != "") {
+	if f.name == "main" && (f.public || len(f.params) > 0 || !f.result.IsZero()) {
 		fail(f.pos, "main must be private with no parameters or value result")
 	}
 	return f

@@ -39,62 +39,51 @@ var helpers = []struct{ name, src string }{
  }`},
 }
 
-func mapTypes(t string) (string, string) {
-	if !strings.HasPrefix(t, "map[") {
-		return "", ""
-	}
-	depth := 1
-	for i := 4; i < len(t); i++ {
-		switch t[i] {
-		case '[':
-			depth++
-		case ']':
-			depth--
-			if depth == 0 {
-				return t[4:i], t[i+1:]
-			}
-		}
-	}
-	return "", ""
-}
-func (g *generator) literal(e *expr, typ string) value {
+func (g *generator) literal(e *expr, typ Type) value {
 	var parts []string
 	if e.kind == "list" {
-		if typ != "" && !strings.HasPrefix(typ, "[]") {
-			fail(e.pos, "expected List type")
+		var elem Type
+		if !typ.IsZero() {
+			var ok bool
+			elem, ok = typ.ListElem()
+			if !ok {
+				fail(e.pos, "expected List type")
+			}
 		}
-		elem := strings.TrimPrefix(typ, "[]")
 		for _, a := range e.args {
 			v := g.expected(a, elem)
-			if elem == "" {
+			if elem.IsZero() {
 				elem = v.typ
 			}
 			parts = append(parts, v.code)
 		}
-		if elem == "" {
+		if elem.IsZero() {
 			fail(e.pos, "empty list needs a type")
 		}
-		typ = "[]" + elem
+		typ = typeList(elem)
 	} else {
-		k, t := mapTypes(typ)
-		if typ != "" && k == "" {
-			fail(e.pos, "expected Map type")
+		var key, val Type
+		if !typ.IsZero() {
+			var ok bool
+			key, val, ok = typ.MapKeyVal()
+			if !ok {
+				fail(e.pos, "expected Map type")
+			}
 		}
 		for i := 0; i < len(e.args); i += 2 {
-			key := g.expected(e.args[i], k)
-			v := g.expected(e.args[i+1], t)
-			if k == "" {
-				k = key.typ
-				t = v.typ
+			k := g.expected(e.args[i], key)
+			v := g.expected(e.args[i+1], val)
+			if key.IsZero() {
+				key, val = k.typ, v.typ
 			}
-			parts = append(parts, key.code+":"+v.code)
+			parts = append(parts, k.code+":"+v.code)
 		}
-		if k == "" {
+		if key.IsZero() {
 			fail(e.pos, "empty map needs a type")
 		}
-		typ = "map[" + k + "]" + t
+		typ = typeMap(key, val)
 	}
-	return value{typ + "{" + strings.Join(parts, ",") + "}", typ}
+	return value{typ.String() + "{" + strings.Join(parts, ",") + "}", typ}
 }
 func (g *generator) index(e *expr, write bool) value {
 	base := g.eval(e.base)
@@ -103,24 +92,25 @@ func (g *generator) index(e *expr, write bool) value {
 	}
 	idx := g.eval(e.index)
 	code := base.code + "[" + idx.code + "]"
-	if strings.HasPrefix(base.typ, "[]") {
-		return value{code, base.typ[2:]}
+	if elem, ok := base.typ.ListElem(); ok {
+		return value{code, elem}
 	}
-	_, elem := mapTypes(base.typ)
-	if elem == "" {
+	_, elem, ok := base.typ.MapKeyVal()
+	if !ok {
 		fail(e.pos, "index requires List or Map")
 	}
 	if write {
 		return value{code, elem}
 	}
-	if inner(elem) != "" {
+	if _, nested := elem.OptionalElem(); nested {
 		fail(e.pos, "use getEntry for optional map values")
 	}
-	item, ok := g.temp(), g.temp()
-	g.line("%s,%s := %s", item, ok, code)
+	item, found := g.temp(), g.temp()
+	g.line("%s,%s := %s", item, found, code)
 	t := g.temp()
-	g.line("%s := %s{%s,%s}", t, optional(elem), item, ok)
-	return value{t, optional(elem)}
+	opt := typeOptional(elem)
+	g.line("%s := %s{%s,%s}", t, opt, item, found)
+	return value{t, opt}
 }
 func (g *generator) assign(s statement) {
 	g.requireMutable(s.target)
@@ -148,13 +138,13 @@ func (g *generator) loop(s statement) {
 	}
 	v := g.eval(e)
 	n := s.names
-	if elem := recvType(v.typ); elem != "" {
+	if dir, elem, ok := v.typ.ChanInfo(); ok && dir != chanSend {
 		if len(n) != 1 || indexed || s.mutable {
 			fail(s.pos, "channel iteration needs one immutable binding")
 		}
 		g.bind(n[0], elem, false)
 		g.line("for %s := range %s {", n[0], v.code)
-	} else if strings.HasPrefix(v.typ, "[]") {
+	} else if elem, ok := v.typ.ListElem(); ok {
 		if len(n) != 1 && !indexed || indexed && len(n) != 2 {
 			fail(s.pos, "use two bindings with enumerated() or one without")
 		}
@@ -162,7 +152,7 @@ func (g *generator) loop(s statement) {
 		index := "_"
 		if indexed {
 			index = n[0]
-			g.bind(index, "int", false)
+			g.bind(index, typeBasic("int"), false)
 		}
 		if s.mutable {
 			g.requireMutable(e)
@@ -175,9 +165,9 @@ func (g *generator) loop(s statement) {
 		} else {
 			g.line("for %s,%s := range %s {", index, item, v.code)
 		}
-		g.bind(item, v.typ[2:], s.mutable)
+		g.bind(item, elem, s.mutable)
 		g.ref[item] = s.mutable
-	} else if k, t := mapTypes(v.typ); k != "" && len(n) == 2 && !s.mutable && !indexed {
+	} else if k, t, ok := v.typ.MapKeyVal(); ok && len(n) == 2 && !s.mutable && !indexed {
 		g.line("for %s,%s := range %s {", n[0], n[1], v.code)
 		g.bind(n[0], k, false)
 		g.bind(n[1], t, false)
@@ -189,7 +179,7 @@ func (g *generator) loop(s statement) {
 	g.loops--
 	g.line("}")
 }
-func (g *generator) lambda(e *expr, elem string) value {
+func (g *generator) lambda(e *expr, elem Type) value {
 	if e.kind != "lambda" {
 		fail(e.pos, "expected arrow lambda")
 	}
@@ -197,7 +187,7 @@ func (g *generator) lambda(e *expr, elem string) value {
 	sub.bind(e.atom, elem, false)
 	result := sub.eval(e.right)
 	g.seq = sub.seq
-	return value{fmt.Sprintf("func(%s %s) %s {\n%sreturn %s\n}", e.atom, elem, result.typ, sub.b.String(), result.code), result.typ}
+	return value{fmt.Sprintf("func(%s %s) %s {\n%sreturn %s\n}", e.atom, elem.String(), result.typ.String(), sub.b.String(), result.code), result.typ}
 }
 func (g *generator) collection(v value, e *expr, statement bool) value {
 	if e.attempt || e.safe {
@@ -210,31 +200,30 @@ func (g *generator) collection(v value, e *expr, statement bool) value {
 	if len(e.args) != arity {
 		fail(e.pos, "invalid arguments for %s", e.atom)
 	}
-	list := strings.HasPrefix(v.typ, "[]")
-	k, _ := mapTypes(v.typ)
-	if !list && k == "" && v.typ != "string" {
-		fail(e.pos, "unknown method %s on %s", e.atom, v.typ)
+	elem, list := v.typ.ListElem()
+	_, _, isMap := v.typ.MapKeyVal()
+	if !list && !isMap && !v.typ.IsString() {
+		fail(e.pos, "unknown method %s on %s", e.atom, v.typ.String())
 	}
 	var code string
 	typ := v.typ
 	switch {
 	case e.atom == "len":
 		code = "len(" + v.code + ")"
-		typ = "int"
-	case k != "" && e.atom == "remove":
+		typ = typeBasic("int")
+	case isMap && e.atom == "remove":
 		g.requireMutable(e.base)
 		if !statement {
 			fail(e.pos, "remove has no value")
 		}
 		g.line("delete(%s,%s)", v.code, g.eval(e.args[0]).code)
 		return value{}
-	case k != "" && e.atom == "clone":
+	case isMap && e.atom == "clone":
 		g.imports["maps"] = "__goraMaps"
 		code = "__goraMaps.Clone(" + v.code + ")"
 	case !list:
 		fail(e.pos, "unknown method %s", e.atom)
 	default:
-		elem := v.typ[2:]
 		switch e.atom {
 		case "push":
 			g.requireMutable(e.base)
@@ -247,16 +236,16 @@ func (g *generator) collection(v value, e *expr, statement bool) value {
 			g.line("%s = append(%s,%s)", v.code, v.code, g.expected(e.args[0], elem).code)
 			return value{}
 		case "clone":
-			code = "append(" + typ + "{}," + v.code + "...)"
+			code = "append(" + typ.String() + "{}, " + v.code + "...)"
 		case "get", "take":
 			g.helpers[e.atom] = true
 			arg := g.eval(e.args[0])
 			if e.atom == "get" {
-				if inner(elem) != "" {
+				if _, nested := elem.OptionalElem(); nested {
 					fail(e.pos, "nested optional value")
 				}
 				g.helpers["option"] = true
-				typ = optional(elem)
+				typ = typeOptional(elem)
 				code = "__goraGet(" + v.code + "," + arg.code + ")"
 			} else {
 				code = "__goraTake(" + v.code + "," + arg.code + ")"
@@ -272,7 +261,7 @@ func (g *generator) collection(v value, e *expr, statement bool) value {
 			}
 			if e.atom == "map" {
 				name = "__goraMap"
-				typ = "[]" + lambda.typ
+				typ = typeList(lambda.typ)
 			}
 			code = name + "(" + v.code + "," + lambda.code + ")"
 		default:

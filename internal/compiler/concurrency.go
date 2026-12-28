@@ -5,35 +5,19 @@ import (
 	"strings"
 )
 
-var channelType = map[string]string{"Channel": "chan ", "Send": "chan<- ", "Recv": "<-chan "}
+var channelType = map[string]chanDir{"Channel": chanBoth, "Send": chanSend, "Recv": chanRecv}
 
-func recvType(typ string) string {
-	for _, prefix := range []string{"chan ", "<-chan "} {
-		if strings.HasPrefix(typ, prefix) {
-			return strings.TrimPrefix(typ, prefix)
-		}
-	}
-	return ""
-}
-func sendType(typ string) string {
-	for _, prefix := range []string{"chan ", "chan<- "} {
-		if strings.HasPrefix(typ, prefix) {
-			return strings.TrimPrefix(typ, prefix)
-		}
-	}
-	return ""
-}
 func (g *generator) channel(e *expr) value {
 	if len(e.types) != 1 || len(e.args) > 1 || e.async || e.deferred || e.attempt {
 		fail(e.pos, "expected channel<T>(capacity)")
 	}
-	cap := "0"
+	capacity := "0"
 	if len(e.args) == 1 {
-		cap = g.eval(e.args[0]).code
+		capacity = g.eval(e.args[0]).code
 	}
-	typ := "chan " + e.types[0]
+	typ := typeChan(chanBoth, e.types[0])
 	temp := g.temp()
-	g.line("%s := make(%s,%s)", temp, typ, cap)
+	g.line("%s := make(%s,%s)", temp, typ, capacity)
 	return value{temp, typ}
 }
 func (g *generator) rangeLoop(s statement) {
@@ -52,7 +36,7 @@ func (g *generator) rangeLoop(s statement) {
 	}
 	name := s.names[0]
 	g.line("%s := %s\n_ = %s", name, idx, name)
-	g.bind(name, "int", false)
+	g.bind(name, typeBasic("int"), false)
 	g.loops++
 	g.block(s.body, nil)
 	g.loops--
@@ -60,35 +44,35 @@ func (g *generator) rangeLoop(s statement) {
 }
 func (g *generator) send(s statement) (string, string) {
 	ch := g.eval(s.target)
-	typ := sendType(ch.typ)
-	if typ == "" {
+	dir, elem, ok := ch.typ.ChanInfo()
+	if !ok || dir == chanRecv {
 		fail(s.pos, "send requires a writable channel")
 	}
 	tmp := g.temp()
 	g.line("%s := %s", tmp, ch.code)
-	rhs := g.expected(s.value, typ)
+	rhs := g.expected(s.value, elem)
 	return tmp, rhs.code
 }
-func (g *generator) receive(s statement) (string, string) {
+func (g *generator) receive(s statement) (string, Type) {
 	ch := g.eval(s.value)
-	typ := recvType(ch.typ)
-	if typ == "" {
+	dir, elem, ok := ch.typ.ChanInfo()
+	if !ok || dir == chanSend {
 		fail(s.pos, "receive requires a readable channel")
 	}
 	if len(s.names) == 0 {
-		return "<-" + ch.code, typ
+		return "<-" + ch.code, elem
 	}
 	if len(s.names) != 2 {
 		fail(s.pos, "receive requires (value, ok)")
 	}
-	return strings.Join(s.names, ",") + " := <-" + ch.code, typ
+	return strings.Join(s.names, ",") + " := <-" + ch.code, elem
 }
-func (g *generator) bindReceive(s statement, elem string) {
+func (g *generator) bindReceive(s statement, elem Type) {
 	if len(s.names) == 0 {
 		return
 	}
 	g.bind(s.names[0], elem, s.mutable)
-	g.bind(s.names[1], "bool", s.mutable)
+	g.bind(s.names[1], typeBasic("bool"), s.mutable)
 }
 func (g *generator) concurrent(s statement) {
 	switch s.kind {
@@ -109,7 +93,7 @@ func (g *generator) concurrent(s statement) {
 		// Materialize channel and send expressions once in source order. Only the
 		// chosen arm introduces bindings and executes its body.
 		heads := make([]string, len(s.body))
-		types := make([]string, len(s.body))
+		types := make([]Type, len(s.body))
 		for i, arm := range s.body {
 			switch arm.kind {
 			case "default":
@@ -121,10 +105,11 @@ func (g *generator) concurrent(s statement) {
 				heads[i] = "case " + ch + " <- " + t
 			case "receive":
 				ch := g.eval(arm.value)
-				types[i] = recvType(ch.typ)
-				if types[i] == "" {
+				dir, elem, ok := ch.typ.ChanInfo()
+				if !ok || dir == chanSend {
 					fail(arm.pos, "receive requires a readable channel")
 				}
+				types[i] = elem
 				t := g.temp()
 				g.line("%s := %s", t, ch.code)
 				lhs := ""

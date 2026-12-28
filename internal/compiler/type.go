@@ -1,0 +1,306 @@
+package compiler
+
+import "strings"
+
+type typeKind uint8
+
+const (
+	kindInvalid typeKind = iota
+	kindNamed
+	kindOptional
+	kindList
+	kindMap
+	kindChan
+	kindFunc
+	kindPointer
+	kindTuple
+)
+
+type chanDir uint8
+
+const (
+	chanBoth chanDir = iota
+	chanSend
+	chanRecv
+)
+
+// Type is the structural representation of a Gora type. String renders the
+// corresponding Go type syntax used by the code generator.
+type Type struct {
+	kind   typeKind
+	name   string
+	args   []Type
+	elem   *Type
+	key    *Type
+	val    *Type
+	params []Type
+	result *Type
+	dir    chanDir
+}
+
+func typeNamed(name string, args []Type) Type {
+	return Type{kind: kindNamed, name: name, args: args}
+}
+
+func typeBasic(name string) Type { return typeNamed(name, nil) }
+
+func typeOptional(elem Type) Type {
+	if elem.IsZero() {
+		return Type{}
+	}
+	return Type{kind: kindOptional, elem: &elem}
+}
+
+func typeList(elem Type) Type { return Type{kind: kindList, elem: &elem} }
+
+func typeMap(key, val Type) Type {
+	return Type{kind: kindMap, key: &key, val: &val}
+}
+
+func typeChan(dir chanDir, elem Type) Type {
+	return Type{kind: kindChan, dir: dir, elem: &elem}
+}
+
+func typeFunc(params []Type, result Type) Type {
+	t := Type{kind: kindFunc, params: params}
+	if !result.IsZero() {
+		t.result = &result
+	}
+	return t
+}
+
+func typePointer(elem Type) Type { return Type{kind: kindPointer, elem: &elem} }
+
+func typeTuple(elems []Type) Type {
+	if len(elems) == 1 {
+		return elems[0]
+	}
+	return Type{kind: kindTuple, args: elems}
+}
+
+func (t Type) IsZero() bool { return t.kind == kindInvalid }
+
+func (t Type) String() string {
+	switch t.kind {
+	case kindInvalid:
+		return ""
+	case kindNamed:
+		if len(t.args) == 0 {
+			return t.name
+		}
+		parts := make([]string, len(t.args))
+		for i, arg := range t.args {
+			parts[i] = arg.String()
+		}
+		return t.name + "[" + strings.Join(parts, ",") + "]"
+	case kindOptional:
+		if t.elem == nil {
+			return ""
+		}
+		return "__goraOption[" + t.elem.String() + "]"
+	case kindList:
+		if t.elem == nil {
+			return ""
+		}
+		return "[]" + t.elem.String()
+	case kindMap:
+		if t.key == nil || t.val == nil {
+			return ""
+		}
+		return "map[" + t.key.String() + "]" + t.val.String()
+	case kindChan:
+		if t.elem == nil {
+			return ""
+		}
+		switch t.dir {
+		case chanSend:
+			return "chan<- " + t.elem.String()
+		case chanRecv:
+			return "<-chan " + t.elem.String()
+		default:
+			return "chan " + t.elem.String()
+		}
+	case kindFunc:
+		parts := make([]string, len(t.params))
+		for i, p := range t.params {
+			parts[i] = p.String()
+		}
+		if t.result == nil {
+			return "func(" + strings.Join(parts, ",") + ")"
+		}
+		return "func(" + strings.Join(parts, ",") + ") " + t.result.String()
+	case kindPointer:
+		if t.elem == nil {
+			return ""
+		}
+		return "*" + t.elem.String()
+	case kindTuple:
+		parts := make([]string, len(t.args))
+		for i, arg := range t.args {
+			parts[i] = arg.String()
+		}
+		return "(" + strings.Join(parts, ", ") + ")"
+	default:
+		return ""
+	}
+}
+
+func (t Type) Equal(other Type) bool {
+	return t.String() == other.String()
+}
+
+func (t Type) IsOptional() bool { return t.kind == kindOptional }
+
+func (t Type) OptionalElem() (Type, bool) {
+	if t.kind == kindOptional && t.elem != nil {
+		return *t.elem, true
+	}
+	return Type{}, false
+}
+
+func (t Type) ListElem() (Type, bool) {
+	if t.kind == kindList && t.elem != nil {
+		return *t.elem, true
+	}
+	return Type{}, false
+}
+
+func (t Type) MapKeyVal() (Type, Type, bool) {
+	if t.kind == kindMap && t.key != nil && t.val != nil {
+		return *t.key, *t.val, true
+	}
+	return Type{}, Type{}, false
+}
+
+func (t Type) ChanInfo() (chanDir, Type, bool) {
+	if t.kind == kindChan && t.elem != nil {
+		return t.dir, *t.elem, true
+	}
+	return chanBoth, Type{}, false
+}
+
+func (t Type) Func() ([]Type, Type, bool) {
+	if t.kind != kindFunc {
+		return nil, Type{}, false
+	}
+	if t.result == nil {
+		return t.params, Type{}, true
+	}
+	return t.params, *t.result, true
+}
+
+func (t Type) Instance() (string, []Type, bool) {
+	if t.kind != kindNamed {
+		return "", nil, false
+	}
+	return t.name, t.args, true
+}
+
+func (t Type) IsNamed(name string) bool {
+	return t.kind == kindNamed && t.name == name && len(t.args) == 0
+}
+
+func (t Type) IsString() bool { return t.IsNamed("string") }
+
+func (t Type) ContainsName(name string) bool {
+	switch t.kind {
+	case kindNamed:
+		if t.name == name && len(t.args) == 0 {
+			return true
+		}
+		for _, arg := range t.args {
+			if arg.ContainsName(name) {
+				return true
+			}
+		}
+	case kindOptional, kindList, kindPointer:
+		return t.elem != nil && t.elem.ContainsName(name)
+	case kindMap:
+		return t.key != nil && t.val != nil && (t.key.ContainsName(name) || t.val.ContainsName(name))
+	case kindChan:
+		return t.elem != nil && t.elem.ContainsName(name)
+	case kindFunc:
+		for _, p := range t.params {
+			if p.ContainsName(name) {
+				return true
+			}
+		}
+		return t.result != nil && t.result.ContainsName(name)
+	case kindTuple:
+		for _, arg := range t.args {
+			if arg.ContainsName(name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Substitute replaces type-variable or type-name references according to m.
+// Unlike a textual replacement it only rewrites complete type names, so a
+// package qualifier or an unrelated identifier with the same substring is
+// left untouched.
+func (t Type) Substitute(m map[string]Type) Type {
+	if len(m) == 0 || t.IsZero() {
+		return t
+	}
+	switch t.kind {
+	case kindNamed:
+		args := make([]Type, len(t.args))
+		for i, arg := range t.args {
+			args[i] = arg.Substitute(m)
+		}
+		if repl, ok := m[t.name]; ok && !repl.IsZero() {
+			if len(t.args) == 0 {
+				return repl
+			}
+			if repl.kind == kindNamed && len(repl.args) == 0 {
+				return typeNamed(repl.name, args)
+			}
+			return repl
+		}
+		return typeNamed(t.name, args)
+	case kindOptional:
+		if t.elem == nil {
+			return Type{}
+		}
+		return typeOptional(t.elem.Substitute(m))
+	case kindList:
+		if t.elem == nil {
+			return Type{}
+		}
+		return typeList(t.elem.Substitute(m))
+	case kindMap:
+		if t.key == nil || t.val == nil {
+			return Type{}
+		}
+		return typeMap(t.key.Substitute(m), t.val.Substitute(m))
+	case kindChan:
+		if t.elem == nil {
+			return Type{}
+		}
+		return typeChan(t.dir, t.elem.Substitute(m))
+	case kindFunc:
+		params := make([]Type, len(t.params))
+		for i, p := range t.params {
+			params[i] = p.Substitute(m)
+		}
+		if t.result == nil {
+			return typeFunc(params, Type{})
+		}
+		return typeFunc(params, t.result.Substitute(m))
+	case kindPointer:
+		if t.elem == nil {
+			return Type{}
+		}
+		return typePointer(t.elem.Substitute(m))
+	case kindTuple:
+		args := make([]Type, len(t.args))
+		for i, arg := range t.args {
+			args[i] = arg.Substitute(m)
+		}
+		return typeTuple(args)
+	default:
+		return t
+	}
+}

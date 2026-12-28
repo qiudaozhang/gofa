@@ -19,9 +19,9 @@ func (c *compiler) declareInterfaces(b *strings.Builder, p program) {
 		for _, m := range p.interfaces[name] {
 			var params []string
 			for _, v := range m.params {
-				params = append(params, pointer(v.mutable)+v.typ)
+				params = append(params, pointer(v.mutable)+v.typ.String())
 			}
-			result := m.result
+			result := m.result.String()
 			if m.throws {
 				if result == "" {
 					result = "error"
@@ -35,21 +35,108 @@ func (c *compiler) declareInterfaces(b *strings.Builder, p program) {
 		fmt.Fprintln(b, "}")
 	}
 }
-func (c *compiler) goType(t types.Type) string {
-	name := types.TypeString(t, func(p *types.Package) string {
-		if alias := c.aliases[p.Path()]; alias != "" {
-			return alias
-		}
-		return p.Name()
-	})
-	c.foreign[name] = t
-	return name
-}
-func (c *compiler) lookupType(name string) types.Type {
-	if typ := c.foreign[name]; typ != nil {
-		return typ
+func (c *compiler) qualifier(p *types.Package) string {
+	if alias := c.aliases[p.Path()]; alias != "" {
+		return alias
 	}
-	pkg, symbol, ok := strings.Cut(strings.TrimPrefix(name, "*"), ".")
+	return p.Name()
+}
+func (c *compiler) goTypeList(list *types.TypeList) []Type {
+	if list == nil {
+		return nil
+	}
+	out := make([]Type, list.Len())
+	for i := range list.Len() {
+		out[i] = c.convertGoType(list.At(i))
+	}
+	return out
+}
+func (c *compiler) goType(t types.Type) Type {
+	typ := c.convertGoType(t)
+	c.foreign[typ.String()] = t
+	return typ
+}
+func (c *compiler) convertGoType(t types.Type) Type {
+	switch u := t.(type) {
+	case *types.Basic:
+		return typeBasic(u.Name())
+	case *types.Alias:
+		obj := u.Obj()
+		name := obj.Name()
+		if obj.Pkg() != nil {
+			name = c.qualifier(obj.Pkg()) + "." + name
+		}
+		return typeNamed(name, c.goTypeList(u.TypeArgs()))
+	case *types.Named:
+		obj := u.Obj()
+		name := obj.Name()
+		if obj.Pkg() != nil {
+			name = c.qualifier(obj.Pkg()) + "." + name
+		}
+		return typeNamed(name, c.goTypeList(u.TypeArgs()))
+	case *types.Pointer:
+		return typePointer(c.convertGoType(u.Elem()))
+	case *types.Slice:
+		return typeList(c.convertGoType(u.Elem()))
+	case *types.Map:
+		return typeMap(c.convertGoType(u.Key()), c.convertGoType(u.Elem()))
+	case *types.Chan:
+		dir := chanBoth
+		switch u.Dir() {
+		case types.SendOnly:
+			dir = chanSend
+		case types.RecvOnly:
+			dir = chanRecv
+		}
+		return typeChan(dir, c.convertGoType(u.Elem()))
+	case *types.Signature:
+		var params []Type
+		for i := range u.Params().Len() {
+			params = append(params, c.convertGoType(u.Params().At(i).Type()))
+		}
+		result := Type{}
+		if n := u.Results().Len(); n == 1 {
+			result = c.convertGoType(u.Results().At(0).Type())
+		} else if n > 1 {
+			elems := make([]Type, n)
+			for i := range n {
+				elems[i] = c.convertGoType(u.Results().At(i).Type())
+			}
+			result = typeTuple(elems)
+		}
+		return typeFunc(params, result)
+	case *types.Tuple:
+		elems := make([]Type, u.Len())
+		for i := range u.Len() {
+			elems[i] = c.convertGoType(u.At(i).Type())
+		}
+		return typeTuple(elems)
+	default:
+		return typeNamed(types.TypeString(t, c.qualifier), nil)
+	}
+}
+func (c *compiler) lookupType(typ Type) types.Type {
+	key := typ.String()
+	if key == "" {
+		return nil
+	}
+	if t := c.foreign[key]; t != nil {
+		return t
+	}
+	if typ.kind == kindPointer && typ.elem != nil {
+		inner := c.lookupType(*typ.elem)
+		if inner == nil {
+			return nil
+		}
+		t := types.NewPointer(inner)
+		c.foreign[key] = t
+		return t
+	}
+	name, args, ok := typ.Instance()
+	if !ok || len(args) > 0 {
+		return nil
+	}
+	pkg, symbol, ok := strings.Cut(name, ".")
 	if !ok || c.packages[pkg] == nil {
 		return nil
 	}
@@ -57,14 +144,11 @@ func (c *compiler) lookupType(name string) types.Type {
 	if !ok {
 		return nil
 	}
-	typ := obj.Type()
-	if strings.HasPrefix(name, "*") {
-		typ = types.NewPointer(typ)
-	}
-	c.foreign[name] = typ
-	return typ
+	typ2 := obj.Type()
+	c.foreign[key] = typ2
+	return typ2
 }
-func (c *compiler) method(typ, name string) *types.Signature {
+func (c *compiler) method(typ Type, name string) *types.Signature {
 	t := c.lookupType(typ)
 	if t == nil {
 		return nil
@@ -93,16 +177,16 @@ func (c *compiler) goSignature(e *expr, name string, fn *types.Signature) signat
 		sig.result = c.goType(t)
 		switch t.Underlying().(type) {
 		case *types.Pointer, *types.Interface, *types.Chan, *types.Signature:
-			sig.result = optional(sig.result)
+			sig.result = typeOptional(sig.result)
 		}
 	}
 	return sig
 }
-func (g *generator) foreignResult(t string, typ string) value {
-	if inner(typ) != "" {
-		if _, ok := g.foreign[inner(typ)]; ok {
+func (g *generator) foreignResult(t string, typ Type) value {
+	if elem, ok := typ.OptionalElem(); ok {
+		if _, ok := g.foreign[elem.String()]; ok {
 			dest := g.temp()
-			g.line("%s := %s{item:%s,ok:%s!=nil}", dest, typ, t, t)
+			g.line("%s := %s{item:%s,ok:%s!=nil}", dest, typ.String(), t, t)
 			return value{dest, typ}
 		}
 	}
@@ -146,7 +230,7 @@ func (g *generator) rawResults(s statement) {
 	for i, n := range s.names {
 		typ := g.goType(fn.Results().At(i).Type())
 		if i == last {
-			typ = optional("error")
+			typ = typeOptional(typeBasic("error"))
 		}
 		g.bind(n, typ, s.mutable)
 	}
@@ -154,27 +238,23 @@ func (g *generator) rawResults(s statement) {
 
 // Adapt only the documented HandlerFunc boundary, without copying Request.
 func (g *generator) callback(f *function) string {
-	if len(f.params) != 2 || f.throws || f.result != "" {
+	if len(f.params) != 2 || f.throws || !f.result.IsZero() {
 		return f.goName()
 	}
-	alias, _, _ := strings.Cut(f.params[0].typ, ".")
-	if !g.isHTTP(alias) || f.params[0].typ != alias+".ResponseWriter" || f.params[1].typ != "*"+alias+".Request" {
+	name, args, ok := f.params[0].typ.Instance()
+	if !ok || len(args) != 0 {
+		return f.goName()
+	}
+	alias, _, _ := strings.Cut(name, ".")
+	if !g.isHTTP(alias) ||
+		!f.params[0].typ.Equal(typeNamed(alias+".ResponseWriter", nil)) ||
+		!f.params[1].typ.Equal(typePointer(typeNamed(alias+".Request", nil))) {
 		return f.goName()
 	}
 	return fmt.Sprintf("func(w %s.ResponseWriter,r *%s.Request){if w==nil||r==nil{return};%s(w,r)}", alias, alias, f.goName())
 }
-func functionParts(typ string) ([]string, string, bool) {
-	if !strings.HasPrefix(typ, "func(") {
-		return nil, "", false
-	}
-	list, result, ok := strings.Cut(typ[5:], ") ")
-	if list == "" {
-		return nil, result, ok
-	}
-	return strings.Split(list, ","), result, ok
-}
-func (g *generator) closure(e *expr, typ string) value {
-	params, result, ok := functionParts(typ)
+func (g *generator) closure(e *expr, typ Type) value {
+	params, result, ok := typ.Func()
 	names := e.names
 	if len(names) == 0 && e.atom != "" {
 		names = []string{e.atom}
@@ -186,9 +266,9 @@ func (g *generator) closure(e *expr, typ string) value {
 	var decl []string
 	for i, n := range names {
 		sub.bind(n, params[i], false)
-		decl = append(decl, n+" "+params[i])
+		decl = append(decl, n+" "+params[i].String())
 	}
 	v := sub.expected(e.right, result)
 	g.seq = sub.seq
-	return value{fmt.Sprintf("func(%s) %s {\n%sreturn %s\n}", strings.Join(decl, ","), result, sub.b.String(), v.code), typ}
+	return value{fmt.Sprintf("func(%s) %s {\n%sreturn %s\n}", strings.Join(decl, ","), result.String(), sub.b.String(), v.code), typ}
 }

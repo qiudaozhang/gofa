@@ -20,8 +20,9 @@ import (
 )
 
 type signature struct {
-	name, result string
-	throws       bool
+	name   string
+	result Type
+	throws bool
 }
 type compiler struct {
 	enums     map[string]*enumeration
@@ -156,11 +157,17 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (out
 		c.local[alias] = spec.local
 		if spec.local {
 			qualify := bindings{}
+			for name := range imp.records[path] {
+				qualify[name] = typeNamed(alias+"."+name, nil)
+			}
 			for name, rec := range imp.records[path] {
 				aliasName := alias + "." + name
-				qualify[name] = aliasName
 				copy := *rec
 				copy.name = aliasName
+				copy.fields = append([]field(nil), rec.fields...)
+				for i := range copy.fields {
+					copy.fields[i].typ = qualify.apply(copy.fields[i].typ)
+				}
 				c.records[aliasName] = &copy
 			}
 			for name, f := range imp.functions[path] {
@@ -196,8 +203,11 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (out
 			f.name = fmt.Sprintf("__goraTest%d", i)
 		}
 		for j, p := range f.params {
-			if strings.HasSuffix(p.typ, ".Request") && c.isHTTP(strings.TrimSuffix(p.typ, ".Request")) {
-				f.params[j].typ = "*" + p.typ
+			if name, args, ok := p.typ.Instance(); ok && len(args) == 0 && strings.HasSuffix(name, ".Request") {
+				alias := strings.TrimSuffix(name, ".Request")
+				if c.isHTTP(alias) {
+					f.params[j].typ = typePointer(p.typ)
+				}
 			}
 		}
 		if c.funcs[f.key()] != nil {
@@ -247,7 +257,7 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (out
 }`)
 	}
 	for _, f := range prog.funcs {
-		if f.public && inner(f.result) != "" && !strings.Contains(src.String(), "func (v __goraOption[T]) GoraUnwrap") {
+		if _, ok := f.result.OptionalElem(); f.public && ok && !strings.Contains(src.String(), "func (v __goraOption[T]) GoraUnwrap") {
 			src.WriteString("func (v __goraOption[T]) GoraUnwrap() (T,bool){return v.item,v.ok}\n")
 		}
 		src.WriteString(c.generated[f.key()])
@@ -285,36 +295,37 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (out
 	}
 	return format.Source([]byte(clean.String()))
 }
+
 func (c *compiler) resolve(e *expr) signature {
 	name := e.atom
 	if f := c.funcs[name]; f != nil {
 		if pkg, _, ok := strings.Cut(name, "."); ok && c.local[pkg] {
-			return signature{pkg + "." + f.goName(), f.result, f.throws}
+			return signature{name: pkg + "." + f.goName(), result: f.result, throws: f.throws}
 		}
 		if !f.explicit {
 			c.generate(f)
 		}
-		return signature{f.goName(), f.result, f.throws}
+		return signature{name: f.goName(), result: f.result, throws: f.throws}
 	}
 	switch name {
 	case "close":
-		return signature{name: "close"}
+		return signature{name: name}
 	case "println":
 		c.imports["fmt"] = "__goraFmt"
 		return signature{name: "__goraFmt.Println"}
 	case "error":
 		c.imports["errors"] = "__goraErrors"
-		return signature{"__goraErrors.New", "error", false}
+		return signature{name: "__goraErrors.New", result: typeBasic("error")}
 	case "wrap":
 		c.wrap = true
 		c.imports["fmt"] = "__goraFmt"
-		return signature{"__goraWrap", "error", false}
+		return signature{name: "__goraWrap", result: typeBasic("error")}
 	case "bytes":
-		return signature{"[]byte", "[]byte", false}
+		return signature{name: "[]byte", result: typeList(typeBasic("byte"))}
 	case "string", "int", "bool":
-		return signature{name, name, false}
+		return signature{name: name, result: typeBasic(name)}
 	case "len":
-		return signature{name, "int", false}
+		return signature{name: name, result: typeBasic("int")}
 	}
 	pkg, member, ok := strings.Cut(name, ".")
 	if !ok || c.packages[pkg] == nil {
@@ -329,14 +340,13 @@ func (c *compiler) resolve(e *expr) signature {
 		fail(e.pos, "unknown Go function %s", name)
 	}
 	return c.goSignature(e, name, obj.Type().(*types.Signature))
-
 }
 
 type generator struct {
 	*compiler
 	f                       *function
 	b                       strings.Builder
-	vars                    map[string]string
+	vars                    map[string]Type
 	mutable, ref, iterating map[string]bool
 	cleanup                 bool
 	loops                   int
@@ -357,22 +367,28 @@ func (c *compiler) generate(f *function) {
 		fail(f.pos, "recursive inference requires an explicit return type for %s", f.name)
 	}
 	c.active[f.key()] = true
-	g := &generator{compiler: c, f: f, vars: map[string]string{}, mutable: map[string]bool{}, ref: map[string]bool{}, iterating: map[string]bool{}}
+	g := &generator{compiler: c, f: f, vars: map[string]Type{}, mutable: map[string]bool{}, ref: map[string]bool{}, iterating: map[string]bool{}}
 	receiver := ""
 	if f.owner != "" {
 		owner := f.owner
+		selfType := typeNamed(owner, nil)
 		if rec := c.records[owner]; rec != nil {
 			owner = rec.receiver()
+			var args []Type
+			for _, t := range rec.generic {
+				args = append(args, typeNamed(t.name, nil))
+			}
+			selfType = typeNamed(rec.name, args)
 			f.generic = rec.generic
 		}
-		g.vars["self"] = owner
+		g.vars["self"] = selfType
 		g.mutable["self"] = f.mutable
 		g.ref["self"] = f.mutable
 		receiver = "(self " + pointer(f.mutable) + owner + ") "
 	}
 	var params []string
 	for _, p := range f.params {
-		params = append(params, p.name+" "+pointer(p.mutable)+p.typ)
+		params = append(params, p.name+" "+pointer(p.mutable)+p.typ.String())
 		g.vars[p.name] = p.typ
 		g.mutable[p.name] = p.mutable
 		g.ref[p.name] = p.mutable
@@ -382,13 +398,13 @@ func (c *compiler) generate(f *function) {
 		c.imports["os"] = "__goraOS"
 	}
 	ends := g.block(f.body, nil)
-	if f.key() == "main" && f.result != "" {
+	if f.key() == "main" && !f.result.IsZero() {
 		fail(f.pos, "main cannot return a value")
 	}
-	if !ends && f.result != "" {
+	if !ends && !f.result.IsZero() {
 		fail(f.pos, "missing return in %s", f.name)
 	}
-	result := f.result
+	result := f.result.String()
 	if f.throws {
 		if result == "" {
 			result = "error"
@@ -402,8 +418,8 @@ func (c *compiler) generate(f *function) {
 	// Propagation may precede the first return that determines the result.
 	body := g.b.String()
 	errorReturn := "return "
-	if f.result != "" {
-		errorReturn = "var __goraZero " + f.result + "\nreturn __goraZero,"
+	if !f.result.IsZero() {
+		errorReturn = "var __goraZero " + f.result.String() + "\nreturn __goraZero,"
 	}
 	body = strings.ReplaceAll(body, "\x00", errorReturn)
 	c.generated[f.key()] = fmt.Sprintf("//line %s:%d:%d\nfunc %s(%s) %s {\n%s}\n", f.pos.Filename, f.pos.Line, f.pos.Column, receiver+f.goName()+f.genericDecl(), strings.Join(params, ","), result, body)

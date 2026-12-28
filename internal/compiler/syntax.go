@@ -81,9 +81,9 @@ func (p *parser) genericCall(end int) bool {
 	}
 	return false
 }
-func (p *parser) typeArgs() []string {
+func (p *parser) typeArgs() []Type {
 	p.need("<")
-	ts := []string{p.typeName()}
+	ts := []Type{p.typeName()}
 	for p.take(",") {
 		ts = append(ts, p.typeName())
 	}

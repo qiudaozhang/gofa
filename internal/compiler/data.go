@@ -17,13 +17,6 @@ func pointer(mut bool) string {
 	}
 	return ""
 }
-func optional(t string) string { return "__goraOption[" + t + "]" }
-func inner(t string) string {
-	if strings.HasPrefix(t, "__goraOption[") {
-		return t[len("__goraOption[") : len(t)-1]
-	}
-	return ""
-}
 func (f field) goName() string {
 	if !f.public {
 		return f.name
@@ -35,7 +28,7 @@ func (c *compiler) emitData(src *strings.Builder, prog program) {
 	for _, r := range prog.records {
 		fmt.Fprintf(src, "type %s struct {\n", r.name+typeDeclaration(r.generic))
 		for _, f := range r.fields {
-			fmt.Fprintln(src, f.goName(), f.typ)
+			fmt.Fprintln(src, f.goName(), f.typ.String())
 		}
 		fmt.Fprintln(src, "}")
 	}
@@ -64,7 +57,7 @@ func (g *generator) scope() func() {
 	g.iterating = maps.Clone(iter)
 	return func() { g.vars = vars; g.mutable = mut; g.ref = refs; g.iterating = iter }
 }
-func (g *generator) bind(name, typ string, mut bool) {
+func (g *generator) bind(name string, typ Type, mut bool) {
 	g.vars[name] = typ
 	g.mutable[name] = mut
 	g.ref[name] = false
@@ -80,42 +73,42 @@ func (g *generator) requireMutable(e *expr) {
 		fail(e.pos, "expected mutable target, use var or mut for %s", e.atom)
 	}
 }
-func (g *generator) expected(e *expr, typ string) value {
+func (g *generator) expected(e *expr, typ Type) value {
 	if e.kind == "match" {
 		return g.matchValue(e, typ)
 	}
 	if e.kind == "lambda" {
 		return g.closure(e, typ)
 	}
-	target := inner(typ)
+	target, optional := typ.OptionalElem()
 	if e.atom == "nil" {
-		if target == "" {
+		if !optional {
 			fail(e.pos, "nil requires an optional type")
 		}
-		return value{typ + "{}", typ}
+		return value{typ.String() + "{}", typ}
 	}
 	var v value
 	if e.kind == "list" || e.kind == "map" {
 		t := typ
-		if target != "" {
+		if optional {
 			t = target
 		}
 		v = g.special(e, t)
 	} else {
 		v = g.eval(e)
 	}
-	if target != "" && inner(v.typ) == "" {
-		return value{typ + "{item:" + v.code + ",ok:true}", typ}
+	if optional && !v.typ.IsOptional() {
+		return value{typ.String() + "{item:" + v.code + ",ok:true}", typ}
 	}
 	return v
 }
-func (g *generator) special(e *expr, typ string) value {
+func (g *generator) special(e *expr, typ Type) value {
 	switch e.kind {
 	case "match":
 		return g.matchValue(e, typ)
 	case "record":
-		typ := withTypes(e.atom, e.types)
-		r, b := g.recordType(typ)
+		recordType := typeNamed(e.atom, e.types)
+		r, b := g.recordType(recordType)
 		if r == nil {
 			fail(e.pos, "unknown struct or wrong type arguments for %s", e.atom)
 		}
@@ -150,7 +143,7 @@ func (g *generator) special(e *expr, typ string) value {
 			parts = append(parts, f.goName()+":"+g.expected(f.initial, b.apply(f.typ)).code)
 			delete(g.active, key)
 		}
-		return value{typ + "{" + strings.Join(parts, ",") + "}", typ}
+		return value{recordType.String() + "{" + strings.Join(parts, ",") + "}", recordType}
 	case "list", "map":
 		return g.literal(e, typ)
 	case "slice":
@@ -181,10 +174,11 @@ func (g *generator) field(e *expr) value {
 		}
 	}
 	if e.safe {
-		typ = inner(typ)
-		if typ == "" {
+		elem, ok := typ.OptionalElem()
+		if !ok {
 			fail(e.pos, "?. requires optional receiver")
 		}
+		typ = elem
 	}
 	if r, b := g.recordType(typ); r != nil {
 		for _, f := range r.fields {
@@ -198,22 +192,22 @@ func (g *generator) field(e *expr) value {
 				}
 				result := f.typ
 				rhs := v.code + ".item." + f.goName()
-				if inner(result) == "" {
-					result = optional(result)
-					rhs = result + "{item:" + rhs + ",ok:true}"
+				if !result.IsOptional() {
+					result = typeOptional(result)
+					rhs = result.String() + "{item:" + rhs + ",ok:true}"
 				}
 				t := g.temp()
-				g.line("var %s %s\nif %s.ok { %s = %s }", t, result, v.code, t, rhs)
+				g.line("var %s %s\nif %s.ok { %s = %s }", t, result.String(), v.code, t, rhs)
 				return value{t, result}
 			}
 		}
 	}
-	fail(e.pos, "unknown field %s on %s", e.atom, typ)
+	fail(e.pos, "unknown field %s on %s", e.atom, typ.String())
 	return value{}
 }
 func (g *generator) coalesce(e *expr, v value) value {
-	typ := inner(v.typ)
-	if typ == "" {
+	typ, ok := v.typ.OptionalElem()
+	if !ok {
 		fail(e.pos, "?? requires optional value")
 	}
 	t := g.temp()
@@ -263,10 +257,10 @@ func (g *generator) interpolate(e *expr) value {
 		text = tail
 	}
 	g.imports["fmt"] = "__goraFmt"
-	return value{"(" + strings.Join(args, " + ") + ")", "string"}
+	return value{"(" + strings.Join(args, " + ") + ")", typeBasic("string")}
 }
 func (g *generator) isPackage(e *expr) bool {
-	return e.base != nil && e.base.base == nil && e.base.args == nil && g.vars[e.base.atom] == "" && g.packages[e.base.atom] != nil
+	return e.base != nil && e.base.base == nil && e.base.args == nil && g.vars[e.base.atom].IsZero() && g.packages[e.base.atom] != nil
 }
 func (g *generator) destructure(s statement) {
 	e := s.value
@@ -276,14 +270,14 @@ func (g *generator) destructure(s statement) {
 	}
 	if e.base != nil && e.atom == "getEntry" && !e.attempt && len(e.args) == 1 && len(s.names) == 2 {
 		v := g.eval(e.base)
-		k, t := mapTypes(v.typ)
-		if k == "" {
+		k, t, ok := v.typ.MapKeyVal()
+		if !ok {
 			fail(e.pos, "getEntry requires Map")
 		}
 		key := g.expected(e.args[0], k)
 		g.line("%s,%s := %s[%s]", s.names[0], s.names[1], v.code, key.code)
 		g.bind(s.names[0], t, s.mutable)
-		g.bind(s.names[1], "bool", s.mutable)
+		g.bind(s.names[1], typeBasic("bool"), s.mutable)
 		return
 	}
 	if !g.isPackage(e) || e.args == nil || e.attempt {
@@ -306,6 +300,6 @@ func (g *generator) destructure(s statement) {
 	}
 	g.line("%s := %s.%s(%s)", strings.Join(s.names, ","), e.base.atom, e.atom, strings.Join(args, ","))
 	for i, n := range s.names {
-		g.bind(n, types.TypeString(results.At(i).Type(), func(p *types.Package) string { return p.Name() }), s.mutable)
+		g.bind(n, g.goType(results.At(i).Type()), s.mutable)
 	}
 }

@@ -1,49 +1,40 @@
 package compiler
 
-import (
-	"regexp"
-	"strings"
-)
+import "strings"
 
-var typeToken = regexp.MustCompile(`[\pL_][\pL\pN_]*`)
+type bindings map[string]Type
 
-type bindings map[string]string
+func (b bindings) apply(typ Type) Type { return typ.Substitute(b) }
 
-func (b bindings) apply(typ string) string {
-	if len(b) == 0 {
-		return typ
-	}
-	return typeToken.ReplaceAllStringFunc(typ, func(name string) string {
-		if b[name] != "" {
-			return b[name]
-		}
-		return name
-	})
-}
 func (f *function) genericDecl() string {
 	if f.owner != "" {
 		return ""
 	}
 	return typeDeclaration(f.generic)
 }
+
 func typeDeclaration(params []param) string {
 	var decl []string
 	for _, t := range params {
-		decl = append(decl, t.name+" "+t.typ)
+		decl = append(decl, t.name+" "+t.typ.String())
 	}
 	if len(decl) == 0 {
 		return ""
 	}
 	return "[" + strings.Join(decl, ",") + "]"
 }
-func (f *function) constraint(typ string) string {
-	for _, p := range f.generic {
-		if p.name == typ {
-			return p.typ
+
+func (f *function) constraint(typ Type) Type {
+	if name, args, ok := typ.Instance(); ok && len(args) == 0 {
+		for _, p := range f.generic {
+			if p.name == name {
+				return p.typ
+			}
 		}
 	}
 	return typ
 }
+
 func (g *generator) genericArgs(e *expr, f *function, sig *signature) []string {
 	if len(e.args) != len(f.params) {
 		fail(e.pos, "expected %d arguments for %s", len(f.params), f.name)
@@ -51,12 +42,12 @@ func (g *generator) genericArgs(e *expr, f *function, sig *signature) []string {
 	if len(e.types) != 0 && len(e.types) != len(f.generic) {
 		fail(e.pos, "wrong type argument count for %s", f.name)
 	}
-	types := bindings{}
+	bind := bindings{}
 	for i, t := range f.generic {
 		if i < len(e.types) {
-			types[t.name] = e.types[i]
+			bind[t.name] = e.types[i]
 		} else {
-			types[t.name] = ""
+			bind[t.name] = Type{}
 		}
 	}
 	var args []string
@@ -65,15 +56,15 @@ func (g *generator) genericArgs(e *expr, f *function, sig *signature) []string {
 		if p.mutable != a.mutable {
 			fail(a.pos, "mut argument must match mut parameter")
 		}
-		want := types.apply(p.typ)
-		for name, actual := range types {
-			if actual == "" && containsType(want, name) {
-				want = ""
+		want := bind.apply(p.typ)
+		for name, actual := range bind {
+			if actual.IsZero() && want.ContainsName(name) {
+				want = Type{}
 				break
 			}
 		}
 		v := g.expected(a, want)
-		types.infer(p.typ, v.typ)
+		bind.infer(p.typ, v.typ)
 		if a.mutable {
 			g.requireMutable(a)
 			v.code = "&" + v.code
@@ -82,98 +73,89 @@ func (g *generator) genericArgs(e *expr, f *function, sig *signature) []string {
 	}
 	var concrete []string
 	for _, t := range f.generic {
-		if types[t.name] == "" {
+		if bind[t.name].IsZero() {
 			fail(e.pos, "cannot infer %s; provide explicit type arguments", t.name)
 		}
-		concrete = append(concrete, types[t.name])
+		concrete = append(concrete, bind[t.name].String())
 	}
 	sig.name += "[" + strings.Join(concrete, ",") + "]"
-	sig.result = types.apply(sig.result)
-	if inner(inner(sig.result)) != "" {
-		fail(e.pos, "nested optional result")
+	sig.result = bind.apply(sig.result)
+	if elem, ok := sig.result.OptionalElem(); ok {
+		if _, nested := elem.OptionalElem(); nested {
+			fail(e.pos, "nested optional result")
+		}
 	}
 	return args
 }
-func containsType(t, name string) bool {
-	for _, part := range typeToken.FindAllString(t, -1) {
-		if name == part {
-			return true
-		}
-	}
-	return false
-}
-func (b bindings) infer(pattern, actual string) {
-	if val, ok := b[pattern]; ok {
-		if val == "" {
-			b[pattern] = actual
-		}
+
+func (b bindings) infer(pattern, actual Type) {
+	if pattern.IsZero() || actual.IsZero() {
 		return
 	}
-	for _, prefix := range []string{"[]", "chan ", "chan<- ", "<-chan "} {
-		if strings.HasPrefix(pattern, prefix) && strings.HasPrefix(actual, prefix) {
-			b.infer(pattern[len(prefix):], actual[len(prefix):])
+	if name, args, ok := pattern.Instance(); ok && len(args) == 0 {
+		if _, tracked := b[name]; tracked {
+			if b[name].IsZero() {
+				b[name] = actual
+			}
 			return
 		}
 	}
-	if inner(pattern) != "" && inner(actual) != "" {
-		b.infer(inner(pattern), inner(actual))
-		return
-	}
-	name, args := instance(pattern)
-	actualName, actualArgs := instance(actual)
-	if name == actualName && len(args) > 0 && len(args) == len(actualArgs) {
-		for i, arg := range args {
-			b.infer(arg, actualArgs[i])
+	if pe, ok := pattern.OptionalElem(); ok {
+		if ae, ok := actual.OptionalElem(); ok {
+			b.infer(pe, ae)
 		}
 		return
 	}
-	k, v := mapTypes(pattern)
-	ak, av := mapTypes(actual)
-	if k != "" && ak != "" {
-		b.infer(k, ak)
-		b.infer(v, av)
+	if pe, ok := pattern.ListElem(); ok {
+		if ae, ok := actual.ListElem(); ok {
+			b.infer(pe, ae)
+		}
+		return
 	}
-}
-
-// Split only outer arguments, preserving nested List, Map and function types.
-func instance(typ string) (string, []string) {
-	name, rest, ok := strings.Cut(typ, "[")
-	if !ok || name == "" || !strings.HasSuffix(rest, "]") {
-		return typ, nil
+	if pk, pv, ok := pattern.MapKeyVal(); ok {
+		if ak, av, ok := actual.MapKeyVal(); ok {
+			b.infer(pk, ak)
+			b.infer(pv, av)
+		}
+		return
 	}
-	rest = rest[:len(rest)-1]
-	var args []string
-	start, depth := 0, 0
-	for i, r := range rest {
-		switch r {
-		case '[', '(':
-			depth++
-		case ']', ')':
-			depth--
-		case ',':
-			if depth == 0 {
-				args = append(args, rest[start:i])
-				start = i + 1
+	if pd, pe, ok := pattern.ChanInfo(); ok {
+		if ad, ae, ok := actual.ChanInfo(); ok && pd == ad {
+			b.infer(pe, ae)
+		}
+		return
+	}
+	if pp, pr, ok := pattern.Func(); ok {
+		if ap, ar, ok := actual.Func(); ok && len(pp) == len(ap) {
+			for i := range pp {
+				b.infer(pp[i], ap[i])
+			}
+			b.infer(pr, ar)
+		}
+		return
+	}
+	if pn, pa, ok := pattern.Instance(); ok {
+		if an, aa, ok := actual.Instance(); ok && pn == an && len(pa) > 0 && len(pa) == len(aa) {
+			for i := range pa {
+				b.infer(pa[i], aa[i])
 			}
 		}
 	}
-	return name, append(args, rest[start:])
 }
-func withTypes(name string, ts []string) string {
-	if len(ts) == 0 {
-		return name
-	}
-	return name + "[" + strings.Join(ts, ",") + "]"
-}
+
 func (r *record) receiver() string {
-	var names []string
+	var names []Type
 	for _, t := range r.generic {
-		names = append(names, t.name)
+		names = append(names, typeNamed(t.name, nil))
 	}
-	return withTypes(r.name, names)
+	return typeNamed(r.name, names).String()
 }
-func (c *compiler) recordType(typ string) (*record, bindings) {
-	name, args := instance(typ)
+
+func (c *compiler) recordType(typ Type) (*record, bindings) {
+	name, args, ok := typ.Instance()
+	if !ok {
+		return nil, nil
+	}
 	rec := c.records[name]
 	if rec == nil || len(args) != len(rec.generic) {
 		return nil, nil
@@ -184,6 +166,7 @@ func (c *compiler) recordType(typ string) (*record, bindings) {
 	}
 	return rec, b
 }
+
 func (p *parser) typeParams() []param {
 	if !p.take("<") {
 		return nil
@@ -191,7 +174,7 @@ func (p *parser) typeParams() []param {
 	var out []param
 	seen := map[string]bool{}
 	for {
-		t := param{name: p.ident(), typ: "any"}
+		t := param{name: p.ident(), typ: typeBasic("any")}
 		if seen[t.name] {
 			fail(p.pos, "duplicate type parameter %s", t.name)
 		}
