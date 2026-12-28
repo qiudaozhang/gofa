@@ -85,3 +85,33 @@ func TestFloatLiteralDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestBasicTypeAliasesAndConstantCodes(t *testing.T) {
+	src := `fn main() {
+    let a: i32 = 12
+    let b: u8 = 255
+    let c: f64 = 1.5
+    let d: f32 = 2.0
+    println(i64(a), u16(b), f32(c), f64(d))
+}
+`
+	bin := compileBinary(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	const want = "12 255 1.5 2\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%v: got %q, want %q", err, out, want)
+	}
+	msg := compileErrorMessage(t, `fn main() { let bad = u8(256) println(bad) }`)
+	if !strings.Contains(msg, "E0103") || !strings.Contains(msg, "overflows") {
+		t.Fatalf("overflow diagnostic = %v", msg)
+	}
+}
+
+func compileErrorMessage(t *testing.T, src string) string {
+	t.Helper()
+	_, err := Compile("alias.gofa", strings.NewReader(src))
+	if err == nil {
+		t.Fatal("expected compile error")
+	}
+	return err.Error()
+}

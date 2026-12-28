@@ -2406,7 +2406,7 @@ func (tc *typeChecker) channelCall(e *expr, scope *typedScope) Type {
 
 func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 	tc.resolveCall(e, callBuiltin)
-	if isNumericConversion(e.atom) {
+	if target, ok := numericConversionName(e.atom); ok {
 		if len(e.args) != 1 {
 			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for %s", e.atom)
 		}
@@ -2419,7 +2419,7 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 				tc.diags.reportCode(a.pos, "E0103", "cannot convert %s to %s", actual, e.atom)
 			}
 		}
-		return tc.finishCall(e, scope, typeBasic(e.atom), false, e.atom)
+		return tc.finishCall(e, scope, typeBasic(target), false, e.atom)
 	}
 	switch e.atom {
 	case "channel":
@@ -3369,12 +3369,18 @@ func (tc *typeChecker) isNumericType(t Type) bool {
 	return tc.basicInfo(t)&types.IsNumeric != 0
 }
 
-func isNumericConversion(name string) bool {
+func numericConversionName(name string) (string, bool) {
+	name = canonicalTypeName(name)
 	kind, ok := goBasicKinds[name]
 	if !ok || name == "bool" || name == "string" {
-		return false
+		return "", false
 	}
-	return types.Typ[kind].Info()&types.IsNumeric != 0
+	return name, types.Typ[kind].Info()&types.IsNumeric != 0
+}
+
+func isNumericConversion(name string) bool {
+	_, ok := numericConversionName(name)
+	return ok
 }
 
 func (tc *typeChecker) isStringType(t Type) bool {

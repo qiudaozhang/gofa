@@ -94,7 +94,7 @@ fn main() throws {
 
 主要语法能力：
 
-- 类型：`string`、整数/浮点（含 `float64`/`float32` 字面量与转换）/字节/布尔、显式数值类型转换（`int8`/`uint8`/`float64` 等）、`List<T>`、`Map<K, V>`、`T?`、函数类型、通道类型、结构体、接口、泛型、枚举；
+- 类型：`string`、整数/浮点（含 `float64`/`float32` 字面量与转换）/字节/布尔、定宽整数/浮点短别名与显式数值类型转换（`i32`/`u8`/`f64`/`int8`/`uint8`/`float64` 等）、`List<T>`、`Map<K, V>`、`T?`、函数类型、通道类型、结构体、接口、泛型、枚举；
 - 控制流：`if/else`、`if let`、`for`/`for mut`、区间、`match` 穷尽检查、`return`、`defer`、`go`、`select`；
 - 错误与缺值：`throws`、`try`、`catch`、`throw`、`wrap`、`raw`、`nil`、`?.`、`??`；
 - 函数与闭包：泛型函数/结构体/接口约束、Lambda、闭包、`mut` 参数、顶层函数值；

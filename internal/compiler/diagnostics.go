@@ -82,7 +82,7 @@ func classifyCode(message string) string {
 		return "E0401"
 	case strings.Contains(message, "undefined:") || strings.Contains(message, "unknown "):
 		return "E0102"
-	case strings.Contains(message, "cannot use"):
+	case strings.Contains(message, "cannot use"), strings.Contains(message, "overflows"):
 		return "E0103"
 	case strings.Contains(message, "duplicate "):
 		return "E0104"

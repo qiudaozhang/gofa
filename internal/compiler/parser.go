@@ -424,7 +424,7 @@ func (p *parser) typeName() Type {
 		typ.pos = start
 		return typ
 	}
-	name := p.ident()
+	name := canonicalTypeName(p.ident())
 	memberPos := scanner.Position{}
 	if p.take(".") {
 		memberPos = p.pos
