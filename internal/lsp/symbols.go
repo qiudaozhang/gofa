@@ -29,6 +29,7 @@ type symbol struct {
 func (d symbol) location() object { return object{"uri": uriOf(d.path), "range": d.loc} }
 
 type source struct {
+	invalid   bool
 	goImports map[string]string
 	file      string
 	words     []word
@@ -42,7 +43,7 @@ func scan(file, text, root string) *source {
 	src := &source{goImports: map[string]string{}, file: file, imports: map[string]string{}}
 	var l scanner.Scanner
 	l.Init(strings.NewReader(text))
-	l.Error = func(*scanner.Scanner, string) {}
+	l.Error = func(*scanner.Scanner, string) { src.invalid = true }
 	scope := "/"
 	lines := strings.Split(text, "\n")
 	for t := l.Scan(); t != scanner.EOF; t = l.Scan() {
@@ -95,15 +96,15 @@ func scan(file, text, root string) *source {
 	}
 	return src
 }
-func (s *server) index(file string) map[string]*source {
+func (s *server) index(file string) (map[string]*source, error) {
 	p, err := compiler.NewProject(filepath.Dir(file), false)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	sources := map[string]*source{}
-	filepath.WalkDir(p.Root, func(path string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(p.Root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		if d.IsDir() {
 			if path != p.Root {
@@ -121,16 +122,18 @@ func (s *server) index(file string) map[string]*source {
 				sources[path] = scan(path, doc.Text, p.Root)
 			} else if b, err := os.ReadFile(path); err == nil {
 				sources[path] = scan(path, string(b), p.Root)
+			} else {
+				return err
 			}
 		}
 		return nil
 	})
 	for path, doc := range s.docs {
-		if path == file {
+		if rel, e := filepath.Rel(p.Root, path); e == nil && filepath.IsLocal(rel) && sources[path] == nil {
 			sources[path] = scan(path, doc.Text, p.Root)
 		}
 	}
-	return sources
+	return sources, err
 }
 func resolve(all map[string]*source, src *source, i int) *symbol {
 	if i < 0 || i >= len(src.words) {
@@ -170,7 +173,10 @@ func resolve(all map[string]*source, src *source, i int) *symbol {
 	return best
 }
 func (s *server) symbolRequest(method, file string, p params) (any, error) {
-	all := s.index(file)
+	all, indexErr := s.index(file)
+	if indexErr != nil && (method == "textDocument/rename" || method == "textDocument/prepareRename" || method == "textDocument/references") {
+		return nil, fmt.Errorf("incomplete symbol index: %w", indexErr)
+	}
 	src := all[file]
 	if src == nil {
 		return nil, nil
@@ -306,10 +312,19 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 		if method != "textDocument/references" && (d.kind != 12 || d.scope != "/" || d.text == "main") {
 			return nil, fmt.Errorf("rename is limited to top-level functions")
 		}
+		if d.kind == 12 && d.scope == "/" {
+			newName := ""
+			if method == "textDocument/rename" {
+				newName = p.NewName
+			}
+			if err := checkFunctionReferences(all, d, newName); err != nil {
+				return nil, err
+			}
+		}
 		if method == "textDocument/prepareRename" {
 			return src.words[idx].loc, nil
 		}
-		if method == "textDocument/rename" && (!token.IsIdentifier(p.NewName) || strings.HasPrefix(p.NewName, "__gofa") || strings.Contains(" fn pub try throws catch throw match enum mut let test assert raw discard _ ", " "+p.NewName+" ")) {
+		if method == "textDocument/rename" && (!token.IsIdentifier(p.NewName) || strings.HasPrefix(p.NewName, "__gofa") || strings.Contains(" main true false nil fn pub try throws catch throw match enum mut let test assert raw discard loop _ ", " "+p.NewName+" ")) {
 			return nil, fmt.Errorf("invalid Gofa identifier")
 		}
 		changes := map[string][]object{}
@@ -340,4 +355,58 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 		return list, nil
 	}
 	return nil, unknown
+}
+
+// Until semantic bindings are available, only edit declarations and direct
+// calls. Never offer a partial edit when a token could be a different binding.
+func checkFunctionReferences(all map[string]*source, d *symbol, newName string) error {
+	dir := filepath.Dir(d.path)
+	for path, f := range all {
+		local := filepath.Dir(path) == dir
+		if !local && !d.public {
+			continue
+		}
+		if f.invalid {
+			return fmt.Errorf("ambiguous references in %s: invalid tokens", path)
+		}
+		for i, w := range f.words {
+			if strings.HasPrefix(w.text, "\"") && strings.Contains(w.text, "${") {
+				text, err := strconv.Unquote(w.text)
+				if err != nil || strings.Contains(text, d.text) {
+					return fmt.Errorf("ambiguous interpolation containing %s in %s", d.text, path)
+				}
+			}
+			if !w.ident || path == d.path && w.offset == d.offset {
+				continue
+			}
+			if local && newName != "" && w.text == newName {
+				return fmt.Errorf("name %s already in use in %s", newName, path)
+			}
+			if w.text != d.text {
+				continue
+			}
+			qualified := i >= 2 && f.words[i-1].text == "."
+			if qualified && f.imports[f.words[i-2].text] == dir {
+				alias := f.words[i-2].text
+				for j, tok := range f.words {
+					if tok.text == alias && (j == 0 || f.words[j-1].text != "as") && (j+1 >= len(f.words) || f.words[j+1].text != ".") {
+						return fmt.Errorf("ambiguous package alias %s in %s", alias, path)
+					}
+				}
+			}
+			if qualified && f.imports[f.words[i-2].text] != dir {
+				if d.public && f.imports[f.words[i-2].text] == "" && f.goImports[f.words[i-2].text] == "" {
+					return fmt.Errorf("ambiguous receiver for %s in %s", d.text, path)
+				}
+				continue
+			}
+			if !qualified && !local {
+				continue
+			}
+			if i+1 >= len(f.words) || f.words[i+1].text != "(" || resolve(all, f, i) != d || i > 0 && f.words[i-1].text == "fn" {
+				return fmt.Errorf("ambiguous binding for %s at %s:%d", d.text, path, w.loc.Start.Line+1)
+			}
+		}
+	}
+	return nil
 }
