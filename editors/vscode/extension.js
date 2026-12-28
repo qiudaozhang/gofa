@@ -209,6 +209,9 @@ async function start(context) {
 function activate(context) {
     const run = () => start(context).catch(e=>vscode.window.showErrorMessage('Gofa: '+e.message));
     if (vscode.workspace.isTrusted) return run();
+    vscode.window.showWarningMessage('Gofa: 当前工作区处于受限模式，语言服务未启动。请信任此工作区以启用补全、跳转和诊断。', '管理工作区信任').then(choice => {
+        if (choice) return vscode.commands.executeCommand('workbench.trust.manage');
+    });
     context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(run));
 }
 module.exports={activate};
