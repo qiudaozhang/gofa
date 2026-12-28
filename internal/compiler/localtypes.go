@@ -227,6 +227,80 @@ func (c *compiler) buildLocalEnum(name string) error {
 	return nil
 }
 
+// localOptionOrigin builds the synthetic go/types view of __gofaOption[T].
+// The runtime declaration is emitted by emitData with the same field layout,
+// so values of optional types can cross Go generic boundaries.
+func (c *compiler) localOptionOrigin() (*types.Named, error) {
+	if c.localOption != nil {
+		return c.localOption, nil
+	}
+	if c == nil || c.localPkg == nil {
+		return nil, fmt.Errorf("no local package for optional type")
+	}
+	obj := types.NewTypeName(token.NoPos, c.localPkg, "__gofaOption", nil)
+	named := types.NewNamed(obj, nil, nil)
+	tp := types.NewTypeParam(types.NewTypeName(token.NoPos, c.localPkg, "T", nil), types.Universe.Lookup("any").Type())
+	named.SetTypeParams([]*types.TypeParam{tp})
+	named.SetUnderlying(types.NewStruct([]*types.Var{
+		types.NewField(token.NoPos, c.localPkg, "item", tp, false),
+		types.NewField(token.NoPos, c.localPkg, "ok", types.Typ[types.Bool], false),
+	}, nil))
+	c.localOption = named
+	return named, nil
+}
+
+// localOptionType maps a Gofa optional type to __gofaOption[T] for go/types.
+func (c *compiler) localOptionType(t Type, subst map[string]types.Type) (types.Type, error) {
+	elem, ok := t.OptionalElem()
+	if !ok {
+		return nil, fmt.Errorf("type %s is not optional", t)
+	}
+	if _, nested := elem.OptionalElem(); nested {
+		return nil, fmt.Errorf("nested optional type %s cannot be used as a Go type argument", t)
+	}
+	gt, err := c.goTypeSubst(elem, subst)
+	if err != nil {
+		return nil, err
+	}
+	origin, err := c.localOptionOrigin()
+	if err != nil {
+		return nil, err
+	}
+	key := "option:" + types.TypeString(gt, func(p *types.Package) string {
+		if p == nil {
+			return ""
+		}
+		return p.Path()
+	})
+	if cached := c.localTypes[key]; cached != nil {
+		return cached, nil
+	}
+	inst, err := types.Instantiate(nil, origin, []types.Type{gt}, true)
+	if err != nil {
+		return nil, fmt.Errorf("instantiate optional type: %w", err)
+	}
+	if c.localTypes == nil {
+		c.localTypes = map[string]types.Type{}
+	}
+	c.localTypes[key] = inst
+	return inst, nil
+}
+
+func (c *compiler) isLocalOptionNamed(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	t = types.Unalias(t)
+	named, ok := t.(*types.Named)
+	if !ok || named.Obj() == nil || named.Obj().Pkg() == nil {
+		return false
+	}
+	if c.localOption != nil && named.Origin() == c.localOption {
+		return true
+	}
+	return c.localPkg != nil && named.Obj().Pkg() == c.localPkg && named.Obj().Name() == "__gofaOption"
+}
+
 func (c *compiler) buildLocalInterface(name string) error {
 	methods := c.syms.interfaces[name]
 	obj := types.NewTypeName(token.NoPos, c.localPkg, name, nil)

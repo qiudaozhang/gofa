@@ -95,6 +95,49 @@ func TestCheckerReusesPackageCacheAndInvalidatesDependencies(t *testing.T) {
 	}
 }
 
+func TestCheckerCachesFailures(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "go.mod"), "module demo.local/failcache\n\ngo 1.23\n")
+	file := filepath.Join(root, "main.gofa")
+	badType := "fn main() {\n    let n: int = \"bad\"\n}\n"
+	overlay := map[string][]byte{file: []byte(badType)}
+	put(t, file, badType)
+	c := &Checker{}
+	first := c.Check(file, overlay)
+	if first == nil {
+		t.Fatal("expected type error")
+	}
+	entries := len(c.resolver.cache)
+	second := c.Check(file, overlay)
+	if second == nil || second.Error() != first.Error() {
+		t.Fatalf("cached failure changed: %v -> %v", first, second)
+	}
+	if len(c.resolver.cache) != entries {
+		t.Fatalf("cache grew on repeated failure: %d -> %d", entries, len(c.resolver.cache))
+	}
+	good := "fn main() {\n    let n: int = 1\n    println(n)\n}\n"
+	overlay[file] = []byte(good)
+	put(t, file, good)
+	if err := c.Check(file, overlay); err != nil {
+		t.Fatalf("fixed program: %v", err)
+	}
+	parseBad := "fn main( {\n"
+	overlay[file] = []byte(parseBad)
+	put(t, file, parseBad)
+	parseFirst := c.Check(file, overlay)
+	if parseFirst == nil {
+		t.Fatal("expected parse error")
+	}
+	parseEntries := len(c.resolver.cache)
+	parseSecond := c.Check(file, overlay)
+	if parseSecond == nil || parseSecond.Error() != parseFirst.Error() {
+		t.Fatalf("cached parse failure changed: %v -> %v", parseFirst, parseSecond)
+	}
+	if len(c.resolver.cache) != parseEntries {
+		t.Fatalf("parse failure cache grew: %d -> %d", parseEntries, len(c.resolver.cache))
+	}
+}
+
 func TestHoverIndependentCommand(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module demo.local/script\n\ngo 1.23\n")

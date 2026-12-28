@@ -1,6 +1,10 @@
 package compiler
 
-import "go/types"
+import (
+	"fmt"
+	"go/token"
+	"go/types"
+)
 
 // instantiateGoSignature resolves a generic Go function call, either from
 // explicit Gofa type arguments or by inferring them from the call arguments.
@@ -57,6 +61,7 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 		}
 		tc.inferGoPattern(pattern, actual, infer)
 	}
+	tc.inferGoCallbackResults(e, scope, fn, infer, prechecked)
 	targs := make([]types.Type, 0, tparams.Len())
 	missing := false
 	for i := 0; i < tparams.Len(); i++ {
@@ -94,6 +99,178 @@ func (tc *typeChecker) instantiateGoTypeArgs(e *expr, fn *types.Signature, name 
 	}
 	e.goInst = &goInstance{typeArgs: targs, sig: sig}
 	return sig, true
+}
+
+// inferGoCallbackResults checks lambda arguments whose parameter types are
+// already known but whose result determines one or more unbound Go type
+// parameters. The lambda body is checked once and cached in prechecked so the
+// later argument pass does not report or record the same expression twice.
+func (tc *typeChecker) inferGoCallbackResults(e *expr, scope *typedScope, fn *types.Signature, infer map[*types.TypeParam]Type, prechecked map[int]Type) {
+	for {
+		progress := false
+		for i, arg := range e.args {
+			if arg == nil || arg.kind != "lambda" {
+				continue
+			}
+			if _, done := prechecked[i]; done {
+				continue
+			}
+			pattern := goCallParamType(fn, i)
+			if pattern == nil {
+				continue
+			}
+			sig, ok := types.Unalias(pattern).(*types.Signature)
+			if !ok || sig.Results().Len() != 1 {
+				continue
+			}
+			resultPattern := sig.Results().At(0).Type()
+			if !goPatternHasUnbound(resultPattern, infer) {
+				continue
+			}
+			if sig.Params() == nil {
+				continue
+			}
+			hasUnboundParam := false
+			for j := 0; j < sig.Params().Len(); j++ {
+				if goPatternHasUnbound(sig.Params().At(j).Type(), infer) {
+					hasUnboundParam = true
+					break
+				}
+			}
+			if hasUnboundParam {
+				continue
+			}
+			names := lambdaParamNames(arg)
+			if len(names) != sig.Params().Len() {
+				continue
+			}
+			params := make([]Type, 0, sig.Params().Len())
+			resolved := true
+			for j := 0; j < sig.Params().Len(); j++ {
+				gt, err := tc.c.goSubstituteTypeParams(sig.Params().At(j).Type(), infer)
+				if err != nil {
+					resolved = false
+					break
+				}
+				params = append(params, tc.c.convertGoType(gt))
+			}
+			if !resolved {
+				continue
+			}
+			child := newTypedScope(scope)
+			for j, name := range names {
+				child.declare(name, params[j], false)
+			}
+			var actual Type
+			tc.withLambdaContext(Type{}, false, func() {
+				actual = tc.expr(arg.right, child, Type{})
+			})
+			actualFunc := typeFunc(params, Type{})
+			if !actual.IsZero() && !isVoidType(actual) {
+				actualFunc = typeFunc(params, actual)
+				tc.inferGoPattern(resultPattern, actual, infer)
+				progress = true
+			}
+			prechecked[i] = actualFunc
+		}
+		if !progress {
+			return
+		}
+	}
+}
+
+// goSubstituteTypeParams resolves Go type parameters to the Gofa types
+// inferred for them, returning Go types ready for convertGoType.
+func (c *compiler) goSubstituteTypeParams(t types.Type, infer map[*types.TypeParam]Type) (types.Type, error) {
+	if t == nil {
+		return nil, nil
+	}
+	t = types.Unalias(t)
+	switch u := t.(type) {
+	case *types.Basic:
+		return u, nil
+	case *types.TypeParam:
+		actual, ok := infer[u]
+		if !ok || actual.IsZero() {
+			return nil, fmt.Errorf("unresolved type parameter %s", u.Obj().Name())
+		}
+		return c.goTypeFromGofa(actual)
+	case *types.Pointer:
+		elem, err := c.goSubstituteTypeParams(u.Elem(), infer)
+		if err != nil {
+			return nil, err
+		}
+		return types.NewPointer(elem), nil
+	case *types.Slice:
+		elem, err := c.goSubstituteTypeParams(u.Elem(), infer)
+		if err != nil {
+			return nil, err
+		}
+		return types.NewSlice(elem), nil
+	case *types.Array:
+		elem, err := c.goSubstituteTypeParams(u.Elem(), infer)
+		if err != nil {
+			return nil, err
+		}
+		return types.NewArray(elem, u.Len()), nil
+	case *types.Map:
+		key, err := c.goSubstituteTypeParams(u.Key(), infer)
+		if err != nil {
+			return nil, err
+		}
+		val, err := c.goSubstituteTypeParams(u.Elem(), infer)
+		if err != nil {
+			return nil, err
+		}
+		return types.NewMap(key, val), nil
+	case *types.Chan:
+		elem, err := c.goSubstituteTypeParams(u.Elem(), infer)
+		if err != nil {
+			return nil, err
+		}
+		return types.NewChan(u.Dir(), elem), nil
+	case *types.Signature:
+		var params []*types.Var
+		if u.Params() != nil {
+			params = make([]*types.Var, u.Params().Len())
+			for i := range params {
+				pt, err := c.goSubstituteTypeParams(u.Params().At(i).Type(), infer)
+				if err != nil {
+					return nil, err
+				}
+				params[i] = types.NewParam(token.NoPos, nil, u.Params().At(i).Name(), pt)
+			}
+		}
+		var results []*types.Var
+		if u.Results() != nil {
+			results = make([]*types.Var, u.Results().Len())
+			for i := range results {
+				rt, err := c.goSubstituteTypeParams(u.Results().At(i).Type(), infer)
+				if err != nil {
+					return nil, err
+				}
+				results[i] = types.NewParam(token.NoPos, nil, u.Results().At(i).Name(), rt)
+			}
+		}
+		return types.NewSignatureType(nil, nil, nil, types.NewTuple(params...), types.NewTuple(results...), u.Variadic()), nil
+	case *types.Named:
+		if u.TypeArgs() == nil || u.TypeArgs().Len() == 0 {
+			return u, nil
+		}
+		args := make([]types.Type, u.TypeArgs().Len())
+		for i := range args {
+			arg, err := c.goSubstituteTypeParams(u.TypeArgs().At(i), infer)
+			if err != nil {
+				return nil, err
+			}
+			args[i] = arg
+		}
+		return types.Instantiate(nil, u.Origin(), args, true)
+	case *types.Interface, *types.Struct, *types.Tuple, *types.Union:
+		return u, nil
+	default:
+		return t, nil
+	}
 }
 
 func goCallParamType(fn *types.Signature, i int) types.Type {
@@ -246,6 +423,24 @@ func goPatternHasUnboundSeen(t types.Type, infer map[*types.TypeParam]Type, seen
 		args := u.TypeArgs()
 		for i := 0; i < args.Len(); i++ {
 			if goPatternHasUnboundSeen(args.At(i), infer, seen) {
+				return true
+			}
+		}
+	case *types.Tuple:
+		for i := 0; i < u.Len(); i++ {
+			if goPatternHasUnboundSeen(u.At(i).Type(), infer, seen) {
+				return true
+			}
+		}
+	case *types.Interface:
+		for i := 0; i < u.NumEmbeddeds(); i++ {
+			if goPatternHasUnboundSeen(u.EmbeddedType(i), infer, seen) {
+				return true
+			}
+		}
+	case *types.Union:
+		for i := 0; i < u.Len(); i++ {
+			if goPatternHasUnboundSeen(u.Term(i).Type(), infer, seen) {
 				return true
 			}
 		}

@@ -17,6 +17,7 @@ type cacheEntry struct {
 	pkg        *compiledPackage
 	main       bool
 	testSource []byte
+	err        error
 }
 
 type resolver struct {
@@ -149,8 +150,16 @@ func (p *Project) Load(rel string) error {
 		fmt.Fprintf(h, "%s\x00", name)
 		h.Write(data)
 		h.Write([]byte{0})
+		parseKey := "parse:" + fmt.Sprintf("%x", h.Sum(nil))
+		if entry := p.imp.cache[parseKey]; entry != nil && entry.err != nil {
+			return entry.err
+		}
 		unit, err := parseUnit(file, bytes.NewReader(data))
 		if err != nil {
+			if p.imp.cache == nil {
+				p.imp.cache = map[string]*cacheEntry{}
+			}
+			p.imp.cache[parseKey] = &cacheEntry{err: err}
 			return err
 		}
 		files++
@@ -223,18 +232,29 @@ func (p *Project) Load(rel string) error {
 		probe = nil
 	}
 	if probe == nil {
-		if entry := p.imp.cache[key]; entry != nil && entry.pkg != nil {
-			p.Files[filepath.Join(rel, "gofa.go")] = entry.pkg.source
-			if len(entry.testSource) > 0 {
-				p.Files[filepath.Join(rel, "gofa_test.go")] = entry.testSource
+		if entry := p.imp.cache[key]; entry != nil {
+			if entry.err != nil {
+				return entry.err
 			}
-			p.imp.register(entry.pkg)
-			p.main[rel] = entry.main
-			return nil
+			if entry.pkg != nil {
+				p.Files[filepath.Join(rel, "gofa.go")] = entry.pkg.source
+				if len(entry.testSource) > 0 {
+					p.Files[filepath.Join(rel, "gofa_test.go")] = entry.testSource
+				}
+				p.imp.register(entry.pkg)
+				p.main[rel] = entry.main
+				return nil
+			}
 		}
 	}
 	compiled, err := compileUnitProbe(dir, all, p.path(rel), p.imp, probe)
 	if err != nil {
+		if probe == nil {
+			if p.imp.cache == nil {
+				p.imp.cache = map[string]*cacheEntry{}
+			}
+			p.imp.cache[key] = &cacheEntry{err: err}
+		}
 		return err
 	}
 	if probe != nil {

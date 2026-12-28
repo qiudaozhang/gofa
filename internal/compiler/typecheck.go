@@ -2243,7 +2243,7 @@ func (tc *typeChecker) checkGoArgsWith(e *expr, scope *typedScope, fn *types.Sig
 			continue
 		}
 		if allowNil && isNilExpr(a) {
-			if goNilableType(targetGo) {
+			if goNilableType(targetGo) || tc.c.isLocalOptionNamed(targetGo) {
 				continue
 			}
 			tc.diags.reportCode(a.pos, "E0103", "cannot use nil as %s in argument to %s", tc.c.convertGoType(targetGo), name)
@@ -3273,7 +3273,11 @@ func (tc *typeChecker) goTypeOf(t Type) types.Type {
 		}
 		return tc.c.lookupType(t)
 	case kindOptional:
-		return nil
+		gt, err := tc.c.goTypeSubst(t, nil)
+		if err != nil {
+			return nil
+		}
+		return gt
 	case kindList:
 		if t.elem == nil {
 			return nil

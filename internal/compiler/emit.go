@@ -47,6 +47,7 @@ type compiler struct {
 	// authoritative definitions are the generated Go source checked afterwards.
 	localPkg     *types.Package
 	localOrigins map[string]*types.Named
+	localOption  *types.Named
 	localTypes   map[string]types.Type
 	localErrors  map[string]error
 	typedSpans   []typedSpan

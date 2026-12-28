@@ -59,4 +59,4 @@ cd examples/issueboard && ../../bin/gofa test -race ./...
 node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 ```
 
-当前边界：增量缓存是包粒度而非函数粒度，失败诊断尚未缓存；hover 对复杂 Lambda 参数推断和 Go 方法签名仍主要显示结果类型或源码签名；二进制缓存不缓存 `gofa test` 的测试执行结果，测试本身仍由 Go 构建/测试缓存加速。
+当前边界：增量缓存是包粒度而非函数粒度；失败诊断缓存、Go 泛型可选类型实参与回调结果推导见 [M8 记录](Engineering-M8.md)；hover 对复杂 Lambda 参数推断和 Go 方法签名仍主要显示结果类型或源码签名；二进制缓存不缓存 `gofa test` 的测试执行结果，测试本身仍由 Go 构建/测试缓存加速。

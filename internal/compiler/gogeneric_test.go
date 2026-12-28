@@ -185,6 +185,118 @@ func Example() {
 `})
 }
 
+func TestGoGenericOptionalTypeArgsRuntime(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "helper/go.mod"), "module example.org/optionalhelper\n\ngo 1.23\n")
+	put(t, filepath.Join(root, "helper/helper.go"), `package optionalhelper
+
+type Box[T any] struct{ V T }
+
+func (b Box[T]) Get() T { return b.V }
+func Wrap[T any](v T) Box[T] { return Box[T]{V: v} }
+func Identity[T any](v T) T { return v }
+func Same[T comparable](a, b T) bool { return a == b }
+func SliceOf[T any](values ...T) []T { return values }
+func First[T any](values []T) (T, bool) {
+	if len(values) == 0 {
+		var zero T
+		return zero, false
+	}
+	return values[0], true
+}
+func Apply[T any](v T, f func(T) T) T { return f(v) }
+func Transform[T, U any](xs []T, f func(T) U) []U {
+	out := make([]U, len(xs))
+	for i, v := range xs {
+		out[i] = f(v)
+	}
+	return out
+}
+func Flip[T, U any](f func(T) U, xs []T) []U {
+	out := make([]U, len(xs))
+	for i, v := range xs {
+		out[i] = f(v)
+	}
+	return out
+}
+func Project[T, U any](v T, f func(T) []U) []U { return f(v) }
+`)
+	put(t, filepath.Join(root, "go.mod"), `module example.org/optionalgeneric
+
+go 1.23
+
+require example.org/optionalhelper v0.0.0
+
+replace example.org/optionalhelper => ./helper
+`)
+	put(t, filepath.Join(root, "main.gofa"), `import "example.org/optionalhelper" as h
+
+struct User {
+    name: string
+}
+
+fn maybe(ok: bool, value: int) -> int? {
+    if ok {
+        return value
+    }
+    return nil
+}
+fn userMaybe(ok: bool) -> User? {
+    if ok {
+        return User { name: "Ada" }
+    }
+    return nil
+}
+
+fn main() {
+    let a = maybe(true, 7)
+    let b = maybe(false, 0)
+    println(a ?? 0, b ?? 9)
+    println(h.Identity(a) ?? 0, h.Same<int?>(a, maybe(true, 7)), h.Same(a, b))
+    let box = h.Wrap<int?>(a)
+    println(box.V ?? 0, box.Get() ?? 0, h.Wrap(b).V ?? 4)
+    let list = h.SliceOf<int?>(a, b, nil)
+    println(list.len(), list[0] ?? 0, list[1] ?? -1, list[2] ?? 8)
+    let u = h.Identity<User?>(userMaybe(true))
+    println(u?.name ?? "none", h.Identity(userMaybe(false))?.name ?? "missing")
+    if let v = h.Identity(a) {
+        println(v + 1)
+    }
+    let (head, ok) = h.First(list)
+    println(ok, head ?? 0)
+    println(h.Apply<int?>(a, (v) => h.Identity(v)) ?? 0)
+    let doubled = h.Transform([1, 2, 3], (v) => v * 2)
+    let labels = h.Transform(doubled, (v) => "${v}!")
+    println(doubled, labels)
+    let flipped = h.Flip((v) => v + 1, [4, 5])
+    println(flipped)
+    let opts = h.Transform([1, 2], (v) => maybe(v == 1, v))
+    println(opts[0] ?? 0, opts[1] ?? 7)
+    let projected = h.Project(5, (v) => [v, v + 1])
+    println(projected)
+}
+`)
+	p := runProject(t, root, false)
+	runGenerated(t, p, map[string]string{"main_test.go": `package main
+func Example() {
+ main()
+ // Output:
+ // 7 9
+ // 7 true false
+ // 7 7 4
+ // 3 7 -1 8
+ // Ada missing
+ // 8
+ // true 7
+ // 7
+ // [2 4 6] [2! 4! 6!]
+ // [5 6]
+ // 1 7
+ // [5 6]
+}
+`})
+}
+
 func TestGoGenericHelperModuleRuntime(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "helper/go.mod"), "module example.org/helper\n\ngo 1.23\n")

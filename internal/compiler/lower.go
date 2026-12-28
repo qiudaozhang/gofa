@@ -379,7 +379,7 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 				g.requireMutable(a)
 				args = append(args, irUnary{op: "&", x: g.eval(a).code})
 			} else {
-				if foreign && a.atom == "nil" {
+				if foreign && a.atom == "nil" && !p.typ.IsOptional() {
 					args = append(args, irLit{"nil"})
 				} else {
 					args = append(args, g.expected(a, p.typ).code)

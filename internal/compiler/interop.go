@@ -73,6 +73,9 @@ func (c *compiler) convertGoType(t types.Type) Type {
 		name := qualifyTypeName(c, obj)
 		return typeNamed(name, c.goTypeList(u.TypeArgs()))
 	case *types.Named:
+		if c.isLocalOptionNamed(u) && u.TypeArgs() != nil && u.TypeArgs().Len() == 1 {
+			return typeOptional(c.convertGoType(u.TypeArgs().At(0)))
+		}
 		obj := u.Obj()
 		name := qualifyTypeName(c, obj)
 		return typeNamed(name, c.goTypeList(u.TypeArgs()))
@@ -291,7 +294,7 @@ func (c *compiler) goTypeSubst(t Type, subst map[string]types.Type) (types.Type,
 		}
 		return types.NewSignatureType(nil, nil, nil, types.NewTuple(vars...), results, false), nil
 	case kindOptional:
-		return nil, fmt.Errorf("optional type %s cannot be used as a Go type argument", t)
+		return c.localOptionType(t, subst)
 	default:
 		return nil, fmt.Errorf("type %s cannot be used as a Go type argument", t)
 	}
@@ -355,6 +358,11 @@ func (c *compiler) goSignature(e *expr, name string, fn *types.Signature) signat
 }
 func (g *lowerer) foreignResult(t irExpr, typ Type) value {
 	if elem, ok := typ.OptionalElem(); ok {
+		// A Go generic function can return __gofaOption[T] directly; it is
+		// already the runtime representation of the optional type.
+		if g.isLocalOptionNamed(g.foreign[typ.String()]) {
+			return value{t, typ}
+		}
 		if _, ok := g.foreign[elem.String()]; ok {
 			dest := g.temp()
 			g.emit(irOne(":=", irIdent(dest), irComposite{
