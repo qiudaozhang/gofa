@@ -52,4 +52,4 @@ cd examples/issueboard && ../../bin/gofa test -race ./...
 node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 ```
 
-当前边界：复杂 Go 泛型联合约束与交叉约束组合仍主要交由 `go/types` 校验，错误提示直接沿用 Go 的约束描述；可选类型跨 Go 边界以 `__gofaOption[T]` 具名包装传递，不承诺第三方库理解其业务含义；任意第三方接口/回调的自动适配、函数级增量分析以及调试适配器仍有待后续里程碑。
+当前边界：复杂 Go 泛型联合约束与交叉约束组合仍主要交由 `go/types` 校验，错误提示直接沿用 Go 的约束描述；可选类型跨 Go 边界以 `__gofaOption[T]` 具名包装传递，不承诺第三方库理解其业务含义；单方法 Go 接口回调适配见 [M9 记录](Engineering-M9.md)；多方法接口、函数级增量分析以及调试适配器仍有待后续里程碑。

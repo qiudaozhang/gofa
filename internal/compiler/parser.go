@@ -83,6 +83,7 @@ type expr struct {
 	pos           scanner.Position
 	namePos       scanner.Position
 	typ           Type
+	goAdapter     *goAdapter
 	attempt       bool
 	handler       string
 	recovery      []statement

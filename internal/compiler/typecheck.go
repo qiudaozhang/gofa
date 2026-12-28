@@ -1048,6 +1048,13 @@ func (tc *typeChecker) expr(e *expr, scope *typedScope, want Type) Type {
 	if e == nil {
 		return Type{}
 	}
+	if typ, handled := tc.tryAdaptGoInterface(e, scope, want); handled {
+		if !typ.IsZero() && !isVoidType(typ) && tc.c != nil {
+			e.typ = typ
+			recordExprType(tc.c, e, typ)
+		}
+		return typ
+	}
 	typ := tc.exprInner(e, scope, want)
 	if !typ.IsZero() && !isVoidType(typ) && tc.c != nil {
 		e.typ = typ

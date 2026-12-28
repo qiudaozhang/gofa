@@ -52,4 +52,4 @@ node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 
 新增的 `TestGoGenericLocalTypeArgsRuntime` 覆盖本地结构体、枚举、泛型结构体作为 Go 泛型实参，以及方法满足 Go 接口约束的运行时行为。
 
-当前仍不支持的边界：复杂联合约束中的本地类型推导、任意第三方库的完全回调适配，以及跨包未导出声明的细粒度可见性检查。可选类型作为 Go 泛型实参、Go 泛型回调结果推导与失败诊断缓存见 [M8 记录](Engineering-M8.md)；增量语义分析、包级类型缓存、hover 类型信息与构建缓存见 [M7 记录](Engineering-M7.md)。
+当前仍不支持的边界：复杂联合约束中的本地类型推导、多方法 Go 接口的回调适配，以及跨包未导出声明的细粒度可见性检查。单方法 Go 接口回调适配见 [M9 记录](Engineering-M9.md)；可选类型作为 Go 泛型实参、Go 泛型回调结果推导与失败诊断缓存见 [M8 记录](Engineering-M8.md)；增量语义分析、包级类型缓存、hover 类型信息与构建缓存见 [M7 记录](Engineering-M7.md)。

@@ -16,7 +16,7 @@ M3 增加多文件与本地多包、test / assert、基础格式化、接口、�
 
 M2 新增结构体、可变参数、可选值、列表与映射、遍历、Go 多值解构、插值和集合 Lambda。[任务清单示例](../examples/tasks.gofa) 与下节保持一致。当前边界见 [README](../README.md)。
 
-M6 至 M8 继续补齐工程化能力：独立 lowering/IR 与本地类型作为 Go 泛型实参、包级增量缓存、hover 类型与构建缓存，以及可选类型作为 Go 泛型实参、Go 泛型回调结果推导和失败诊断缓存。详见 [M6](Engineering-M6.md)、[M7](Engineering-M7.md) 与 [M8](Engineering-M8.md) 记录。
+M6 至 M9 继续补齐工程化能力：独立 lowering/IR 与本地类型作为 Go 泛型实参、包级增量缓存、hover 类型与构建缓存，可选类型作为 Go 泛型实参、Go 泛型回调结果推导和失败诊断缓存，以及 Gofa 函数/Lambda 适配任意单方法 Go 接口。详见 [M6](Engineering-M6.md)、[M7](Engineering-M7.md)、[M8](Engineering-M8.md) 与 [M9](Engineering-M9.md) 记录。
 
 M1 已支持单文件编译、Go 包级函数签名检查、公开返回类型约束、私有返回类型推导、if / else、比较与短路、显式错误处理。以下代码可直接运行。twice 的成功结果推导为 int。fmt.Println 写入失败时传播错误，成功时丢弃字节数。
 

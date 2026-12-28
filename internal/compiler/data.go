@@ -74,6 +74,16 @@ func (g *lowerer) requireMutable(e *expr) {
 	}
 }
 func (g *lowerer) expected(e *expr, typ Type) value {
+	if e.goAdapter != nil {
+		v := g.adaptCallback(e)
+		if _, optional := typ.OptionalElem(); optional {
+			if v.typ.IsOptional() {
+				return v
+			}
+			return value{irComposite{typ: typ.String(), fields: []irField{{key: "item", value: v.code}, {key: "ok", value: irLit{"true"}}}}, typ}
+		}
+		return v
+	}
 	if e.kind == "match" {
 		return g.matchValue(e, typ)
 	}

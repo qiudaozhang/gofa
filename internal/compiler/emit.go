@@ -51,6 +51,7 @@ type compiler struct {
 	localTypes   map[string]types.Type
 	localErrors  map[string]error
 	typedSpans   []typedSpan
+	adapters     []*goAdapter
 }
 
 func (f *function) key() string {
@@ -252,6 +253,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	}
 	src.WriteString(declarations.String())
 	c.emitData(&src, prog)
+	c.emitAdapters(&src)
 	if c.wrap {
 		src.WriteString(`func __gofaWrap(err error, message string) error {
  return __gofaFmt.Errorf("%s: %w", message, err)

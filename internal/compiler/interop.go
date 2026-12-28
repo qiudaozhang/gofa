@@ -474,8 +474,19 @@ func (g *lowerer) closure(e *expr, typ Type) value {
 		sub.bind(n, params[i], false)
 		decl = append(decl, irParam{name: n, typ: params[i].String()})
 	}
-	v := sub.expected(e.right, result)
-	body = append(body, irReturn{values: []irExpr{v.code}})
+	if result.IsZero() {
+		if e.right != nil && e.right.kind == "" && e.right.args != nil {
+			sub.call(e.right, true, false)
+		} else {
+			v := sub.expected(e.right, result)
+			if v.code != nil {
+				body = append(body, irExprStmt{v.code})
+			}
+		}
+	} else {
+		v := sub.expected(e.right, result)
+		body = append(body, irReturn{values: []irExpr{v.code}})
+	}
 	g.seq = sub.seq
 	return value{irFuncLit{params: decl, result: result.String(), body: body}, typ}
 }
