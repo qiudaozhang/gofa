@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"text/scanner"
@@ -98,6 +100,12 @@ func checkTypes(prog program, c *compiler) error {
 		state:   map[*function]int{},
 		results: map[*function]Type{},
 	}
+	for _, d := range prog.enums {
+		tc.checkEnum(d)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.syms.interfaces)) {
+		tc.checkInterface(name, c.syms.interfaces[name])
+	}
 	for _, rec := range prog.records {
 		tc.checkRecord(rec)
 	}
@@ -105,6 +113,35 @@ func checkTypes(prog program, c *compiler) error {
 		tc.ensureFunction(f)
 	}
 	return tc.diags.err()
+}
+
+func (tc *typeChecker) checkEnum(d *enumeration) {
+	ctx := &funcCheckCtx{f: &function{name: d.name}, generics: map[string]Type{}}
+	prev, prevLoops, prevCleanup, prevIterating, prevDiscard := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = ctx, 0, 0, map[string]bool{}, nil
+	validated := map[string]bool{}
+	for _, v := range d.variants {
+		for _, f := range v.fields {
+			tc.validateTypeSeen(f.typ, f.pos, validated)
+		}
+	}
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
+}
+
+func (tc *typeChecker) checkInterface(name string, methods []*function) {
+	ctx := &funcCheckCtx{f: &function{name: name}, generics: map[string]Type{}}
+	prev, prevLoops, prevCleanup, prevIterating, prevDiscard := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = ctx, 0, 0, map[string]bool{}, nil
+	validated := map[string]bool{}
+	for _, m := range methods {
+		for _, p := range m.params {
+			tc.validateTypeSeen(p.typ, p.pos, validated)
+		}
+		if !m.result.IsZero() {
+			tc.validateTypeSeen(m.result, m.result.pos, validated)
+		}
+	}
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
 }
 
 func (tc *typeChecker) generics() map[string]Type {
@@ -121,7 +158,9 @@ func (tc *typeChecker) checkRecord(rec *record) {
 	}
 	prev, prevLoops, prevCleanup, prevIterating, prevDiscard := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall
 	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = ctx, 0, 0, map[string]bool{}, nil
+	validated := map[string]bool{}
 	for _, f := range rec.fields {
+		tc.validateTypeSeen(f.typ, f.pos, validated)
 		if f.initial == nil {
 			continue
 		}
@@ -130,6 +169,168 @@ func (tc *typeChecker) checkRecord(rec *record) {
 		tc.require(f.initial, actual, f.typ, " in default for "+rec.name+"."+f.name)
 	}
 	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
+}
+
+// validateTypeSeen checks generic type applications in declarations and
+// annotations without relying on the generated Go program. The seen set avoids
+// repeating the same diagnostic for a type that occurs in several parameters,
+// results or nested positions of one signature.
+func (tc *typeChecker) validateTypeSeen(t Type, fallback scanner.Position, seen map[string]bool) {
+	if t.IsZero() {
+		return
+	}
+	key := t.String()
+	if key == "" || seen[key] {
+		return
+	}
+	seen[key] = true
+	pos := t.pos
+	if pos.Line == 0 {
+		pos = fallback
+	}
+	tc.validateTypeConstraints(t, pos, seen)
+	if tc.hasNestedOptional(t, nil, map[string]bool{}, 0) {
+		tc.diags.reportCode(pos, "E0103", "nested optional type %s", t)
+	}
+}
+
+func (tc *typeChecker) validateTypeConstraints(t Type, fallback scanner.Position, seen map[string]bool) {
+	pos := t.pos
+	if pos.Line == 0 {
+		pos = fallback
+	}
+	switch t.kind {
+	case kindNamed:
+		for _, arg := range t.args {
+			tc.validateTypeSeen(arg, pos, seen)
+		}
+		rec := tc.c.syms.lookupRecord(t.name)
+		if rec == nil || len(t.args) != len(rec.generic) {
+			return
+		}
+		b := bindings{}
+		for i, gp := range rec.generic {
+			b[gp.name] = t.args[i]
+		}
+		for i, gp := range rec.generic {
+			constraint := b.apply(gp.typ)
+			if constraint.IsZero() {
+				continue
+			}
+			actual := t.args[i]
+			if ok, reason := tc.satisfiesConstraint(actual, constraint); ok {
+				continue
+			} else {
+				msg := fmt.Sprintf("%s does not satisfy %s", actual, constraint)
+				if reason != "" {
+					msg += " (" + reason + ")"
+				}
+				argPos := actual.pos
+				if argPos.Line == 0 {
+					argPos = pos
+				}
+				tc.diags.reportCode(argPos, "E0103", msg)
+			}
+		}
+	case kindOptional, kindList, kindPointer, kindChan:
+		if t.elem != nil {
+			tc.validateTypeSeen(*t.elem, pos, seen)
+		}
+	case kindMap:
+		if t.key != nil {
+			tc.validateTypeSeen(*t.key, pos, seen)
+		}
+		if t.val != nil {
+			tc.validateTypeSeen(*t.val, pos, seen)
+		}
+	case kindFunc:
+		for _, p := range t.params {
+			tc.validateTypeSeen(p, pos, seen)
+		}
+		if t.result != nil {
+			tc.validateTypeSeen(*t.result, pos, seen)
+		}
+	case kindTuple:
+		for _, elem := range t.args {
+			tc.validateTypeSeen(elem, pos, seen)
+		}
+	}
+}
+
+// hasNestedOptional reports whether instantiating a type produces an optional
+// directly wrapping another optional. Diagnostics are emitted separately by
+// validateTypeSeen so this helper only answers the semantic question.
+func (tc *typeChecker) hasNestedOptional(t Type, subst bindings, seen map[string]bool, depth int) bool {
+	if t.IsZero() || depth > 32 {
+		return false
+	}
+	t = subst.apply(t)
+	switch t.kind {
+	case kindOptional:
+		if t.elem == nil {
+			return false
+		}
+		if t.elem.kind == kindOptional {
+			return true
+		}
+		return tc.hasNestedOptional(*t.elem, nil, seen, depth+1)
+	case kindList, kindPointer, kindChan:
+		return t.elem != nil && tc.hasNestedOptional(*t.elem, nil, seen, depth+1)
+	case kindMap:
+		return t.key != nil && tc.hasNestedOptional(*t.key, nil, seen, depth+1) ||
+			t.val != nil && tc.hasNestedOptional(*t.val, nil, seen, depth+1)
+	case kindFunc:
+		for _, p := range t.params {
+			if tc.hasNestedOptional(p, nil, seen, depth+1) {
+				return true
+			}
+		}
+		return t.result != nil && tc.hasNestedOptional(*t.result, nil, seen, depth+1)
+	case kindTuple:
+		for _, elem := range t.args {
+			if tc.hasNestedOptional(elem, nil, seen, depth+1) {
+				return true
+			}
+		}
+	case kindNamed:
+		for _, arg := range t.args {
+			if tc.hasNestedOptional(arg, nil, seen, depth+1) {
+				return true
+			}
+		}
+		rec := tc.c.syms.lookupRecord(t.name)
+		if rec == nil || len(t.args) != len(rec.generic) {
+			return false
+		}
+		key := t.String()
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+		b := bindings{}
+		for i, gp := range rec.generic {
+			b[gp.name] = t.args[i]
+		}
+		for _, f := range rec.fields {
+			if tc.hasNestedOptional(f.typ, b, seen, depth+1) {
+				return true
+			}
+		}
+		for key, mf := range tc.c.syms.funcs {
+			if !strings.HasPrefix(key, rec.name+".") {
+				continue
+			}
+			for _, p := range mf.params {
+				if tc.hasNestedOptional(p.typ, b, seen, depth+1) {
+					return true
+				}
+			}
+			if !mf.result.IsZero() && tc.hasNestedOptional(mf.result, b, seen, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (tc *typeChecker) ensureFunction(f *function) {
@@ -176,6 +377,13 @@ func (tc *typeChecker) ensureFunction(f *function) {
 	}
 	prev, prevLoops, prevCleanup, prevIterating, prevDiscard := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall
 	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = ctx, 0, 0, map[string]bool{}, nil
+	validated := map[string]bool{}
+	for _, p := range f.params {
+		tc.validateTypeSeen(p.typ, p.pos, validated)
+	}
+	if !f.result.IsZero() {
+		tc.validateTypeSeen(f.result, f.result.pos, validated)
+	}
 	flow := tc.block(f.body, scope)
 	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
 	if !f.explicit {
@@ -377,6 +585,7 @@ func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
 	}
 	name := s.names[0]
 	if !s.typ.IsZero() {
+		tc.validateTypeSeen(s.typ, s.pos, map[string]bool{})
 		actual := tc.expr(s.value, scope, s.typ)
 		if isVoidType(actual) {
 			tc.diags.reportCode(s.value.pos, "E0103", "expression has no value")
@@ -1143,17 +1352,10 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 			}
 		}
 	}
+	tc.validateTypeSeen(typeNamed(rec.name, e.types), e.pos, map[string]bool{})
 	b := bindings{}
 	for i, gp := range rec.generic {
 		b[gp.name] = e.types[i]
-		constraint := b.apply(gp.typ)
-		if ok, reason := tc.satisfiesConstraint(e.types[i], constraint); !ok {
-			msg := fmt.Sprintf("%s does not satisfy %s", e.types[i], constraint)
-			if reason != "" {
-				msg += " (" + reason + ")"
-			}
-			tc.diags.reportCode(e.pos, "E0103", msg)
-		}
 	}
 	fields := map[string]field{}
 	for _, f := range rec.fields {
@@ -1758,6 +1960,10 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 	if len(e.types) > 0 && len(e.types) != len(f.generic) {
 		tc.diags.reportCode(e.pos, "E0103", "wrong type argument count for %s", f.name)
 	}
+	validated := map[string]bool{}
+	for _, arg := range e.types {
+		tc.validateTypeSeen(arg, e.pos, validated)
+	}
 	b := bindings{}
 	for i, tp := range f.generic {
 		if i < len(e.types) {
@@ -1815,12 +2021,11 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 			}
 		}
 	}
-	result := b.apply(f.result)
-	if elem, ok := result.OptionalElem(); ok {
-		if _, nested := elem.OptionalElem(); nested {
-			tc.diags.reportCode(e.pos, "E0103", "nested optional result")
-		}
+	for _, p := range f.params {
+		tc.validateTypeSeen(b.apply(p.typ), e.pos, validated)
 	}
+	result := b.apply(f.result)
+	tc.validateTypeSeen(result, e.pos, validated)
 	return tc.finishCall(e, scope, result, f.throws, f.name)
 }
 
@@ -2031,6 +2236,9 @@ func (tc *typeChecker) channelCall(e *expr, scope *typedScope) Type {
 		if len(e.types) != 1 {
 			return Type{}
 		}
+	}
+	if len(e.types) == 1 {
+		tc.validateTypeSeen(e.types[0], e.pos, map[string]bool{})
 	}
 	if len(e.args) == 1 {
 		actual := tc.expr(e.args[0], scope, typeBasic("int"))
@@ -2803,7 +3011,7 @@ func (tc *typeChecker) satisfiesConstraint(actual, constraint Type) (bool, strin
 				return true, ""
 			}
 			if constraint.IsNamed("comparable") {
-				if c.IsNamed("comparable") {
+				if c.IsNamed("comparable") || tc.isComparable(c) && !tc.isGoraInterfaceType(c) && !tc.isGoInterfaceType(c) {
 					return true, ""
 				}
 				return false, "not comparable"
@@ -2876,18 +3084,9 @@ func (tc *typeChecker) isComparable(t Type) bool {
 	}
 	if name, args, ok := t.Instance(); ok {
 		if c, exists := tc.generics()[name]; exists && len(args) == 0 {
-			if c.IsNamed("comparable") {
-				return true
-			}
-			if c.IsNamed("any") {
-				return false
-			}
-			if cname, cargs, ok := c.Instance(); ok && len(cargs) == 0 {
-				if _, exists := tc.c.syms.interfaces[cname]; exists {
-					return true
-				}
-			}
-			return tc.isComparable(c)
+			// Match Go's generic rules: an interface-constrained type parameter
+			// is not comparable until its constraint explicitly says comparable.
+			return c.IsNamed("comparable")
 		}
 		if rec := tc.c.syms.lookupRecord(name); rec != nil {
 			if len(args) != len(rec.generic) {

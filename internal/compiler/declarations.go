@@ -271,16 +271,10 @@ func (v *validator) comparableTypeSeen(t Type, generics map[string]Type, seen ma
 		return true
 	case kindNamed:
 		if constraint, exists := generics[t.name]; exists {
-			if constraint.IsNamed("comparable") {
-				return true
-			}
-			if constraint.IsNamed("any") || constraint.IsZero() {
-				return false
-			}
-			if _, ok := v.c.syms.interfaces[constraint.String()]; ok {
-				return true
-			}
-			return v.comparableTypeSeen(constraint, generics, seen)
+			// A type parameter is a comparable map key only when its constraint
+			// explicitly promises comparable; interface constraints may admit
+			// non-comparable named types in Go.
+			return constraint.IsNamed("comparable")
 		}
 		if t.name == "error" || t.name == "any" {
 			return true

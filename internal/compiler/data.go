@@ -243,6 +243,7 @@ func (g *generator) interpolate(e *expr) value {
 			fail(e.pos, "unterminated interpolation")
 		}
 		p := new(parser)
+		p.source = code
 		p.s.Init(strings.NewReader(code))
 		p.s.Filename = e.pos.Filename
 		p.s.Error = func(_ *scanner.Scanner, msg string) { fail(e.pos, "%s", msg) }
