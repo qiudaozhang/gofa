@@ -1,0 +1,36 @@
+package domain
+
+pub struct Order {
+    pub id: string
+    pub sku: string
+    pub quantity: int
+    pub expiresOn: int
+    pub customer: string
+}
+
+pub struct Receipt {
+    pub orderId: string
+    pub sku: string
+    pub quantity: int
+    pub total: int
+}
+
+pub enum SubmitOutcome {
+    Accepted(receipt: Receipt)
+    OutOfStock(sku: string, available: int)
+    Expired(orderId: string)
+    OverLimit(customer: string, limit: int)
+}
+
+pub interface Inventory {
+    fn reserve(orderId: string, sku: string, quantity: int) -> bool throws
+    fn available(sku: string) -> int
+}
+
+pub interface Repository {
+    fn save(orderId: string, outcome: string) -> () throws
+}
+
+pub fn price() -> int => 25
+
+pub fn purchaseLimit() -> int => 5

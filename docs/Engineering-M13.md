@@ -1,4 +1,4 @@
-# M13 共享语义信息（进行中）
+# M13 共享语义信息
 
 [路线图](Roadmap.md) · [架构](Architecture.md) · [M12 基线](Engineering-M12.md)
 

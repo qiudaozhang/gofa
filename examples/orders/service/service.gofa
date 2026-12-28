@@ -1,0 +1,28 @@
+package service
+
+import gofa "domain"
+
+pub fn submit(order: domain.Order, today: int, inventory: domain.Inventory, repo: domain.Repository) -> domain.SubmitOutcome throws {
+    if today > order.expiresOn {
+        return domain.SubmitOutcome.Expired(order.id)
+    }
+    if order.quantity > domain.purchaseLimit() {
+        return domain.SubmitOutcome.OverLimit(order.customer, domain.purchaseLimit())
+    }
+    let available = inventory.available(order.sku)
+    if available < order.quantity {
+        return domain.SubmitOutcome.OutOfStock(order.sku, available)
+    }
+    let reserved = try inventory.reserve(order.id, order.sku, order.quantity)
+    if !reserved {
+        return domain.SubmitOutcome.OutOfStock(order.sku, inventory.available(order.sku))
+    }
+    let receipt = domain.Receipt {
+        orderId: order.id,
+        sku: order.sku,
+        quantity: order.quantity,
+        total: order.quantity * domain.price(),
+    }
+    try repo.save(order.id, "accepted")
+    return domain.SubmitOutcome.Accepted(receipt)
+}

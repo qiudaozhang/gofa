@@ -1,0 +1,31 @@
+import gofa "domain"
+import gofa "service"
+
+pub struct Response {
+    pub status: int
+    pub body: string
+}
+
+pub fn handle(order: domain.Order, today: int, inventory: domain.Inventory, repo: domain.Repository) -> Response throws {
+    let outcome = try service.submit(order, today, inventory, repo)
+    return match outcome {
+        domain.SubmitOutcome.Accepted(receipt) => Response {
+            status: 201,
+            body: "accepted:${receipt.orderId}:${receipt.total}",
+        },
+        domain.SubmitOutcome.OutOfStock(sku, available) => Response {
+            status: 409,
+            body: "out-of-stock:${sku}:${available}",
+        },
+        domain.SubmitOutcome.Expired(orderId) => Response {
+            status: 410,
+            body: "expired:${orderId}",
+        },
+        domain.SubmitOutcome.OverLimit(customer, limit) => Response {
+            status: 429,
+            body: "over-limit:${customer}:${limit}",
+        },
+    }
+}
+
+fn main() {}

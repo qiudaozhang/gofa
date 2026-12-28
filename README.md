@@ -2,7 +2,7 @@
 
 Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清晰 Go 互操作**的实验性静态语言。Gofa 源码经过独立解析、语义检查、lowering/IR 与 Go 后端渲染后生成可读的 Go 代码，由 Go 工具链构建、测试和运行。
 
-当前实现覆盖 M1 至 M12：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链，以及 Go 工作区（`go.work`）与 `vendor` 构建环境。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护。M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限。[M13](docs/Engineering-M13.md) 正在统一编译器与编辑器的名称解析，并让 lowering 复用类型检查记录的调用目标、实参转换、错误传播、枚举构造与匹配变体、记录字面量及字段选择计划。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
+当前实现覆盖 M1 至 M14：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境，以及业务结果枚举驱动的订单示例。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
 
 开发计划见 [Gofa 发展路线图](docs/Roadmap.md)。其中列出 M11 之后的开发顺序、待选设计和 1.0 验收条件。
 
@@ -90,6 +90,7 @@ fn main() throws {
 | [pipeline](examples/pipeline/main.gofa) | 通道、`go`、`select`、取消与等待 |
 | [api](examples/api) | 本地多包、HTTP 服务、接口与测试 |
 | [issueboard](examples/issueboard) | SQLite、UUID、第三方模块与多包服务 |
+| [orders](examples/orders) | 订单业务结果枚举、库存接口、数据库故障注入、重试幂等与限购分支 |
 
 主要语法能力：
 
@@ -239,6 +240,8 @@ cd examples/issueboard
   - [M10 Go 工作区、vendor 与模块环境](docs/Engineering-M10.md)
   - [M11 编译正确性与文件安全](docs/Engineering-M11.md)
   - [M12 可靠编辑与语言行为基线](docs/Engineering-M12.md)
+  - [M13 共享语义信息](docs/Engineering-M13.md)
+  - [M14 用业务程序决定类型和错误模型](docs/Engineering-M14.md)
 - [VS Code 扩展](editors/vscode/README.md)
 
 ## 实现状态与当前边界
@@ -268,6 +271,7 @@ go test -race -count=1 ./...
 ./bin/gofa fmt --check ./...
 (cd examples/api && ../../bin/gofa test -race ./...)
 (cd examples/issueboard && ../../bin/gofa test -race ./...)
+(cd examples/orders && ../../bin/gofa test -race ./...)
 node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 ```
 
