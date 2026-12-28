@@ -1,5 +1,7 @@
 # Gofa
 
+[![CI](https://github.com/qiudaozhang/gofa/actions/workflows/ci.yml/badge.svg)](https://github.com/qiudaozhang/gofa/actions/workflows/ci.yml)
+
 Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清晰 Go 互操作**的实验性静态语言。Gofa 源码经过独立解析、语义检查、lowering/IR 与 Go 后端渲染后生成可读的 Go 代码，由 Go 工具链构建、测试和运行。
 
 当前实现覆盖 M1 至 M19：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、统一组件版本对应（当前 `0.0.0-dev` 开发占位，不预设发布号）与 CI 矩阵和带校验值的本地安装包。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
@@ -330,5 +332,7 @@ node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 GOOS=windows GOARCH=amd64 go test -c -o /tmp/gofa-compiler.test.exe ./internal/compiler
 ```
 本地安装包生命周期由 `go test ./cmd/gofa` 中的 `TestLocalToolchainPackageInstallUpgradeRollbackUninstall` 使用真实打包脚本验证，不需要额外手工命令。
+
+GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 push、PR 和手动触发时运行最低 Go 1.23、跨平台短测试、Go 1.26+ SQLite 示例与稳定版全量回归，并取消同一引用上过期的运行。
 
 新增语言或编译器行为时，应同时补充运行时/诊断测试、必要的 golden 快照、对应工程记录文档，并保持全量回归通过。

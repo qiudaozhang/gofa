@@ -3,14 +3,22 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   minimum-go:
     name: Minimum Go (1.23)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -35,12 +43,13 @@ jobs:
         run: ./bin/gofa fmt --check ./...
 
   cross-platform:
-    name: Paths, links and replace (${{ matrix.os }})
+    name: Cross-platform (${{ matrix.os }}, short tests)
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -49,8 +58,8 @@ jobs:
           cache: true
       - name: Build compiler
         run: go build -o bin/gofa ./cmd/gofa
-      - name: Cross-platform compiler tests (no SQLite network dependency)
-        run: go test -count=1 -short ./internal/compiler ./cmd/gofa
+      - name: Cross-platform short tests
+        run: go test -count=1 -short ./...
       - name: Windows path/link/replace focus
         if: runner.os == 'Windows'
         run: go test -count=1 ./internal/compiler -run 'TestM19PathsSpacesUnicodeSymlinkAndReplace|TestGoWorkspace|TestGoVendor'
@@ -58,6 +67,7 @@ jobs:
   sqlite-example:
     name: SQLite example (Go 1.26+)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -74,6 +84,7 @@ jobs:
   e2e:
     name: Full regression (stable Go)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -82,6 +93,8 @@ jobs:
           cache: true
       - name: Build compiler
         run: go build -o bin/gofa ./cmd/gofa
+      - name: Vet
+        run: go vet ./...
       - name: Full repository check
         run: |
           ./bin/gofa check ./...
