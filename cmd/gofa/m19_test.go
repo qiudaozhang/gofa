@@ -199,7 +199,7 @@ func TestVersionCommandJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"compiler": "0.6.0"`, `"standardLibrary": "0.6.0"`, `"lsp": "0.6.0"`, `"vscodeExtension": "0.6.0"`, `"minGoVersion": "1.23"`, `"sqliteExampleGoVersion": "1.26"`} {
+	for _, want := range []string{`"compiler": "0.0.0-dev"`, `"standardLibrary": "0.0.0-dev"`, `"lsp": "0.0.0-dev"`, `"vscodeExtension": "0.0.0-dev"`, `"minGoVersion": "1.23"`, `"sqliteExampleGoVersion": "1.26"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("version json missing %q: %s", want, out)
 		}
@@ -213,17 +213,17 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 	root := t.TempDir()
 	bin := buildCLI(t)
 	script := filepath.Join("..", "..", "scripts", "local_toolchain.py")
-	// Build a second compiler binary with a distinct preview version using the
-	// same ldflags hook documented for local release validation.
+	// Build a synthetic second development binary solely to exercise upgrade
+	// and rollback; 0.0.1 is test input, not a release version decision.
 	next := filepath.Join(root, "gofa-next")
 	buildNext := exec.Command("go", "build", "-ldflags",
-		"-X gofa/internal/version.Compiler=0.6.1 -X gofa/internal/version.StandardLibrary=0.6.1 -X gofa/internal/version.LSP=0.6.1 -X gofa/internal/version.VSCodeExtension=0.6.1",
+		"-X gofa/internal/version.Compiler=0.0.1 -X gofa/internal/version.StandardLibrary=0.0.1 -X gofa/internal/version.LSP=0.0.1 -X gofa/internal/version.VSCodeExtension=0.0.1",
 		"-o", next, ".")
 	if out, err := buildNext.CombinedOutput(); err != nil {
 		t.Fatalf("build next version: %v: %s", err, out)
 	}
-	pkg1 := filepath.Join(root, "gofa-toolchain-0.6.0.zip")
-	pkg2 := filepath.Join(root, "gofa-toolchain-0.6.1.zip")
+	pkg1 := filepath.Join(root, "gofa-toolchain-0.0.0-dev.zip")
+	pkg2 := filepath.Join(root, "gofa-toolchain-0.0.1.zip")
 	for _, cmd := range [][]string{
 		{script, "package", "--compiler", bin, "--output", pkg1},
 		{script, "package", "--compiler", next, "--output", pkg2},
@@ -270,18 +270,18 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 		}
 		return info.Compiler + "/" + info.VSCodeExtension
 	}
-	if got := versionAt(); got != "0.6.0/0.6.0" {
+	if got := versionAt(); got != "0.0.0-dev/0.0.0-dev" {
 		t.Fatalf("installed version = %s", got)
 	}
 	run("upgrade", pkg2, "--prefix", prefix)
-	if got := versionAt(); got != "0.6.1/0.6.1" {
+	if got := versionAt(); got != "0.0.1/0.0.1" {
 		t.Fatalf("upgraded version = %s", got)
 	}
-	if _, err := os.Stat(filepath.Join(prefix, "versions", "0.6.0", "bin", "gofa")); err != nil {
+	if _, err := os.Stat(filepath.Join(prefix, "versions", "0.0.0-dev", "bin", "gofa")); err != nil {
 		t.Fatalf("upgrade did not keep previous version: %v", err)
 	}
 	run("rollback", "--prefix", prefix)
-	if got := versionAt(); got != "0.6.0/0.6.0" {
+	if got := versionAt(); got != "0.0.0-dev/0.0.0-dev" {
 		t.Fatalf("rolled back version = %s", got)
 	}
 	// A corrupted archive must be rejected before changing the installation.
@@ -290,7 +290,7 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 	if out, err := exec.Command("python3", script, "upgrade", bad, "--prefix", prefix).CombinedOutput(); err == nil || !strings.Contains(string(out), "checksum mismatch") {
 		t.Fatalf("corrupt package: %v: %s", err, out)
 	}
-	if got := versionAt(); got != "0.6.0/0.6.0" {
+	if got := versionAt(); got != "0.0.0-dev/0.0.0-dev" {
 		t.Fatalf("corrupt upgrade changed active version: %s", got)
 	}
 	run("uninstall", "--prefix", prefix)

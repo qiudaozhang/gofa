@@ -2,7 +2,7 @@
 
 Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清晰 Go 互操作**的实验性静态语言。Gofa 源码经过独立解析、语义检查、lowering/IR 与 Go 后端渲染后生成可读的 Go 代码，由 Go 工具链构建、测试和运行。
 
-当前实现覆盖 M1 至 M19：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、0.6.0 版本对应表/CI 矩阵和带校验值的本地安装包。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
+当前实现覆盖 M1 至 M19：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、统一组件版本对应（当前 `0.0.0-dev` 开发占位，不预设发布号）与 CI 矩阵和带校验值的本地安装包。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
 
 开发计划见 [Gofa 发展路线图](docs/Roadmap.md)。其中列出 M11 之后的开发顺序、待选设计和 1.0 验收条件。
 
@@ -44,7 +44,7 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 ### 可验证且有工具链支撑
 
 - CLI 提供 `check`、`fmt`、`emit`、`build`、`run`、`test`、`lsp`、`init`、`version`、`tidy`、`vendor`、`cache`。
-- 编译器、内嵌标准库、LSP 与 VS Code 扩展统一为 0.6.0 预览版本；`gofa version --json` 输出对应关系，`scripts/local_toolchain.py` 生成本地安装包并验证安装、升级、回退和卸载。详见[版本对应与本地安装](docs/Versioning.md)。
+- 编译器、内嵌标准库、LSP 与 VS Code 扩展的统一版本对应由 `internal/version` 提供，当前使用 `0.0.0-dev` 开发占位号；版本号长期停留在 `0.0.x`，只有经真实使用验证且负责人有把握时才提升第二位（次版本号）；`gofa version --json` 输出对应关系，`scripts/local_toolchain.py` 生成本地安装包并验证安装、升级、回退和卸载。详见[版本对应与本地安装](docs/Versioning.md)。
 - 生成后仍执行 `go/types` 最终校验，主要示例保留 golden Go 快照。
 - LSP 支持增量包缓存（包含失败诊断）、类型感知补全、hover 推导类型、诊断、符号导航、重命名与格式化。
 - `build`/`run` 使用磁盘二进制缓存，LSP 复用包级编译结果与 Go 导出信息。
@@ -170,7 +170,7 @@ Gofa 编译器是分层管线，I/O、语义检查、lowering 与 Go 后端相�
 
 - `go build`/`gofa` 编译器需要 Go 1.23 或更新版本；
 - SQLite 示例与全仓测试中的 SQLite 相关构建需要 Go 1.26 或更新版本；
-- 当前预览版本为 **0.6.0**；本机已在 macOS arm64、Go 1.27.1 验证，CI 另设 Linux/macOS/Windows 矩阵与最低 Go/SQLite 任务，详见[版本对应](docs/Versioning.md)。
+- 当前组件统一使用开发占位版本 **0.0.0-dev**，长期停留在 `0.0.x` 开发版本线，仅在有充分把握时提升次版本号；本机已在 macOS arm64、Go 1.27.1 验证，CI 另设 Linux/macOS/Windows 矩阵与最低 Go/SQLite 任务，详见[版本对应](docs/Versioning.md)。
 
 ```sh
 go build -o bin/gofa ./cmd/gofa
@@ -209,8 +209,8 @@ go build -o bin/gofa ./cmd/gofa
 本地工具链安装包（生成、安装、升级、回退、卸载）：
 
 ```sh
-python3 scripts/local_toolchain.py package --compiler bin/gofa --output dist/gofa-toolchain-0.6.0.zip
-python3 scripts/local_toolchain.py install dist/gofa-toolchain-0.6.0.zip --prefix "$HOME/.local/share/gofa"
+python3 scripts/local_toolchain.py package --compiler bin/gofa --output dist/gofa-toolchain-0.0.0-dev.zip
+python3 scripts/local_toolchain.py install dist/gofa-toolchain-0.0.0-dev.zip --prefix "$HOME/.local/share/gofa"
 "$HOME/.local/share/gofa/bin/gofa" version --json
 python3 scripts/local_toolchain.py uninstall --prefix "$HOME/.local/share/gofa"
 ```
@@ -298,7 +298,7 @@ cd examples/issueboard
 
 ## 实现状态与当前边界
 
-已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、失败诊断缓存、构建二进制缓存、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、0.6.0 版本对应与本地校验安装包、VS Code 扩展、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`）。
+已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、失败诊断缓存、构建二进制缓存、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`）。
 
 仍未完成或需要谨慎使用：
 

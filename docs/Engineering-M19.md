@@ -46,8 +46,9 @@
 ## 19.3 版本对应、CI 与平台
 
 - 新增 [`internal/version/version.go`](../internal/version/version.go) 作为编译器、标准库、LSP、VS Code 扩展版本和 Go 版本基线唯一来源；LSP `serverInfo.version` 直接读取 `version.LSP`，CLI `gofa version` 输出同一组值。
-- 预览版本统一升至 **0.6.0**；`editors/vscode/package.json`、README 和 [`docs/Versioning.md`](Versioning.md) 同步组件对应表。`package.py` 支持可选的版本覆盖参数，供本地升级验收构造不同版本包，不改变正常打包默认值。
+- 组件统一使用 **`0.0.0-dev`** 开发占位号；不预先分配 0.6.0 之类的发布号，正式/预览版本策略留待 M22 兼容性冻结与 M23 发布时由项目负责人决定。`editors/vscode/package.json`、README 和 [`docs/Versioning.md`](Versioning.md) 同步组件对应表。`package.py` 支持可选的版本覆盖参数，配合编译器的 `-ldflags -X` 供本地升级验收构造合成版本包，不改变默认占位号。
 - CI 重排为 `minimum-go`（Go 1.23、`go test -short`、示例检查/格式检查）、`cross-platform`（Linux/macOS/Windows 稳定版 `-short` 编译器和命令行测试，Windows 额外跑路径/链接/replace 专项）、`sqlite-example`（Go 1.26、SQLite 工单集成与示例测试）和 `e2e`（稳定版全量回归、三个示例测试与 VS Code bridge）。这样最低 Go 版本与 SQLite 示例的 Go 版本要求在流水线中显式分开。
+**2026-12-28 评审修正：M19 不预设 0.6.0 发布号，组件统一使用 `0.0.0-dev` 开发占位号，长期停留在 `0.0.x`。** 初版 M19 曾把组件统一到 0.6.0；复核后明确路线图约定“M 编号用于追踪工程进度，发布版本单独决定”，且版本号策略为：长期 `0.0.x` 开发版本线，只在真实项目/外部试用验证充分、负责人有把握时提升第二位（如 `0.1.0`），阶段编号、时间或提交数量不推动升位。因此本阶段只保留统一版本来源与对应机制。放弃：把阶段编号映射成固定发布号（如 M19→0.6.0）、按时间表自动提升版本号。迁移影响：无对外发布物；内部 `version` 默认值由 0.6.0 改为 0.0.0-dev。验证：`gofa version --json`、LSP `serverInfo`、VSIX 和本地安装包使用同一占位标识；生命周期测试通过 `-ldflags -X` 合成 `0.0.1` 构建验证安装、升级、回退与卸载。复审条件：任何第二位提升（如 `0.0.x`→`0.1.0`）需负责人基于验证证据明确批准；M22 前选定预览/RC 策略，实际对外版本号在发布授权时设置。
 - 本机新增 Windows 交叉编译检查（`GOOS=windows go test -c` 覆盖 `internal/compiler`、`internal/lsp`、`cmd/gofa` 以及 `go build` 编译器），确认没有仅在 Windows 目标上出现的编译错误；真实 Windows 运行测试由 CI 执行。当前本地验收环境仍为 macOS arm64/Go 1.27.1。
 
 ## 19.4 本地可校验安装包
@@ -56,7 +57,7 @@
 
 - `package --compiler <bin> --output <zip>` 读取 `gofa version --json`，打包编译器/LSP 单文件、内嵌标准库（在二进制内）、`version.json`、通过 `package.py` 构建的配套 VSIX、README 和逐文件 `SHA256SUMS`，并生成 `.zip.sha256` 侧车校验值；zip 使用固定时间戳与确定性排序，权限保留可执行位。
 - 安装器拒绝路径逃逸、缺文件/多文件、非单一顶层目录和任意 SHA-256 不匹配；版本目录保留在 `prefix/versions/<version>`，活动二进制原子替换为 `prefix/bin/gofa`，`state.json` 记录当前版本与历史栈。
-- `upgrade` 保留旧版本，`rollback` 从历史栈切回旧版本并同步活动二进制/元数据，`uninstall` 只清理安装器管理的文件与目录。测试 `TestLocalToolchainPackageInstallUpgradeRollbackUninstall` 使用两个编译器版本（通过 `-ldflags -X gofa/internal/version...` 构造 0.6.1）走完打包、安装、升级、回退、损坏包拒绝和卸载，并核对侧车 SHA-256。
+- `upgrade` 保留旧版本，`rollback` 从历史栈切回旧版本并同步活动二进制/元数据，`uninstall` 只清理安装器管理的文件与目录。测试 `TestLocalToolchainPackageInstallUpgradeRollbackUninstall` 使用两个编译器构建（默认 `0.0.0-dev` 与通过 `-ldflags -X gofa/internal/version...` 合成的测试版本 `0.0.1`，后者不代表发布号决定）走完打包、安装、升级、回退、损坏包拒绝和卸载，并核对侧车 SHA-256。
 
 **2026-12-28 决议：许可证、公开分发渠道和扩展发布者继续由项目负责人决定；M19 只交付本地校验安装包，不进行对外发布。** 理由：这些是法律和对外承诺选择，不应由实现阶段单方面决定；本地包已能验证校验、安装、升级、卸载与回退。**放弃方案**：在本阶段自行选择许可证、发布到扩展市场或公共包索引。**迁移影响**：无对外发布物；后续选择后需要在版本对应表增加发布渠道/许可证/支持承诺，并重新执行 M22 的包内容、许可证与离线安装检查。**复审条件**：准备任何仓库外分发或邀请外部用户安装前，必须先由项目负责人选定许可证、渠道与发布者并授权发布。
 

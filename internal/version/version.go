@@ -1,16 +1,19 @@
-// Package version is the single source of truth for the preview toolchain
-// versions shown by the CLI, LSP and local package/installer metadata.
+// Package version is the single source of truth for the component version
+// identifiers shown by the CLI, LSP and local package/installer metadata.
+//
+// The values below are development placeholders, not a release decision:
+// roadmap M22/M23 decide release versions with the project owner.
 package version
 
 import "runtime"
 
-// These are variables so local release validation can build a distinct test
-// version with -ldflags -X without changing repository sources.
+// These are variables so release builds and local lifecycle tests can inject
+// distinct version identifiers with -ldflags -X without changing sources.
 var (
-	Compiler        = "0.6.0"
-	StandardLibrary = "0.6.0"
-	LSP             = "0.6.0"
-	VSCodeExtension = "0.6.0"
+	Compiler        = "0.0.0-dev"
+	StandardLibrary = "0.0.0-dev"
+	LSP             = "0.0.0-dev"
+	VSCodeExtension = "0.0.0-dev"
 )
 
 const (
