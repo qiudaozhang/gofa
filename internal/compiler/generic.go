@@ -156,7 +156,7 @@ func (c *compiler) recordType(typ Type) (*record, bindings) {
 	if !ok {
 		return nil, nil
 	}
-	rec := c.records[name]
+	rec := c.syms.lookupRecord(name)
 	if rec == nil || len(args) != len(rec.generic) {
 		return nil, nil
 	}

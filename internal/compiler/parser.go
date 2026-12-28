@@ -13,15 +13,17 @@ type importSpec struct {
 	local       bool
 }
 type program struct {
-	enums      []*enumeration
-	name       string
-	interfaces map[string][]*function
-	records    []*record
-	imports    []importSpec
-	funcs      []*function
+	enums            []*enumeration
+	name             string
+	interfaces       map[string][]*function
+	publicInterfaces map[string]bool
+	records          []*record
+	imports          []importSpec
+	funcs            []*function
 }
 type record struct {
 	public  bool
+	pos     scanner.Position
 	generic []param
 	name    string
 	fields  []field
@@ -189,6 +191,7 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 	p := new(parser)
 	p.source = string(data)
 	out.interfaces = map[string][]*function{}
+	out.publicInterfaces = map[string]bool{}
 	p.s.Init(strings.NewReader(p.source))
 	p.s.Mode &^= scanner.ScanFloats
 	p.s.Mode |= scanner.ScanInts
@@ -238,6 +241,9 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 				fail(p.pos, "duplicate interface %s", name)
 			}
 			out.interfaces[name] = nil
+			if public {
+				out.publicInterfaces[name] = true
+			}
 			for !p.take("}") {
 				m := p.signature(public, name)
 
@@ -247,7 +253,8 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 			continue
 		}
 		if p.take("struct") {
-			rec := &record{public: public, name: p.ident(), generic: p.typeParams()}
+			recPos := p.pos
+			rec := &record{public: public, pos: recPos, name: p.ident(), generic: p.typeParams()}
 			p.need("{")
 			for !p.take("}") {
 				pub := p.take("pub")

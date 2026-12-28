@@ -12,6 +12,7 @@ import (
 	"go/types"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/scanner"
@@ -25,13 +26,11 @@ type signature struct {
 	throws bool
 }
 type compiler struct {
-	enums     map[string]*enumeration
+	syms      *packageSymbols
 	local     map[string]bool
 	foreign   map[string]types.Type
 	aliases   map[string]string
-	records   map[string]*record
 	helpers   map[string]bool
-	funcs     map[string]*function
 	packages  map[string]*types.Package
 	generated map[string]string
 	wrap      bool
@@ -105,20 +104,28 @@ func Compile(file string, r io.Reader) (out []byte, err error) {
 	if prog.name == "" {
 		prog.name = "main"
 	}
-	return compileUnit(file, prog, prog.name, newResolver(filepath.Dir(file)))
+	result, err := compileUnit(file, prog, prog.name, newResolver(filepath.Dir(file)))
+	if err != nil {
+		return nil, err
+	}
+	return result.source, nil
 }
-func compileUnit(file string, prog program, pathName string, imp *resolver) (out []byte, err error) {
+func compileUnit(file string, prog program, pathName string, imp *resolver) (result *compiledPackage, err error) {
 	defer recoverDiagnostic(&err)
 	c := &compiler{
 		local: map[string]bool{}, foreign: map[string]types.Type{}, aliases: map[string]string{},
-		funcs:     make(map[string]*function),
 		packages:  make(map[string]*types.Package),
 		generated: make(map[string]string),
 		active:    make(map[string]bool),
 		imports:   make(map[string]string),
 		imp:       imp,
 	}
-	c.records = map[string]*record{}
+	for i, f := range prog.funcs {
+		if f.test != "" {
+			f.name = fmt.Sprintf("__goraTest%d", i)
+		}
+	}
+	c.syms = collectSymbols(prog)
 	if err := imp.prepare(prog.imports); err != nil {
 		return nil, fmt.Errorf("%s:1:1: %w", file, err)
 	}
@@ -156,30 +163,11 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (out
 		c.aliases[pkg.Path()] = alias
 		c.local[alias] = spec.local
 		if spec.local {
-			qualify := bindings{}
-			for name := range imp.records[path] {
-				qualify[name] = typeNamed(alias+"."+name, nil)
+			exports := imp.exported(path)
+			if exports == nil {
+				return nil, fmt.Errorf("%s: import %s: local package was not compiled", file, path)
 			}
-			for name, rec := range imp.records[path] {
-				aliasName := alias + "." + name
-				copy := *rec
-				copy.name = aliasName
-				copy.fields = append([]field(nil), rec.fields...)
-				for i := range copy.fields {
-					copy.fields[i].typ = qualify.apply(copy.fields[i].typ)
-				}
-				c.records[aliasName] = &copy
-			}
-			for name, f := range imp.functions[path] {
-				imported := *f
-				imported.explicit = true
-				imported.result = qualify.apply(f.result)
-				imported.params = append([]param(nil), f.params...)
-				for i, par := range imported.params {
-					imported.params[i].typ = qualify.apply(par.typ)
-				}
-				c.funcs[alias+"."+name] = &imported
-			}
+			c.syms.bindLocalImport(alias, exports)
 		}
 		if spec.alias == "" {
 			fmt.Fprintln(&src, "import", quoted)
@@ -188,20 +176,7 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (out
 		}
 	}
 	c.helpers = map[string]bool{}
-	for _, rec := range prog.records {
-		if c.records[rec.name] != nil {
-			return nil, fmt.Errorf("duplicate struct %s", rec.name)
-		}
-		c.records[rec.name] = rec
-	}
-	var declarations strings.Builder
-	c.declareEnums(&declarations, prog)
-	c.declareInterfaces(&declarations, prog)
-	names := map[string]bool{}
-	for i, f := range prog.funcs {
-		if f.test != "" {
-			f.name = fmt.Sprintf("__goraTest%d", i)
-		}
+	for _, f := range prog.funcs {
 		for j, p := range f.params {
 			if name, args, ok := p.typ.Instance(); ok && len(args) == 0 && strings.HasSuffix(name, ".Request") {
 				alias := strings.TrimSuffix(name, ".Request")
@@ -210,15 +185,10 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (out
 				}
 			}
 		}
-		if c.funcs[f.key()] != nil {
-			fail(f.pos, "duplicate function %s", f.key())
-		}
-		if names[f.owner+"."+f.goName()] {
-			fail(f.pos, "duplicate generated name %s", f.goName())
-		}
-		names[f.owner+"."+f.goName()] = true
-		c.funcs[f.key()] = f
 	}
+	var declarations strings.Builder
+	c.declareEnums(&declarations, prog)
+	c.declareInterfaces(&declarations, prog)
 	for _, f := range prog.funcs {
 		c.generate(f)
 	}
@@ -248,7 +218,7 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (out
 }
 `)
 	}
-	if prog.hasMain() && c.funcs["main"].throws {
+	if prog.hasMain() && c.syms.lookupFunction("main").throws {
 		fmt.Fprintln(&src, `func main(){
  if err:=__goraMain();err!=nil{
  __goraFmt.Fprintln(__goraOS.Stderr,err)
@@ -274,31 +244,49 @@ func compileUnit(file string, prog program, pathName string, imp *resolver) (out
 	if err != nil {
 		return nil, convertGoError(err)
 	}
-	imp.packages[pathName] = checked
-	imp.functions[pathName] = map[string]*function{}
-	imp.records[pathName] = map[string]*record{}
-	for _, rec := range prog.records {
-		if rec.public {
-			imp.records[pathName][rec.name] = rec
-		}
-	}
-	for _, f := range prog.funcs {
-		if f.public {
-			imp.functions[pathName][f.key()] = f
-		}
-	}
 	var clean strings.Builder
 	for _, line := range strings.Split(src.String(), "\n") {
 		if !strings.HasPrefix(line, "//line ") {
 			fmt.Fprintln(&clean, line)
 		}
 	}
-	return format.Source([]byte(clean.String()))
+	formatted, err := format.Source([]byte(clean.String()))
+	if err != nil {
+		return nil, err
+	}
+	publicFuncs := map[string]*function{}
+	for _, f := range prog.funcs {
+		if f.public {
+			publicFuncs[f.key()] = f
+		}
+	}
+	publicRecords := map[string]*record{}
+	for _, rec := range prog.records {
+		if rec.public {
+			publicRecords[rec.name] = rec
+		}
+	}
+	var interfaces []string
+	for name, public := range prog.publicInterfaces {
+		if public {
+			interfaces = append(interfaces, name)
+		}
+	}
+	slices.Sort(interfaces)
+	return &compiledPackage{
+		path:       pathName,
+		name:       prog.name,
+		source:     formatted,
+		typesPkg:   checked,
+		funcs:      publicFuncs,
+		records:    publicRecords,
+		interfaces: interfaces,
+	}, nil
 }
 
 func (c *compiler) resolve(e *expr) signature {
 	name := e.atom
-	if f := c.funcs[name]; f != nil {
+	if f := c.syms.funcs[name]; f != nil {
 		if pkg, _, ok := strings.Cut(name, "."); ok && c.local[pkg] {
 			return signature{name: pkg + "." + f.goName(), result: f.result, throws: f.throws}
 		}
@@ -372,7 +360,7 @@ func (c *compiler) generate(f *function) {
 	if f.owner != "" {
 		owner := f.owner
 		selfType := typeNamed(owner, nil)
-		if rec := c.records[owner]; rec != nil {
+		if rec := c.syms.lookupRecord(owner); rec != nil {
 			owner = rec.receiver()
 			var args []Type
 			for _, t := range rec.generic {

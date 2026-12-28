@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"go/importer"
 	"go/token"
-	"go/types"
 	"io"
 	"os"
 	"os/exec"
@@ -19,7 +18,7 @@ import (
 // same importer owns all package identities for a compilation, including
 // types shared between standard library and third-party dependencies.
 func newResolver(root string) *resolver {
-	r := &resolver{records: map[string]map[string]*record{}, root: root, packages: map[string]*types.Package{}, exports: map[string]string{}, functions: map[string]map[string]*function{}}
+	r := &resolver{root: root, compiled: map[string]*compiledPackage{}, exports: map[string]string{}}
 	r.Importer = importer.ForCompiler(token.NewFileSet(), "gc", func(path string) (io.ReadCloser, error) {
 		file := r.exports[path]
 		if file == "" {

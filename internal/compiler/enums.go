@@ -15,12 +15,7 @@ func (d *enumeration) find(name string) variant {
 }
 func (v variant) slot(i int) string { return fmt.Sprintf("v%d_%d", v.tag, i) }
 func (c *compiler) declareEnums(src *strings.Builder, p program) {
-	c.enums = map[string]*enumeration{}
 	for _, d := range p.enums {
-		if c.enums[d.name] != nil {
-			fail(d.pos, "duplicate enum %s", d.name)
-		}
-		c.enums[d.name] = d
 		fmt.Fprintf(src, "type %s struct {\n tag int\n", d.name)
 		for _, v := range d.variants {
 			for i, f := range v.fields {
@@ -61,7 +56,7 @@ func (g *generator) enumValue(e *expr, d *enumeration) value {
 }
 func (g *generator) matchValue(e *expr, expected Type) value {
 	input := g.eval(e.base)
-	d := g.enums[input.typ.String()]
+	d := g.syms.lookupEnum(input.typ.String())
 	if len(e.arms) == 0 {
 		fail(e.pos, "empty match")
 	}

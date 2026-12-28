@@ -30,7 +30,6 @@ func (c *compiler) declareInterfaces(b *strings.Builder, p program) {
 				}
 			}
 			fmt.Fprintf(b, "%s(%s) %s\n", m.goName(), strings.Join(params, ","), result)
-			c.funcs[m.key()] = m
 		}
 		fmt.Fprintln(b, "}")
 	}

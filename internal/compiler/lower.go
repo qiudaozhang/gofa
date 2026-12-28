@@ -143,8 +143,8 @@ func (g *generator) block(body []statement, yield *value) bool {
 }
 
 func (g *generator) eval(e *expr) value {
-	if e.base != nil && e.base.base == nil && e.base.args == nil && g.enums[e.base.atom] != nil {
-		return g.enumValue(e, g.enums[e.base.atom])
+	if e.base != nil && e.base.base == nil && e.base.args == nil && g.syms.lookupEnum(e.base.atom) != nil {
+		return g.enumValue(e, g.syms.lookupEnum(e.base.atom))
 	}
 	if e.kind != "" {
 		return g.special(e, Type{})
@@ -168,7 +168,7 @@ func (g *generator) eval(e *expr) value {
 		case e.atom[0] >= '0' && e.atom[0] <= '9':
 			typ = typeBasic("int")
 		case typ.IsZero():
-			if f := g.funcs[e.atom]; f != nil {
+			if f := g.syms.lookupFunction(e.atom); f != nil {
 				if !f.explicit {
 					g.generate(f)
 				}
@@ -242,7 +242,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 		copy := *e
 		copy.atom = name
 		sig = g.resolve(&copy)
-		f = g.funcs[name]
+		f = g.syms.lookupFunction(name)
 	} else {
 		receiver := g.eval(e.base)
 		ownerType := g.f.constraint(receiver.typ)
@@ -251,7 +251,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 		if rec != nil {
 			owner = rec.name
 		}
-		f = g.funcs[owner+"."+e.atom]
+		f = g.syms.lookupFunction(owner + "." + e.atom)
 		if f == nil {
 			if fn := g.method(receiver.typ, e.atom); fn != nil {
 				foreign = true

@@ -12,20 +12,27 @@ import (
 )
 
 type resolver struct {
-	records   map[string]map[string]*record
-	root      string
-	exports   map[string]string
-	functions map[string]map[string]*function
+	root     string
+	exports  map[string]string
+	compiled map[string]*compiledPackage
 	types.Importer
-	packages map[string]*types.Package
 }
 
 func (r *resolver) Import(path string) (*types.Package, error) {
-	if p := r.packages[path]; p != nil {
-		return p, nil
+	if p := r.compiled[path]; p != nil && p.typesPkg != nil {
+		return p.typesPkg, nil
 	}
 	return r.Importer.Import(path)
 }
+
+func (r *resolver) register(pkg *compiledPackage) {
+	if r.compiled == nil {
+		r.compiled = map[string]*compiledPackage{}
+	}
+	r.compiled[pkg.path] = pkg
+}
+
+func (r *resolver) exported(path string) *compiledPackage { return r.compiled[path] }
 
 type Project struct {
 	Overlay              map[string][]byte
@@ -97,7 +104,7 @@ func (p *Project) Load(rel string) error {
 	if err != nil {
 		return err
 	}
-	all := program{interfaces: map[string][]*function{}}
+	all := program{interfaces: map[string][]*function{}, publicInterfaces: map[string]bool{}}
 	files := 0
 	for _, entry := range entries {
 		name := entry.Name()
@@ -152,6 +159,9 @@ func (p *Project) Load(rel string) error {
 				return fmt.Errorf("duplicate interface %s", name)
 			}
 			all.interfaces[name] = methods
+			if unit.publicInterfaces[name] {
+				all.publicInterfaces[name] = true
+			}
 		}
 		for _, f := range unit.funcs {
 			if f.test != "" && !test {
@@ -176,11 +186,12 @@ func (p *Project) Load(rel string) error {
 	if !token.IsIdentifier(all.name) || all.name == "_" || all.name == "main" && !all.hasMain() {
 		return fmt.Errorf("invalid package or missing main in %s", dir)
 	}
-	code, err := compileUnit(dir, all, p.path(rel), p.imp)
+	compiled, err := compileUnit(dir, all, p.path(rel), p.imp)
 	if err != nil {
 		return err
 	}
-	p.Files[filepath.Join(rel, "gora.go")] = code
+	p.Files[filepath.Join(rel, "gora.go")] = compiled.source
+	p.imp.register(compiled)
 	p.main[rel] = all.hasMain()
 	var tests strings.Builder
 	for _, f := range all.funcs {

@@ -30,8 +30,7 @@ func (c *Checker) Check(file string, overlay map[string][]byte) error {
 	key := string(mod) + "\x00" + string(sum)
 	if c.root == p.Root && c.manifest == key && c.resolver != nil {
 		p.imp = c.resolver
-		p.imp.packages = map[string]*types.Package{}
-		p.imp.functions = map[string]map[string]*function{}
+		p.imp.compiled = map[string]*compiledPackage{}
 	}
 	c.root = p.Root
 	c.manifest = key
