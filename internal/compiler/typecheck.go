@@ -665,13 +665,27 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 		return
 	}
 	sig := obj.Type().(*types.Signature)
+	prechecked := map[int]Type{}
+	if tparams := sig.TypeParams(); tparams != nil && tparams.Len() > 0 {
+		inst, ok := tc.instantiateGoSignature(e, scope, sig, pkg+"."+e.atom, prechecked)
+		if !ok {
+			for i, a := range e.args {
+				if _, checked := prechecked[i]; !checked {
+					tc.expr(a, scope, Type{})
+				}
+			}
+			tc.declareInvalid(scope, s.names, s.mutable)
+			return
+		}
+		sig = inst
+	}
 	results := sig.Results()
 	if results.Len() != len(s.names) {
 		tc.diags.reportCode(e.pos, "E0103", "wrong number of bindings")
 	} else if endsInError(results) {
 		tc.diags.reportCode(e.pos, "E0103", "cannot destructure unhandled error")
 	}
-	tc.checkGoArgs(e, scope, sig, pkg+"."+e.atom, false)
+	tc.checkGoArgsWith(e, scope, sig, pkg+"."+e.atom, false, prechecked)
 	for i, name := range s.names {
 		var typ Type
 		if i < results.Len() {
@@ -720,7 +734,21 @@ func (tc *typeChecker) rawDestructure(s *statement, scope *typedScope) {
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
-	tc.checkGoArgs(e, scope, fn, name, false)
+	prechecked := map[int]Type{}
+	if tparams := fn.TypeParams(); tparams != nil && tparams.Len() > 0 {
+		inst, ok := tc.instantiateGoSignature(e, scope, fn, name, prechecked)
+		if !ok {
+			for i, a := range e.args {
+				if _, checked := prechecked[i]; !checked {
+					tc.expr(a, scope, Type{})
+				}
+			}
+			tc.declareInvalid(scope, s.names, s.mutable)
+			return
+		}
+		fn = inst
+	}
+	tc.checkGoArgsWith(e, scope, fn, name, false, prechecked)
 	results := fn.Results()
 	last := len(s.names) - 1
 	for i, n := range s.names {
@@ -2083,10 +2111,22 @@ func (tc *typeChecker) recovery(e *expr, scope *typedScope, yield Type) {
 }
 
 func (tc *typeChecker) callGoSignature(e *expr, scope *typedScope, fn *types.Signature, name string) Type {
-	if len(e.types) > 0 {
+	prechecked := map[int]Type{}
+	if tparams := fn.TypeParams(); tparams != nil && tparams.Len() > 0 {
+		inst, ok := tc.instantiateGoSignature(e, scope, fn, name, prechecked)
+		if !ok {
+			for i, a := range e.args {
+				if _, checked := prechecked[i]; !checked {
+					tc.expr(a, scope, Type{})
+				}
+			}
+			return Type{}
+		}
+		fn = inst
+	} else if len(e.types) > 0 {
 		tc.diags.reportCode(e.pos, "E0103", "not a generic function")
 	}
-	tc.checkGoArgs(e, scope, fn, name, true)
+	tc.checkGoArgsWith(e, scope, fn, name, true, prechecked)
 	res := fn.Results()
 	throws := endsInError(res)
 	count := res.Len()
@@ -2131,6 +2171,10 @@ func goNilableType(t types.Type) bool {
 }
 
 func (tc *typeChecker) checkGoArgs(e *expr, scope *typedScope, fn *types.Signature, name string, allowNil bool) {
+	tc.checkGoArgsWith(e, scope, fn, name, allowNil, nil)
+}
+
+func (tc *typeChecker) checkGoArgsWith(e *expr, scope *typedScope, fn *types.Signature, name string, allowNil bool, prechecked map[int]Type) {
 	if fn == nil {
 		return
 	}
@@ -2167,7 +2211,10 @@ func (tc *typeChecker) checkGoArgs(e *expr, scope *typedScope, fn *types.Signatu
 		}
 		if a.mutable {
 			tc.requireMutable(a, scope)
-			actual := tc.expr(a, scope, Type{})
+			actual, ok := prechecked[i]
+			if !ok {
+				actual = tc.expr(a, scope, Type{})
+			}
 			if actual.IsZero() || isVoidType(actual) {
 				continue
 			}
@@ -2187,11 +2234,16 @@ func (tc *typeChecker) checkGoArgs(e *expr, scope *typedScope, fn *types.Signatu
 			continue
 		}
 		if isEmptyInterfaceType(targetGo) {
-			tc.expr(a, scope, Type{})
+			if _, ok := prechecked[i]; !ok {
+				tc.expr(a, scope, Type{})
+			}
 			continue
 		}
 		expected := tc.c.convertGoType(targetGo)
-		actual := tc.expr(a, scope, expected)
+		actual, ok := prechecked[i]
+		if !ok {
+			actual = tc.expr(a, scope, expected)
+		}
 		if actual.IsZero() || isVoidType(actual) {
 			if isVoidType(actual) {
 				tc.diags.reportCode(a.pos, "E0103", "expression has no value")
@@ -3179,9 +3231,6 @@ func (tc *typeChecker) goTypeOf(t Type) types.Type {
 	}
 	switch t.kind {
 	case kindNamed:
-		if len(t.args) > 0 {
-			return nil
-		}
 		if t.name == "error" {
 			return types.Universe.Lookup("error").Type()
 		}

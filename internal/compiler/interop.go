@@ -2,11 +2,17 @@ package compiler
 
 import (
 	"fmt"
+	"go/token"
 	"go/types"
 	"maps"
 	"slices"
 	"strings"
 )
+
+type goInstance struct {
+	typeArgs []types.Type
+	sig      *types.Signature
+}
 
 func exported(name string) string { return (field{name: name, public: true}).goName() }
 func (c *compiler) isHTTP(alias string) bool {
@@ -132,20 +138,148 @@ func (c *compiler) lookupType(typ Type) types.Type {
 		return t
 	}
 	name, args, ok := typ.Instance()
-	if !ok || len(args) > 0 {
-		return nil
-	}
-	pkg, symbol, ok := strings.Cut(name, ".")
-	if !ok || c.packages[pkg] == nil {
-		return nil
-	}
-	obj, ok := c.packages[pkg].Scope().Lookup(symbol).(*types.TypeName)
 	if !ok {
 		return nil
 	}
-	typ2 := obj.Type()
-	c.foreign[key] = typ2
-	return typ2
+	obj, ok := c.importedType(name)
+	if !ok {
+		return nil
+	}
+	base := obj.Type()
+	if len(args) == 0 {
+		c.foreign[key] = base
+		return base
+	}
+	if goTypeParamCount(base) != len(args) {
+		return nil
+	}
+	targs := make([]types.Type, len(args))
+	for i, arg := range args {
+		gt, err := c.goTypeFromGora(arg)
+		if err != nil {
+			return nil
+		}
+		targs[i] = gt
+	}
+	inst, err := types.Instantiate(nil, base, targs, true)
+	if err != nil {
+		return nil
+	}
+	c.foreign[key] = inst
+	return inst
+}
+
+func (c *compiler) importedType(name string) (*types.TypeName, bool) {
+	pkg, symbol, ok := strings.Cut(name, ".")
+	if !ok || c.packages[pkg] == nil {
+		return nil, false
+	}
+	obj, ok := c.packages[pkg].Scope().Lookup(symbol).(*types.TypeName)
+	return obj, ok
+}
+
+// goTypeFromGora converts a Gora type expression into its Go type. It is
+// used when instantiating Go generic functions and imported generic types.
+func (c *compiler) goTypeFromGora(t Type) (types.Type, error) {
+	switch t.kind {
+	case kindNamed:
+		if t.name == "error" {
+			return types.Universe.Lookup("error").Type(), nil
+		}
+		if t.name == "any" {
+			return types.Universe.Lookup("any").Type(), nil
+		}
+		if kind, ok := goBasicKinds[t.name]; ok {
+			if len(t.args) > 0 {
+				return nil, fmt.Errorf("%s is not a generic type", t.name)
+			}
+			return types.Typ[kind], nil
+		}
+		if gt := c.lookupType(t); gt != nil {
+			return gt, nil
+		}
+		return nil, fmt.Errorf("type %s is not a Go type", t)
+	case kindList:
+		if t.elem == nil {
+			return nil, fmt.Errorf("invalid list type")
+		}
+		elem, err := c.goTypeFromGora(*t.elem)
+		if err != nil {
+			return nil, err
+		}
+		return types.NewSlice(elem), nil
+	case kindMap:
+		if t.key == nil || t.val == nil {
+			return nil, fmt.Errorf("invalid map type")
+		}
+		key, err := c.goTypeFromGora(*t.key)
+		if err != nil {
+			return nil, err
+		}
+		val, err := c.goTypeFromGora(*t.val)
+		if err != nil {
+			return nil, err
+		}
+		return types.NewMap(key, val), nil
+	case kindChan:
+		if t.elem == nil {
+			return nil, fmt.Errorf("invalid channel type")
+		}
+		elem, err := c.goTypeFromGora(*t.elem)
+		if err != nil {
+			return nil, err
+		}
+		dir := types.SendRecv
+		switch t.dir {
+		case chanSend:
+			dir = types.SendOnly
+		case chanRecv:
+			dir = types.RecvOnly
+		}
+		return types.NewChan(dir, elem), nil
+	case kindPointer:
+		if t.elem == nil {
+			return nil, fmt.Errorf("invalid pointer type")
+		}
+		elem, err := c.goTypeFromGora(*t.elem)
+		if err != nil {
+			return nil, err
+		}
+		return types.NewPointer(elem), nil
+	case kindFunc:
+		vars := make([]*types.Var, len(t.params))
+		for i, p := range t.params {
+			gt, err := c.goTypeFromGora(p)
+			if err != nil {
+				return nil, err
+			}
+			vars[i] = types.NewParam(token.NoPos, nil, "", gt)
+		}
+		results := types.NewTuple()
+		if t.result != nil {
+			gt, err := c.goTypeFromGora(*t.result)
+			if err != nil {
+				return nil, err
+			}
+			results = types.NewTuple(types.NewParam(token.NoPos, nil, "", gt))
+		}
+		return types.NewSignatureType(nil, nil, nil, types.NewTuple(vars...), results, false), nil
+	case kindOptional:
+		return nil, fmt.Errorf("optional type %s cannot be used as a Go type argument", t)
+	default:
+		return nil, fmt.Errorf("type %s cannot be used as a Go type argument", t)
+	}
+}
+
+func (c *compiler) renderGoTypeArgs(args []types.Type) string {
+	if len(args) == 0 {
+		return ""
+	}
+	parts := make([]string, len(args))
+	for i, arg := range args {
+		parts[i] = types.TypeString(arg, c.qualifier)
+	}
+	return "[" + strings.Join(parts, ",") + "]"
 }
 func (c *compiler) method(typ Type, name string) *types.Signature {
 	t := c.lookupType(typ)
@@ -164,7 +298,19 @@ func endsInError(res *types.Tuple) bool {
 func (c *compiler) goSignature(e *expr, name string, fn *types.Signature) signature {
 	res := fn.Results()
 	count := res.Len()
-	sig := signature{name: name, throws: endsInError(res)}
+	sig := signature{name: name, throws: endsInError(res), variadic: fn.Variadic()}
+	params := fn.Params()
+	if params != nil {
+		for i := 0; i < params.Len(); i++ {
+			t := params.At(i).Type()
+			if fn.Variadic() && i == params.Len()-1 {
+				if slice, ok := t.Underlying().(*types.Slice); ok {
+					t = slice.Elem()
+				}
+			}
+			sig.params = append(sig.params, c.goType(t))
+		}
+	}
 	if sig.throws {
 		count--
 	}
@@ -215,6 +361,10 @@ func (g *generator) rawResults(s statement) {
 	}
 	if fn == nil || !endsInError(fn.Results()) || fn.Results().Len() != len(s.names) {
 		fail(e.pos, "raw requires matching Go results ending in error")
+	}
+	if e.goInst != nil && e.base != nil && g.isPackage(e) {
+		fn = e.goInst.sig
+		name += g.renderGoTypeArgs(e.goInst.typeArgs)
 	}
 	var args []string
 	for _, a := range e.args {

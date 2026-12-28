@@ -242,9 +242,14 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 		if e.base != nil {
 			name = e.base.atom + "." + name
 		}
-		copy := *e
-		copy.atom = name
-		sig = g.resolve(&copy)
+		if e.goInst != nil {
+			sig = g.goSignature(e, name, e.goInst.sig)
+			sig.name = name + g.renderGoTypeArgs(e.goInst.typeArgs)
+		} else {
+			copy := *e
+			copy.atom = name
+			sig = g.resolve(&copy)
+		}
 		f = g.syms.lookupFunction(name)
 	} else {
 		receiver := g.eval(e.base)
@@ -284,7 +289,7 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 				method.result = b.apply(f.result)
 				f = &method
 			}
-			sig = signature{receiver.code + "." + f.goName(), f.result, f.throws}
+			sig = signature{name: receiver.code + "." + f.goName(), result: f.result, throws: f.throws}
 		}
 	}
 	if e.async && (sig.throws || !sig.result.IsZero()) {
@@ -306,13 +311,21 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 	if f != nil && f.owner == "" && len(f.generic) > 0 {
 		args = g.genericArgs(e, f, &sig)
 	} else {
-		if len(e.types) > 0 {
+		if len(e.types) > 0 && e.goInst == nil {
 			fail(e.pos, "not a generic function")
 		}
 		for i, a := range e.args {
 			var p param
 			if f != nil && i < len(f.params) {
 				p = f.params[i]
+			} else if foreign && len(sig.params) > 0 {
+				idx := i
+				if sig.variadic && idx >= len(sig.params) {
+					idx = len(sig.params) - 1
+				}
+				if idx < len(sig.params) {
+					p.typ = sig.params[idx]
+				}
 			}
 			if !foreign && p.mutable != a.mutable {
 				fail(a.pos, "mut argument must match mut parameter")

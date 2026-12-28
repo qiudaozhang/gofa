@@ -21,9 +21,11 @@ import (
 )
 
 type signature struct {
-	name   string
-	result Type
-	throws bool
+	name     string
+	result   Type
+	throws   bool
+	params   []Type
+	variadic bool
 }
 type compiler struct {
 	syms      *packageSymbols

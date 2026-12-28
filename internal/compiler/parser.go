@@ -69,6 +69,7 @@ type statement struct {
 type expr struct {
 	arms          []matchArm
 	types         []Type
+	goInst        *goInstance
 	async         bool
 	raw, deferred bool
 	base, index   *expr

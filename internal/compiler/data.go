@@ -288,7 +288,13 @@ func (g *generator) destructure(s statement) {
 	if !ok || !obj.Exported() {
 		fail(e.pos, "unknown Go function %s", e.atom)
 	}
-	results := obj.Type().(*types.Signature).Results()
+	sig := obj.Type().(*types.Signature)
+	name := e.base.atom + "." + e.atom
+	if e.goInst != nil {
+		sig = e.goInst.sig
+		name += g.renderGoTypeArgs(e.goInst.typeArgs)
+	}
+	results := sig.Results()
 	if results.Len() != len(s.names) {
 		fail(e.pos, "wrong number of bindings")
 	}
@@ -299,7 +305,7 @@ func (g *generator) destructure(s statement) {
 	for _, a := range e.args {
 		args = append(args, g.eval(a).code)
 	}
-	g.line("%s := %s.%s(%s)", strings.Join(s.names, ","), e.base.atom, e.atom, strings.Join(args, ","))
+	g.line("%s := %s(%s)", strings.Join(s.names, ","), name, strings.Join(args, ","))
 	for i, n := range s.names {
 		g.bind(n, g.goType(results.At(i).Type()), s.mutable)
 	}
