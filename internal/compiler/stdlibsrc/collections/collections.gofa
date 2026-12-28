@@ -1,0 +1,13 @@
+package collections
+
+pub fn groupBy<T, K: comparable>(items: List<T>, key: fn(T) -> K) -> Map<K, List<T>> {
+    var groups: Map<K, List<T>> = {}
+    for item in items {
+        let k = key(item)
+        let current = groups[k]
+        var bucket: List<T> = current ?? []
+        bucket.push(item)
+        groups[k] = bucket
+    }
+    return groups
+}

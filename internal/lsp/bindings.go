@@ -42,6 +42,12 @@ func (s *server) bindingRequest(method string, src *source, all map[string]*sour
 		return nil, nil
 	}
 	decl := target.Declaration
+	if all[decl.File] == nil {
+		if editing {
+			return nil, fmt.Errorf("standard library declarations cannot be renamed")
+		}
+		return nil, nil
+	}
 	if method == "textDocument/definition" {
 		loc, err := symbolSpan(all[decl.File], decl.Offset, target.Name)
 		if err != nil {

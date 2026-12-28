@@ -56,7 +56,7 @@ func (r *resolver) prepare(specs []importSpec) error {
 	}
 
 	for _, spec := range specs {
-		if spec.local {
+		if spec.local || spec.stdlib {
 			continue
 		}
 		path, err := strconv.Unquote(spec.path)

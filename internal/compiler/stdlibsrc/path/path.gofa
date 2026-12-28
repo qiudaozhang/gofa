@@ -1,0 +1,13 @@
+package path
+
+import "path/filepath"
+
+pub fn join(first: string, second: string) -> string => filepath.Join(first, second)
+
+pub fn clean(value: string) -> string => filepath.Clean(value)
+
+pub fn base(value: string) -> string => filepath.Base(value)
+
+pub fn dir(value: string) -> string => filepath.Dir(value)
+
+pub fn ext(value: string) -> string => filepath.Ext(value)

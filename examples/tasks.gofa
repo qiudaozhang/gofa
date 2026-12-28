@@ -1,6 +1,5 @@
-import "os"
-import "strconv"
-import "strings"
+import std "text"
+import std "fs"
 
 struct Task {
     title: string
@@ -12,20 +11,20 @@ struct Task {
 }
 
 fn parseLine(raw: string, line: int) -> Task? throws {
-    let text = strings.TrimSpace(raw)
-    if text == "" || strings.HasPrefix(text, "#") {
+    let content = text.trimSpace(raw)
+    if content == "" || text.hasPrefix(content, "#") {
         return nil
     }
 
-    let (head, tail, found) = strings.Cut(text, "|")
-    if !found {
+    let parts = text.cut(content, "|")
+    if !parts.found {
         throw error("第 ${line} 行缺少 |")
     }
 
-    let priority = try strconv.Atoi(strings.TrimSpace(head)) catch err {
+    let priority = try text.parseInt(text.trimSpace(parts.before)) catch err {
         throw wrap(err, "第 ${line} 行优先级无效")
     }
-    let title = strings.TrimSpace(tail)
+    let title = text.trimSpace(parts.after)
     if priority < 1 || priority > 5 || title == "" {
         throw error("第 ${line} 行需要 1 到 5 的优先级和非空标题")
     }
@@ -33,9 +32,9 @@ fn parseLine(raw: string, line: int) -> Task? throws {
 }
 
 fn load(path: string) -> List<Task> throws {
-    let data = try os.ReadFile(path)
+    let data = try fs.readText(path)
     var tasks: List<Task> = []
-    for (i, raw) in strings.Split(string(data), "\n").enumerated() {
+    for (i, raw) in text.splitLines(data).enumerated() {
         if let task = try parseLine(raw, i + 1) {
             tasks.push(task)
         }

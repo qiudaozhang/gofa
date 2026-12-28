@@ -116,15 +116,12 @@ func execute(args []string) error {
 			return err
 		}
 		defer src.Close()
-		code, err = compiler.Compile(input, src)
+		var p *compiler.Project
+		p, err = compiler.CompileStandalone(input, src)
 		if err != nil {
 			return err
 		}
-		p, err := compiler.NewProject(filepath.Dir(input), false)
-		if err != nil {
-			return err
-		}
-		p.Files["main.go"] = code
+		code = p.Files["main.go"]
 		if err = p.Write(tmp); err != nil {
 			return err
 		}

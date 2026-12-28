@@ -1,0 +1,47 @@
+package text
+
+import "strconv"
+import "strings"
+
+pub struct CutResult {
+    pub before: string
+    pub after: string
+    pub found: bool
+}
+
+pub fn trimSpace(value: string) -> string => strings.TrimSpace(value)
+
+pub fn hasPrefix(value: string, prefix: string) -> bool => strings.HasPrefix(value, prefix)
+
+pub fn hasSuffix(value: string, suffix: string) -> bool => strings.HasSuffix(value, suffix)
+
+pub fn contains(value: string, part: string) -> bool => strings.Contains(value, part)
+
+pub fn cut(value: string, separator: string) -> CutResult {
+    let (before, after, found) = strings.Cut(value, separator)
+    return CutResult { before: before, after: after, found: found }
+}
+
+pub fn split(value: string, separator: string) -> List<string> => strings.Split(value, separator)
+
+pub fn splitLines(value: string) -> List<string> {
+    if value == "" {
+        let empty: List<string> = []
+        return empty
+    }
+    let normalized = strings.ReplaceAll(value, "\r\n", "\n")
+    let lines = strings.Split(normalized, "\n")
+    let count = lines.len()
+    if count > 0 && lines[count - 1] == "" {
+        return lines[0..<count - 1]
+    }
+    return lines
+}
+
+pub fn replaceAll(value: string, old: string, replacement: string) -> string => strings.ReplaceAll(value, old, replacement)
+
+pub fn parseInt(value: string) -> int throws {
+    return try strconv.Atoi(value)
+}
+
+pub fn formatInt(value: int) -> string => strconv.Itoa(value)

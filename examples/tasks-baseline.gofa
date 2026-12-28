@@ -1,0 +1,51 @@
+import "os"
+import "strconv"
+import "strings"
+
+struct Task {
+    title: string
+    priority: int
+
+    fn label() -> string {
+        return "[${self.priority}] ${self.title}"
+    }
+}
+
+fn parseLine(raw: string, line: int) -> Task? throws {
+    let text = strings.TrimSpace(raw)
+    if text == "" || strings.HasPrefix(text, "#") {
+        return nil
+    }
+
+    let (head, tail, found) = strings.Cut(text, "|")
+    if !found {
+        throw error("第 ${line} 行缺少 |")
+    }
+
+    let priority = try strconv.Atoi(strings.TrimSpace(head)) catch err {
+        throw wrap(err, "第 ${line} 行优先级无效")
+    }
+    let title = strings.TrimSpace(tail)
+    if priority < 1 || priority > 5 || title == "" {
+        throw error("第 ${line} 行需要 1 到 5 的优先级和非空标题")
+    }
+    return Task { title, priority }
+}
+
+fn load(path: string) -> List<Task> throws {
+    let data = try os.ReadFile(path)
+    var tasks: List<Task> = []
+    for (i, raw) in strings.Split(string(data), "\n").enumerated() {
+        if let task = try parseLine(raw, i + 1) {
+            tasks.push(task)
+        }
+    }
+    return tasks
+}
+
+fn main() throws {
+    let tasks = try load("tasks.txt")
+    for task in tasks.sortedBy(t => -t.priority) {
+        println(task.label())
+    }
+}

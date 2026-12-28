@@ -133,6 +133,9 @@ func (p *Project) Load(rel string) error {
 		return fmt.Errorf("invalid local import %q", rel)
 	}
 	rel = filepath.Clean(rel)
+	if rel == stdlibDir || strings.HasPrefix(rel, stdlibDir+"/") {
+		return fmt.Errorf("reserved internal import %q", rel)
+	}
 	if p.visiting[rel] {
 		return fmt.Errorf("Gofa import cycle at %s", rel)
 	}
@@ -227,6 +230,16 @@ func (p *Project) Load(rel string) error {
 			all.name = unit.name
 		}
 		for _, spec := range unit.imports {
+			if spec.stdlib {
+				if err := p.prepareStdlibSpec(&spec); err != nil {
+					if _, ok := err.(*Diagnostic); ok {
+						return err
+					}
+					return fmt.Errorf("%s: import std %s: %w", file, spec.path, err)
+				}
+				all.imports = append(all.imports, spec)
+				continue
+			}
 			if spec.local {
 				dep, err := strconv.Unquote(spec.path)
 				if err != nil {

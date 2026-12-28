@@ -31,6 +31,7 @@ func (d symbol) location() object { return object{"uri": uriOf(d.path), "range":
 type source struct {
 	text         string
 	goImports    map[string]string
+	stdImports   map[string]string
 	file         string
 	words        []word
 	defs         []symbol
@@ -41,7 +42,7 @@ type source struct {
 var kinds = map[string]int{"fn": 12, "struct": 23, "interface": 11, "enum": 10, "let": 13, "var": 13}
 
 func scan(file, text, root string) *source {
-	src := &source{text: text, goImports: map[string]string{}, file: file, imports: map[string]string{}}
+	src := &source{text: text, goImports: map[string]string{}, stdImports: map[string]string{}, file: file, imports: map[string]string{}}
 	var l scanner.Scanner
 	l.Init(strings.NewReader(text))
 	l.Error = func(*scanner.Scanner, string) {}
@@ -81,6 +82,16 @@ func scan(file, text, root string) *source {
 				}
 				src.imports[alias] = filepath.Join(root, path)
 				src.dependencies = append(src.dependencies, src.imports[alias])
+			}
+		}
+		if w.text == "import" && i+2 < len(src.words) && src.words[i+1].text == "std" {
+			path, _ := strconv.Unquote(src.words[i+2].text)
+			alias := path
+			if i+4 < len(src.words) && src.words[i+3].text == "as" {
+				alias = src.words[i+4].text
+			}
+			if alias != "_" {
+				src.stdImports[alias] = path
 			}
 		}
 		if !w.ident || i == 0 {
@@ -377,6 +388,17 @@ func (s *server) bindingCompletion(file string, src *source, all map[string]*sou
 			sort.Slice(list, func(i, j int) bool { return list[i]["label"].(string) < list[j]["label"].(string) })
 			return list, true
 		}
+		if pkg := src.stdImports[alias]; pkg != "" {
+			for name, detail := range s.checker.StdlibMembers(file, pkg) {
+				kind := 6
+				if strings.HasPrefix(detail, "fn ") {
+					kind = 3
+				}
+				list = append(list, object{"label": name, "detail": detail, "kind": kind})
+			}
+			sort.Slice(list, func(i, j int) bool { return list[i]["label"].(string) < list[j]["label"].(string) })
+			return list, true
+		}
 		dir := src.imports[alias]
 		if dir == "" {
 			return nil, false
@@ -511,7 +533,15 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 		if qualified {
 			alias := src.words[last-1].text
 			dir = src.imports[alias]
-			if path := src.goImports[alias]; path != "" {
+			if pkg := src.stdImports[alias]; pkg != "" {
+				for name, detail := range s.checker.StdlibMembers(file, pkg) {
+					kind := 6
+					if strings.HasPrefix(detail, "fn ") {
+						kind = 3
+					}
+					list = append(list, object{"label": name, "detail": detail, "kind": kind})
+				}
+			} else if path := src.goImports[alias]; path != "" {
 				for name, detail := range s.checker.GoMembers(file, path) {
 					kind := 6
 					if strings.HasPrefix(detail, "func ") {
@@ -548,7 +578,13 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 		return list, nil
 	}
 	if method == "textDocument/hover" && idx > 1 && src.words[idx-1].text == "." {
-		if path := src.goImports[src.words[idx-2].text]; path != "" {
+		alias := src.words[idx-2].text
+		if pkg := src.stdImports[alias]; pkg != "" {
+			if detail := s.checker.StdlibMembers(file, pkg)[src.words[idx].text]; detail != "" {
+				return object{"range": src.words[idx].loc, "contents": object{"kind": "plaintext", "value": detail}}, nil
+			}
+		}
+		if path := src.goImports[alias]; path != "" {
 			if detail := s.checker.GoMembers(file, path)[src.words[idx].text]; detail != "" {
 				return object{"range": src.words[idx].loc, "contents": object{"kind": "plaintext", "value": detail}}, nil
 			}

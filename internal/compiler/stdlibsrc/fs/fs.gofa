@@ -1,0 +1,42 @@
+package fs
+
+import "errors"
+import "io/fs" as gofs
+import "os"
+
+pub fn readText(path: string) -> string throws {
+    let data = try os.ReadFile(path)
+    return string(data)
+}
+
+pub fn writeText(path: string, text: string) -> () throws {
+    try os.WriteFile(path, bytes(text), 0o600)
+}
+
+pub fn readBytes(path: string) -> List<byte> throws {
+    return try os.ReadFile(path)
+}
+
+pub fn writeBytes(path: string, data: List<byte>) -> () throws {
+    try os.WriteFile(path, data, 0o600)
+}
+
+pub fn makeDirAll(path: string) -> () throws {
+    try os.MkdirAll(path, 0o755)
+}
+
+pub fn tempDir(prefix: string) -> string throws {
+    return try os.MkdirTemp("", prefix)
+}
+
+pub fn remove(path: string) -> () throws {
+    try os.Remove(path)
+}
+
+pub fn removeAll(path: string) -> () throws {
+    try os.RemoveAll(path)
+}
+
+pub fn notExist(err: error) -> bool => errors.Is(err, gofs.ErrNotExist)
+
+pub fn permission(err: error) -> bool => errors.Is(err, gofs.ErrPermission)

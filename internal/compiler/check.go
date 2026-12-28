@@ -179,6 +179,37 @@ func (c *Checker) GoMembers(file, path string) map[string]string {
 	return out
 }
 
+// StdlibMembers returns public declarations of an embedded standard library
+// package for editor completion and hover.
+func (c *Checker) StdlibMembers(file, name string) map[string]string {
+	p, err := NewProjectContext(c.ctx, filepath.Dir(file), false)
+	if err != nil {
+		return nil
+	}
+	r := p.imp
+	if c.root == p.Root && c.resolver != nil && c.manifest == projectManifest(p) {
+		r = c.resolver
+	}
+	compiled, err := r.stdPackage(name, stdlibImportPath(name))
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for name, f := range compiled.funcs {
+		out[name] = formatMethod(f, nil)
+	}
+	for name := range compiled.records {
+		out[name] = "struct " + name
+	}
+	for name := range compiled.enums {
+		out[name] = "enum " + name
+	}
+	for _, name := range compiled.interfaces {
+		out[name] = "interface " + name
+	}
+	return out
+}
+
 // GoWatchRoots includes sibling workspace modules even when VS Code opens
 // only one module. Keep the manifest directory watched while it is invalid.
 func GoWatchRoots(ctx context.Context, files []string) []string {

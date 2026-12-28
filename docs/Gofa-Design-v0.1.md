@@ -8,7 +8,7 @@
 
 **阅读路径**　先看 [完整程序](#demo)，再看 [错误与缺值](#failure)、[值与共享](#values)、[Go 边界](#interop)。最后的 [决议清单](#choices) 区分已确定的设计与待验证的细节。
 
-## 1. 实现范围（M1 至 M12，M13 进行中）
+## 1. 实现范围（M1 至 M17）
 
 - **M1 基础与失败路径**：单文件编译、Go 包级函数签名检查、公开返回类型约束、私有返回类型推导、`if`/比较/短路与显式错误处理。以下代码可直接运行：`twice` 的成功结果推导为 `int`，`fmt.Println` 写入失败时传播错误。
 - **M2 数据处理**：结构体、可变参数、可选值、列表与映射、遍历、Go 多值解构、插值和集合 Lambda。[任务清单示例](../examples/tasks.gofa) 与下节保持一致。
@@ -21,8 +21,12 @@
 - **M9 单方法 Go 接口回调适配**：Gofa 顶层函数、函数值与 Lambda 适配任意单方法 Go 接口，支持 `throws` 与 `(T, error)` 映射，详见 [M9 记录](Engineering-M9.md)。
 - **M10 Go 工作区与模块环境**：自动发现活动 `go.work`、传递工作区 `use`/`replace`、支持模块级与工作区级 `vendor`，并让 LSP 清单与构建缓存覆盖工作区/vendor 内容，详见 [M10 记录](Engineering-M10.md)。
 - **M11 编译正确性与文件安全** 通过副作用回归测试验证从左到右的求值顺序，隔离生成文件和生产代码检查，详见 [M11 记录](Engineering-M11.md)。
-- **M13 共享语义信息（进行中）** 已接入函数和局部绑定的语义重命名，普通和泛型顶层调用复用类型检查结果。详见 [M13 记录](Engineering-M13.md)。
+- **M13 共享语义信息** 已接入函数和局部绑定的语义重命名，普通和泛型顶层调用复用类型检查结果。详见 [M13 记录](Engineering-M13.md)。
 - **M12 可靠编辑与语言行为基线** 为语法和协议输入设置资源上限，保护有歧义的重命名，并用 8 个样例对照 M11 行为。详见 [M12 记录](Engineering-M12.md)。
+- **M14 订单错误模型** 选择业务结果枚举加 Go `throws` 边界，订单样例固定四条业务路径、重试幂等和限购分支；详见 [M14 记录](Engineering-M14.md)。
+- **M15 基础类型、值语义与推导** 补齐定宽数值、显式转换与短别名、浮点字面量，锁定 Go 风格浅共享与显式公开签名；详见 [M15 记录](Engineering-M15.md)。
+- **M16 表达式、解构与模式匹配** 支持有值 `if/else`、按字段名结构体解构、`nil`/`Some` 可选模式与穷尽诊断；详见 [M16 记录](Engineering-M16.md)。
+- **M17 标准库最小闭环** 使用保留的 `import std "..."` 前缀，标准库随编译器内嵌发布（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`）；公开 API 与边界见 [标准库预览](Standard-Library.md) 和 [M17 记录](Engineering-M17.md)。
 
 以下 M1 示例可直接运行：
 
@@ -44,12 +48,11 @@ fn main() throws {
 <a id="demo"></a>
 ## 2. 先读一个完整的程序
 
-**任务清单工具**　读入文本，每行格式为“优先级|标题”。跳过空行和注释，拒绝坏数据，按优先级从高到低打印。文件缺失是一次失败，注释行只是没有任务。下面的写法把两者分开。
+**任务清单工具**　读入文本，每行格式为“优先级|标题”。跳过空行和注释，拒绝坏数据，按优先级从高到低打印。文件缺失是一次失败，注释行只是没有任务。下面的写法把两者分开。标准库版本使用 `import std`，直接调用 Go 标准库的对照基线保留在 [tasks-baseline.gofa](../examples/tasks-baseline.gofa)。
 
 ```gofa
-import "os"
-import "strconv"
-import "strings"
+import std "text"
+import std "fs"
 
 struct Task {
     title: string
@@ -61,20 +64,20 @@ struct Task {
 }
 
 fn parseLine(raw: string, line: int) -> Task? throws {
-    let text = strings.TrimSpace(raw)
-    if text == "" || strings.HasPrefix(text, "#") {
+    let content = text.trimSpace(raw)
+    if content == "" || text.hasPrefix(content, "#") {
         return nil
     }
 
-    let (head, tail, found) = strings.Cut(text, "|")
-    if !found {
+    let parts = text.cut(content, "|")
+    if !parts.found {
         throw error("第 ${line} 行缺少 |")
     }
 
-    let priority = try strconv.Atoi(strings.TrimSpace(head)) catch err {
+    let priority = try text.parseInt(text.trimSpace(parts.before)) catch err {
         throw wrap(err, "第 ${line} 行优先级无效")
     }
-    let title = strings.TrimSpace(tail)
+    let title = text.trimSpace(parts.after)
     if priority < 1 || priority > 5 || title == "" {
         throw error("第 ${line} 行需要 1 到 5 的优先级和非空标题")
     }
@@ -82,9 +85,9 @@ fn parseLine(raw: string, line: int) -> Task? throws {
 }
 
 fn load(path: string) -> List<Task> throws {
-    let data = try os.ReadFile(path)
+    let data = try fs.readText(path)
     var tasks: List<Task> = []
-    for (i, raw) in strings.Split(string(data), "\n").enumerated() {
+    for (i, raw) in text.splitLines(data).enumerated() {
         if let task = try parseLine(raw, i + 1) {
             tasks.push(task)
         }
@@ -464,7 +467,7 @@ for (key, count) in counts {
 }
 ```
 
-enumerated() 依次产生从 0 开始的索引和元素，仅用于迭代。区间切片 buf[a..<b] 与原列表共享底层存储。列表基于 0 下标，越界 panic，get(i) 返回可选值。push 修改原列表。map、filter 和 sortedBy 返回新列表。sortedBy 稳定排序，键对每个元素计算一次。take(n) 取前 n 项，负数拒绝，超过长度取全部，结果为浅拷贝。Map 无迭代顺序保证。空字面量需要上下文推断。
+enumerated() 依次产生从 0 开始的索引和元素，仅用于迭代。区间切片 buf[a..<b] 与原列表共享底层存储。列表基于 0 下标，越界 panic，get(i) 返回可选值。push 修改原列表。map、filter 和 sortedBy 返回新列表。sortedBy 稳定排序，键对每个元素计算一次。take(n) 取前 n 项，负数拒绝，超过长度取全部，结果为浅拷贝。Map 无迭代顺序保证。空字面量需要上下文推断。按回调分组使用 `std/collections.groupBy`，每项调用键回调一次，返回浅共享元素的新 Map 与新桶列表。
 
 Map 下标读取返回 V?。当 V 自身可选时，要求用 getEntry(k) 解构为 (V, bool)，避免把“存在且为空”和“键不存在”合并。写入 nil 对可选值表示存储空值，删除用 remove。
 

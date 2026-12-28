@@ -241,3 +241,30 @@ func TestGoCompletionOnIncompleteBuffer(t *testing.T) {
 		t.Fatalf("%v %v", err, result)
 	}
 }
+
+func TestStdCompletionOnIncompleteBuffer(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo.local/stdcomplete\n\ngo 1.23\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "main.gofa")
+	code := "import std \"text\" as txt\nfn main() {\n    println(txt.trimSpace(\" x \"))\n    txt.\n}\n"
+	if err := os.WriteFile(file, []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := server{docs: map[string]document{file: {URI: uriOf(file), Text: code, Version: 1}}}
+	result, err := s.symbolRequest("textDocument/completion", file, params{Position: position{3, 8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprint(result)
+	for _, want := range []string{"trimSpace", "splitLines", "CutResult", "fn trimSpace(value: string) -> string", "struct CutResult"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("std completion missing %q: %s", want, got)
+		}
+	}
+	hover, err := s.symbolRequest("textDocument/hover", file, params{Position: position{2, 18}})
+	if err != nil || !strings.Contains(fmt.Sprint(hover), "fn trimSpace(value: string) -> string") {
+		t.Fatalf("std hover: %v %v", err, hover)
+	}
+}

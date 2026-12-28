@@ -1,0 +1,24 @@
+package io
+
+import "io" as goio
+import "os"
+
+pub fn copyFile(srcPath: string, dstPath: string) -> i64 throws {
+    let src = try os.Open(srcPath) ?? throw error("open returned no source handle")
+    defer try src.Close() catch err {}
+    let dst = try os.Create(dstPath) ?? throw error("create returned no destination handle")
+    defer try dst.Close() catch err {}
+    return try goio.Copy(dst, src)
+}
+
+pub fn readStdin() -> List<byte> throws {
+    return try goio.ReadAll(os.Stdin)
+}
+
+pub fn writeStdout(text: string) -> () throws {
+    discard try goio.WriteString(os.Stdout, text)
+}
+
+pub fn writeStderr(text: string) -> () throws {
+    discard try goio.WriteString(os.Stderr, text)
+}

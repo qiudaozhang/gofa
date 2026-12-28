@@ -182,6 +182,20 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		if err != nil {
 			return nil, err
 		}
+		var stdLib *compiledPackage
+		if spec.stdlib {
+			r, ok := c.imp.(*resolver)
+			if !ok {
+				return nil, fmt.Errorf("standard library import requires compiler resolver")
+			}
+			stdName := path
+			stdLib, err = compileStdlibSpec(r, &spec)
+			if err != nil {
+				return nil, &Diagnostic{Pos: spec.pathPos, Code: "E0102", Message: fmt.Sprintf("%s", err)}
+			}
+			path = stdlibImportPath(stdName)
+			quoted = strconv.Quote(path)
+		}
 		if spec.alias == "_" {
 			if !blank[path] {
 				fmt.Fprintln(&src, "import _", quoted)
@@ -209,13 +223,11 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		}
 		c.packages[alias] = pkg
 		c.aliases[pkg.Path()] = alias
-		c.local[alias] = spec.local
-		if spec.local {
-			exports := imp.exported(path)
-			if exports == nil {
-				return nil, fmt.Errorf("%s: import %s: local package was not compiled", file, path)
-			}
+		c.local[alias] = spec.local || stdLib != nil
+		if exports := imp.exported(path); exports != nil {
 			c.syms.bindLocalImport(alias, exports)
+		} else if spec.local || stdLib != nil {
+			return nil, fmt.Errorf("%s: import %s: local package was not compiled", file, path)
 		}
 		if spec.alias == "" {
 			fmt.Fprintln(&src, "import", quoted)

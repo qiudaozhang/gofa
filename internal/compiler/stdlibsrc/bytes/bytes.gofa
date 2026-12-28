@@ -1,0 +1,14 @@
+package bytes
+
+import "bytes" as gobytes
+import "unicode/utf8"
+
+pub fn fromString(value: string) -> List<byte> => bytes(value)
+
+pub fn toString(data: List<byte>) -> string => string(data)
+
+pub fn isValidUtf8(data: List<byte>) -> bool => utf8.Valid(data)
+
+pub fn isValidUtf8Text(value: string) -> bool => utf8.ValidString(value)
+
+pub fn indexByte(data: List<byte>, target: byte) -> int => gobytes.IndexByte(data, target)

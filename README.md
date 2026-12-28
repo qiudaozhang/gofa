@@ -2,7 +2,7 @@
 
 Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清晰 Go 互操作**的实验性静态语言。Gofa 源码经过独立解析、语义检查、lowering/IR 与 Go 后端渲染后生成可读的 Go 代码，由 Go 工具链构建、测试和运行。
 
-当前实现覆盖 M1 至 M14：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境，以及业务结果枚举驱动的订单示例。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
+当前实现覆盖 M1 至 M17：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库最小闭环。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
 
 开发计划见 [Gofa 发展路线图](docs/Roadmap.md)。其中列出 M11 之后的开发顺序、待选设计和 1.0 验收条件。
 
@@ -85,7 +85,7 @@ fn main() throws {
 |---|---|
 | [hello.gofa](examples/hello.gofa) | 入口、错误传播、显式 discard |
 | [port.gofa](examples/port.gofa) | 公开签名、错误恢复、`wrap` |
-| [tasks.gofa](examples/tasks.gofa) | 结构体、可选值、列表、排序、文件错误 |
+| [tasks.gofa](examples/tasks.gofa) | 使用 `std/text` 与 `std/fs` 的任务清单（[tasks-baseline.gofa](examples/tasks-baseline.gofa) 为直接调用 Go 的回归基线） |
 | [expressions](examples/expressions/main.gofa) | 泛型、接口约束、枚举与 `match`、方法 |
 | [pipeline](examples/pipeline/main.gofa) | 通道、`go`、`select`、取消与等待 |
 | [api](examples/api) | 本地多包、HTTP 服务、接口与测试 |
@@ -98,7 +98,8 @@ fn main() throws {
 - 控制流：有值 `if/else` 表达式、`if let`、`for`/`for mut`、区间、`match`（含 `nil`/`Some` 可选模式）穷尽检查、`return`、`defer`、`go`、`select`；
 - 错误与缺值：`throws`、`try`、`catch`、`throw`、`wrap`、`raw`、`nil`、`?.`、`??`；
 - 函数与闭包：泛型函数/结构体/接口约束、Lambda、闭包、`mut` 参数、顶层函数值；
-- 模块与测试：`go.mod` 根目录、`import gofa "相对包"`、`_test.gofa`、`test`/`assert`。
+- 模块与测试：`go.mod` 根目录、`import gofa "相对包"`、`import std "<包名>"`、`_test.gofa`、`test`/`assert`。
+- 标准库：`std/text`（裁剪、切分、分行、替换、解析/格式化整数）、`std/bytes`（字节转换、UTF-8 校验、字节查找）、`std/collections`（`groupBy`；集合方法与排序继续由语言内建提供）、`std/io`（文件流式复制、标准输入输出）、`std/fs`（文件读写、目录、临时目录、错误分类）、`std/path`（路径拼接/分解）、`std/errors`（错误链判断与文本）。标准库内嵌在编译器中，命名与版本决议及公开 API 契约见 [标准库预览](docs/Standard-Library.md)。
 
 ## 架构
 
@@ -194,11 +195,27 @@ go build -o bin/gofa ./cmd/gofa
 
 排查构建差异时可用 `--no-cache` 跳过 Gofa 二进制缓存的读写。Go 自身的构建缓存仍然生效。具体行为及边界见 [M11 工程记录](docs/Engineering-M11.md)。
 
-任务清单示例：
+任务清单示例（标准库版本；原 Go 直接调用版保留为 `examples/tasks-baseline.gofa`）：
 
 ```sh
 (cd examples && ../bin/gofa run tasks.gofa)
 ```
+
+标准库预览：
+
+```gofa
+import std "text"
+import std "fs"
+
+fn main() throws {
+    let content = try fs.readText("tasks.txt")
+    for line in text.splitLines(content) {
+        println(text.trimSpace(line))
+    }
+}
+```
+
+`std` 是保留导入前缀，标准包由编译器内嵌 Gofa 源码随编译器发布，不经过 `go.mod` 下载，因此离线构建结果确定。当前提供 `std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path` 与 `std/errors`；每个公开 API 的签名、失败语义、复制/共享规则和 Go 对应关系见 [标准库预览](docs/Standard-Library.md)，命名空间与版本决议见 [M17 记录](docs/Engineering-M17.md)。
 
 API 与工单服务示例：
 
@@ -223,7 +240,7 @@ cd examples/issueboard
 - **Go 泛型**：支持 Go 泛型函数/类型的显式类型实参、实参推导和返回值使用；本地 Gofa 类型、泛型实例和可选类型可作为 Go 泛型类型实参。
 - **接口与回调**：本地结构体方法可实现 Go 接口约束；函数值/Lambda 可适配单方法 Go 接口；`http.HandlerFunc` 路径保留空值保护。
 - **raw 与解构**：可保留 Go 多返回值中的有效数据与末位 `error`，并进行元组解构；结构体支持按字段名解构、别名和 `_` 忽略（`let { x, y: vertical } = point`）。
-- **LSP**：诊断、类型补全、hover、定义/引用/符号导航、顶层函数与局部绑定重命名、格式化；支持 UTF-16 坐标和未保存 overlay。
+- **LSP**：诊断、类型补全（含标准库导入成员与签名详情）、hover、定义/引用/符号导航、顶层函数与局部绑定重命名、格式化；支持 UTF-16 坐标和未保存 overlay。
 - **VS Code 扩展**：语法高亮、代码片段、保存诊断、格式化及 LSP 客户端，详见 [编辑器说明](editors/vscode/README.md)。
 
 ## 文档导航
@@ -244,11 +261,13 @@ cd examples/issueboard
   - [M14 用业务程序决定类型和错误模型](docs/Engineering-M14.md)
   - [M15 基础类型、值语义与推导](docs/Engineering-M15.md)
   - [M16 表达式、解构与模式匹配](docs/Engineering-M16.md)
+  - [M17 标准库最小闭环](docs/Engineering-M17.md)
+  - [标准库预览](docs/Standard-Library.md)
 - [VS Code 扩展](editors/vscode/README.md)
 
 ## 实现状态与当前边界
 
-已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、失败诊断缓存、构建二进制缓存、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、VS Code 扩展及 Go 泛型/单方法接口互操作。
+已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、失败诊断缓存、构建二进制缓存、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、VS Code 扩展、Go 泛型/单方法接口互操作，以及随编译器发布的内嵌标准库最小闭环（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`）。
 
 仍未完成或需要谨慎使用：
 
@@ -258,6 +277,7 @@ cd examples/issueboard
 - 多方法 Go 接口由单个函数/Lambda 自动适配、可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导；
 - 函数级增量分析、`gofa test` 结果缓存、DAP 调试适配器；
 - 跨独立 Go 模块导入 Gofa 包（`import gofa` 仍按当前模块根解析）、任意 CGO 交叉编译环境，以及 workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 布局；
+- 标准库按包锁定版本或独立升级、嵌套标准包、标准库声明的源码定义跳转与重命名，以及时间/环境变量/进程参数/JSON/可取消 I/O（计划在 M18 加入）；标准库流接口当前以文件路径和标准流为主，尚未公开通用 Go `io.Reader`/`io.Writer` 适配；
 - 语言设计草案中尚未落地的新语法提案；
 - 可选类型跨 Go 边界以 `__gofaOption[T]` 具名包装传递，第三方 Go 库无法直接理解其语义；
 - 独立类型与控制流阶段可收集多个诊断，但语法阶段和部分生成阶段仍报告首个错误。

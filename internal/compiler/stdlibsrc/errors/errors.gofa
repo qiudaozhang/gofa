@@ -1,0 +1,8 @@
+package errors
+
+import "errors" as goerrors
+import "fmt" as gofmt
+
+pub fn is(err: error, target: error) -> bool => goerrors.Is(err, target)
+
+pub fn message(err: error) -> string => gofmt.Sprint(err)

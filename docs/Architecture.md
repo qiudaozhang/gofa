@@ -63,6 +63,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | 路径 | 职责 |
 |---|---|
 | `internal/compiler/project.go` | 查找最近 `go.mod`、目录/文件扫描、`.gofa` 解析、本地包递归加载与循环检测、测试源生成、包级缓存与失败缓存 |
+| `internal/compiler/stdlib.go`、`stdlibsrc/` | 内嵌标准库源码（`go:embed`）、`std` 导入加载/缓存、`__gofa_std/<name>` 生成路径改写与单文件 `CompileStandalone` 项目组装 |
 | `internal/compiler/environment.go` | 活动 `go.work` 发现与解析缓存、模块成员校验、workspace/模块 vendor 检测、临时 `go.work`/相对 replace 镜像与 vendor 链接 |
 | `internal/compiler/modules.go` | `resolver`、`go list -mod=readonly`/`-mod=vendor -deps -export` 批量加载 Go 导出、统一 `GOWORK`/模块模式、`go/importer` 包身份、临时 `go.mod`/`go.sum` 与相对 `replace` 写入 |
 
@@ -74,7 +75,8 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 - `go list`、临时模块构建与测试显式使用 `-mod=readonly`（或 `-mod=vendor`）和对应的 `GOWORK`，不受外部 `GOFLAGS=-mod=mod` 干扰；
 - 临时模块在工作区模式生成 `go.work`（当前模块为 `.`，其他 `use` 模块使用绝对路径，保留 `replace`），在 vendor 模式链接或复制原始 vendor，并保持 `go.mod` 与 `vendor/modules.txt` 的 replace 路径一致；
 - `Project.Write` 要求空的私有目录，先写生成源码再建立依赖链接。路径冲突直接失败。测试模式先用独立的本地包表检查生产依赖图，再加入测试文件。详见 [M11](Engineering-M11.md)。
-- `import gofa` 仍以当前模块根为边界，不跨工作区模块搜索 Gofa 包。
+- `import gofa` 仍以当前模块根为边界，不跨工作区模块搜索 Gofa 包；
+- `import std "<name>"` 在 resolver 中编译内嵌标准包并注册为本地 Gofa 包，生成模块写入保留目录 `__gofa_std/<name>`；用户本地导入禁止占用 `__gofa_std`，标准包与普通 Go 导入、本地 `std/...` 包互不冲突。单文件命令通过 `CompileStandalone` 把标准包源码与其根 `main.go` 一并写入生成模块。
 
 包模型：
 
@@ -133,6 +135,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 lowering 负责的语义展开：
 
 - 可选值统一使用 `__gofaOption[T]{item, ok}`；`??` 右侧惰性求值；`?.` 只在有效时拆包；
+- 标准库源码本身也是 Gofa 包，随用户项目一起经过检查、lowering、IR 与 Go 最终校验；没有独立的运行时或第二套标准库类型规则；
 - `try` 展开为显式错误检查、零值构造和返回/传播；`catch` 使用显式恢复块而不依赖异常；
 - `&&`/`||` 保留短路，条件中的 `try` 留在条件内；
 - 列表/Map 的 `for`、`for mut`、`enumerated`、区间循环与 `match` 展开为显式 IR 控制流；

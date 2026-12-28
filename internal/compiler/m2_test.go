@@ -36,6 +36,26 @@ func compileBinary(t *testing.T, src string) string {
 	return bin
 }
 
+func compileStandaloneBinary(t *testing.T, src string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "main.gofa")
+	p, err := CompileStandalone(file, strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err = p.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "app")
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return bin
+}
+
 // Compile exactly the text from section 2. Neither a hand-edited example
 // nor a hand-written translation to Go can stand in for the acceptance test.
 func TestTaskList(t *testing.T) {
@@ -63,7 +83,7 @@ func TestTaskList(t *testing.T) {
 			t.Fatalf("%s differs from section 2", name)
 		}
 	}
-	bin := compileBinary(t, src)
+	bin := compileStandaloneBinary(t, src)
 	cases := []struct{ name, input, output, problem, cause string }{
 		{"document", input, want, "", ""},
 		{"empty", "", "", "", ""},
@@ -167,7 +187,7 @@ func TestM2Diagnostics(t *testing.T) {
 }
 
 func TestTaskGoSnapshot(t *testing.T) {
-	src := readFixture(t, "../../examples/tasks.gofa")
+	src := readFixture(t, "../../examples/tasks-baseline.gofa")
 	got, err := Compile("tasks.gofa", strings.NewReader(src))
 	if err != nil {
 		t.Fatal(err)

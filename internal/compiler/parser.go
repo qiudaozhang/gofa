@@ -11,7 +11,9 @@ import (
 type importSpec struct {
 	path, alias string
 	aliasPos    scanner.Position
+	pathPos     scanner.Position
 	local       bool
+	stdlib      bool
 }
 type program struct {
 	enums            []*enumeration
@@ -209,10 +211,14 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 	}
 	for p.take("import") {
 		local := p.take("gofa")
-		if p.tok != scanner.String {
-			fail(p.pos, "expected quoted Go import path")
+		stdlib := false
+		if !local {
+			stdlib = p.take("std")
 		}
-		spec := importSpec{path: p.word, local: local}
+		if p.tok != scanner.String {
+			fail(p.pos, "expected quoted import path")
+		}
+		spec := importSpec{path: p.word, pathPos: p.pos, local: local, stdlib: stdlib}
 		p.next()
 		if p.take("as") {
 			spec.aliasPos = p.pos
