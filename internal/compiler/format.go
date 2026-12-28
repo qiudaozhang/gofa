@@ -66,7 +66,7 @@ func FormatPath(input string, recursive, check bool) error {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || !strings.HasSuffix(path, ".gora") {
+		if !d.Type().IsRegular() || !strings.HasSuffix(path, ".gofa") {
 			return nil
 		}
 		src, err := os.ReadFile(path)

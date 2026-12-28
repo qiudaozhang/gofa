@@ -123,7 +123,7 @@ fn main() {}`,
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Compile("check.gora", strings.NewReader(tc.src))
+			_, err := Compile("check.gofa", strings.NewReader(tc.src))
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -159,7 +159,7 @@ struct Box<T: Named> { value: T }
 struct Pair<T: comparable> { first: T second: T }
 fn use(b: Box<int>, p: Pair<List<int>>) {}
 fn main() {}`
-	_, err := Compile("check.gora", strings.NewReader(src))
+	_, err := Compile("check.gofa", strings.NewReader(src))
 	if err == nil {
 		t.Fatal("expected constraint diagnostics")
 	}
@@ -204,7 +204,7 @@ fn main() {}`,
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Compile("check.gora", strings.NewReader(tc.src))
+			_, err := Compile("check.gofa", strings.NewReader(tc.src))
 			if err == nil || !strings.Contains(err.Error(), "nested optional") {
 				t.Fatalf("got %v, want nested optional diagnostic", err)
 			}
@@ -221,7 +221,7 @@ func TestNestedOptionalContainersAreValid(t *testing.T) {
 	src := `struct Box<T> { value: T }
 fn use(b: Box<List<int?>>, c: List<int?>?) {}
 fn main() {}`
-	if _, err := Compile("check.gora", strings.NewReader(src)); err != nil {
+	if _, err := Compile("check.gofa", strings.NewReader(src)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -268,7 +268,7 @@ fn main() {
 func TestCrossPackageGenericConstraints(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/genericcheck\n\ngo 1.23\n")
-	put(t, filepath.Join(root, "model/model.gora"), `package model
+	put(t, filepath.Join(root, "model/model.gofa"), `package model
 pub interface Named {
     fn name() -> string
 }
@@ -288,7 +288,7 @@ pub struct User {
 pub fn newUser(name: string, age: int) -> User => User { title: name, years: age }
 pub fn label<T: Named>(x: T) -> string => x.name()
 `)
-	put(t, filepath.Join(root, "main.gora"), `import gora "model" as m
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "model" as m
 fn valid<T: m.Person>(b: m.Box<T>) -> string => m.label<T>(b.value)
 fn main() {
     let u = m.newUser("Ada", 36)
@@ -304,7 +304,7 @@ func Example() {
  // Ada
 }
 `})
-	put(t, filepath.Join(root, "main.gora"), `import gora "model" as m
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "model" as m
 fn invalid<T>(b: m.Box<T>) {}
 fn main() {}
 `)
@@ -317,7 +317,7 @@ fn main() {}
 		t.Fatalf("got %v, want imported constraint diagnostic", err)
 	}
 	for _, d := range Diagnostics(err) {
-		if d.Code != "E0103" || !strings.Contains(d.File, "main.gora") {
+		if d.Code != "E0103" || !strings.Contains(d.File, "main.gofa") {
 			t.Fatalf("unexpected diagnostic: %+v", d)
 		}
 	}

@@ -13,7 +13,7 @@ func TestTypeSubstituteIsStructural(t *testing.T) {
 	}{
 		{"T", "int"},
 		{"List<T>", "[]int"},
-		{"Map<string, T?>", "map[string]__goraOption[int]"},
+		{"Map<string, T?>", "map[string]__gofaOption[int]"},
 		{"T.Stringer", "T.Stringer"},
 		{"Token", "Token"},
 		{"Box<T>", "Box[int]"},
@@ -69,12 +69,12 @@ fn main() {
 func TestCrossPackageStructFieldTypeIsQualified(t *testing.T) {
 	root := t.TempDir()
 	put(t, root+"/go.mod", "module example.org/nested\n\ngo 1.23\n")
-	put(t, root+"/model/model.gora", `package model
+	put(t, root+"/model/model.gofa", `package model
 pub struct Item { pub name: string }
 pub struct Container { pub item: Item }
 pub fn make(name: string) -> Container => Container { item: Item { name: name } }
 `)
-	put(t, root+"/main.gora", `import gora "model"
+	put(t, root+"/main.gofa", `import gofa "model"
 fn main() {
     let c = model.make("nested")
     println(c.item.name)
@@ -90,10 +90,10 @@ func Example() {
 `})
 }
 
-// parseTestType parses a single type through the regular Gora type parser.
+// parseTestType parses a single type through the regular Gofa type parser.
 func parseTestType(t *testing.T, text string) Type {
 	t.Helper()
-	prog, err := parseUnit("type.gora", strings.NewReader("fn f(x: "+text+") {}"))
+	prog, err := parseUnit("type.gofa", strings.NewReader("fn f(x: "+text+") {}"))
 	if err != nil {
 		t.Fatalf("parse %s: %v", text, err)
 	}

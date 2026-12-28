@@ -32,8 +32,8 @@ func (c *compiler) emitData(src *strings.Builder, prog program) {
 		}
 		fmt.Fprintln(src, "}")
 	}
-	if c.helpers["option"] || strings.Contains(src.String(), "__goraOption[") || hasOptional(c.generated) {
-		src.WriteString("type __goraOption[T any] struct{item T; ok bool}\n")
+	if c.helpers["option"] || strings.Contains(src.String(), "__gofaOption[") || hasOptional(c.generated) {
+		src.WriteString("type __gofaOption[T any] struct{item T; ok bool}\n")
 	}
 	for _, h := range helpers {
 		if c.helpers[h.name] {
@@ -43,7 +43,7 @@ func (c *compiler) emitData(src *strings.Builder, prog program) {
 }
 func hasOptional(src map[string]string) bool {
 	for _, s := range src {
-		if strings.Contains(s, "__goraOption[") {
+		if strings.Contains(s, "__gofaOption[") {
 			return true
 		}
 	}
@@ -254,10 +254,10 @@ func (g *generator) interpolate(e *expr) value {
 		}
 		x.pos = e.pos
 		v := g.eval(x)
-		args = append(args, "__goraFmt.Sprint("+v.code+")")
+		args = append(args, "__gofaFmt.Sprint("+v.code+")")
 		text = tail
 	}
-	g.imports["fmt"] = "__goraFmt"
+	g.imports["fmt"] = "__gofaFmt"
 	return value{"(" + strings.Join(args, " + ") + ")", typeBasic("string")}
 }
 func (g *generator) isPackage(e *expr) bool {

@@ -16,7 +16,7 @@ function connect(exe, publish, output) {
     };
     child.on('error', close);
     child.stdin.on('error', close);
-    child.on('exit', code => close(new Error('gora lsp exited: ' + code)));
+    child.on('exit', code => close(new Error('gofa lsp exited: ' + code)));
     child.stderr.on('data', data => output.append(data.toString()));
     child.stdout.on('data', data => {
         buffer = Buffer.concat([buffer, data]);
@@ -44,7 +44,7 @@ function connect(exe, publish, output) {
     }
     function request(method,params) {
         return new Promise((resolve,reject) => {
-            if (closed) return reject(new Error('Gora server unavailable'));
+            if (closed) return reject(new Error('Gofa server unavailable'));
             const id = ++next;
             pending.set(id,{resolve,reject});
             send(method,params,id);
@@ -62,20 +62,20 @@ function connect(exe, publish, output) {
 const range = r => new vscode.Range(r.start.line,r.start.character,r.end.line,r.end.character);
 const location = l => new vscode.Location(vscode.Uri.parse(l.uri),range(l.range));
 const document = d => ({uri:d.uri.toString(), version:d.version});
-const selector = {language:'gora',scheme:'file'};
-const accepts = d => d.languageId === 'gora' && d.uri.scheme === 'file';
+const selector = {language:'gofa',scheme:'file'};
+const accepts = d => d.languageId === 'gofa' && d.uri.scheme === 'file';
 
 async function start(context) {
-    const exe = vscode.workspace.getConfiguration('gora').get('compilerPath');
-    if (exe !== 'gora' && !path.isAbsolute(exe)) throw new Error('Use an absolute gora.compilerPath or gora on PATH');
-    const diagnostics = vscode.languages.createDiagnosticCollection('gora');
-    const output = vscode.window.createOutputChannel('Gora');
+    const exe = vscode.workspace.getConfiguration('gofa').get('compilerPath');
+    if (exe !== 'gofa' && !path.isAbsolute(exe)) throw new Error('Use an absolute gofa.compilerPath or gofa on PATH');
+    const diagnostics = vscode.languages.createDiagnosticCollection('gofa');
+    const output = vscode.window.createOutputChannel('Gofa');
     const client = connect(exe, ({uri,version,diagnostics:items}) => {
         const doc = vscode.workspace.textDocuments.find(d => d.uri.toString() === uri);
         if (!doc || doc.version !== version) return;
         diagnostics.set(doc.uri,items.map(item => {
             const d = new vscode.Diagnostic(range(item.range),item.message,vscode.DiagnosticSeverity.Error);
-            d.source = 'gora'; d.code = item.code;
+            d.source = 'gofa'; d.code = item.code;
             return d;
         }));
     },output);
@@ -84,7 +84,7 @@ async function start(context) {
     client.send('initialized',{});
     const timers = new Map();
     function open(d) {
-        if (accepts(d)) client.send('textDocument/didOpen',{textDocument:{...document(d),languageId:'gora',text:d.getText()}});
+        if (accepts(d)) client.send('textDocument/didOpen',{textDocument:{...document(d),languageId:'gofa',text:d.getText()}});
     }
     function flush(d) {
         if (!timers.has(d)) return;
@@ -108,7 +108,7 @@ async function start(context) {
         w.onDidSaveTextDocument(d => {
             if (!accepts(d)) return;
             flush(d);
-            if (w.getConfiguration('gora',d.uri).get('checkOnSave')) client.send('textDocument/didSave',{textDocument:document(d)});
+            if (w.getConfiguration('gofa',d.uri).get('checkOnSave')) client.send('textDocument/didSave',{textDocument:document(d)});
         }),
         w.onDidCloseTextDocument(d => {
             if (!accepts(d)) return;
@@ -127,7 +127,7 @@ async function start(context) {
         }}),
         l.registerHoverProvider(selector,{async provideHover(d,p){
             const h=await call('hover',d,p);
-            if (h) return new vscode.Hover(new vscode.MarkdownString().appendCodeblock(h.contents.value,'gora'),range(h.range));
+            if (h) return new vscode.Hover(new vscode.MarkdownString().appendCodeblock(h.contents.value,'gofa'),range(h.range));
         }}),
         l.registerReferenceProvider(selector,{async provideReferences(d,p,ctx){
             return (await call('references',d,p,{context:ctx})||[]).map(location);
@@ -158,7 +158,7 @@ async function start(context) {
     );
 }
 function activate(context) {
-    const run = () => start(context).catch(e=>vscode.window.showErrorMessage('Gora: '+e.message));
+    const run = () => start(context).catch(e=>vscode.window.showErrorMessage('Gofa: '+e.message));
     if (vscode.workspace.isTrusted) return run();
     context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(run));
 }

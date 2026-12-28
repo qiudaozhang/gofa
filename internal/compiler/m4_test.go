@@ -11,11 +11,11 @@ import (
 )
 
 func TestM4Examples(t *testing.T) {
-	doc := readFixture(t, "../../docs/Gora-Design-v0.1.md")
+	doc := readFixture(t, "../../docs/Gofa-Design-v0.1.md")
 	_, section, _ := strings.Cut(doc, "## 12. ")
 	section, _, _ = strings.Cut(section, "## 13.")
-	source := readFixture(t, "../../examples/pipeline/main.gora")
-	for _, part := range strings.Split(section, "```gora\n")[1:] {
+	source := readFixture(t, "../../examples/pipeline/main.gofa")
+	for _, part := range strings.Split(section, "```gofa\n")[1:] {
 		code, _, _ := strings.Cut(part, "```")
 		if !strings.Contains(source, code) {
 			t.Fatal("section 12 changed")
@@ -40,7 +40,7 @@ func TestM4Examples(t *testing.T) {
 	}
 }
 func TestM4Diagnostics(t *testing.T) {
-	original := readFixture(t, "../../examples/expressions/main.gora")
+	original := readFixture(t, "../../examples/expressions/main.gofa")
 	for _, tc := range []struct{ src, want string }{
 		{strings.Replace(original, "    ListAll\n", "    ListAll\n    Archive\n", 1), "missing Command.Archive"},
 		{strings.Replace(original, "Command.Done(id) =>", "Command.Done(id) if id > 0 =>", 1), "missing Command.Done"},
@@ -54,8 +54,8 @@ func TestM4Diagnostics(t *testing.T) {
 		{"fn f() => 1 fn main(){go f()}", "go requires"},
 		{"fn main(){select {default => {} default => {}}}", "duplicate default"},
 	} {
-		_, err := Compile("check.gora", strings.NewReader(tc.src))
-		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "check.gora:") {
+		_, err := Compile("check.gofa", strings.NewReader(tc.src))
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "check.gofa:") {
 			t.Errorf("want %s, got %v", tc.want, err)
 		}
 	}
@@ -90,7 +90,7 @@ func TestM4Snapshots(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(want) != string(p.Files[p.Target+"/gora.go"]) {
+		if string(want) != string(p.Files[p.Target+"/gofa.go"]) {
 			t.Errorf("review generated Go snapshot for %s", name)
 		}
 	}

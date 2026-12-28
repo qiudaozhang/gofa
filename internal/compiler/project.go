@@ -53,7 +53,7 @@ func NewProject(dir string, tests bool) (*Project, error) {
 		return nil, err
 	}
 	root := abs
-	module := "gora.local/app"
+	module := "gofa.local/app"
 	for {
 		b, err := os.ReadFile(filepath.Join(root, "go.mod"))
 		if err == nil {
@@ -94,7 +94,7 @@ func (p *Project) Load(rel string) error {
 	}
 	rel = filepath.Clean(rel)
 	if p.visiting[rel] {
-		return fmt.Errorf("Gora import cycle at %s", rel)
+		return fmt.Errorf("Gofa import cycle at %s", rel)
 	}
 	if _, ok := p.main[rel]; ok {
 		return nil
@@ -110,10 +110,10 @@ func (p *Project) Load(rel string) error {
 	files := 0
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".gora") {
+		if entry.IsDir() || !strings.HasSuffix(name, ".gofa") {
 			continue
 		}
-		test := strings.HasSuffix(name, "_test.gora")
+		test := strings.HasSuffix(name, "_test.gofa")
 		if test && !p.tests {
 			continue
 		}
@@ -168,7 +168,7 @@ func (p *Project) Load(rel string) error {
 		}
 		for _, f := range unit.funcs {
 			if f.test != "" && !test {
-				return fmt.Errorf("%s: tests belong in _test.gora files", file)
+				return fmt.Errorf("%s: tests belong in _test.gofa files", file)
 			}
 			all.funcs = append(all.funcs, f)
 		}
@@ -176,7 +176,7 @@ func (p *Project) Load(rel string) error {
 		all.records = append(all.records, unit.records...)
 	}
 	if files == 0 {
-		return fmt.Errorf("%s: no Gora files", dir)
+		return fmt.Errorf("%s: no Gofa files", dir)
 	}
 	if all.hasMain() && all.name != "" && all.name != "main" {
 		return fmt.Errorf("%s: main in a library package", dir)
@@ -200,7 +200,7 @@ func (p *Project) Load(rel string) error {
 	if probe != nil {
 		return nil
 	}
-	p.Files[filepath.Join(rel, "gora.go")] = compiled.source
+	p.Files[filepath.Join(rel, "gofa.go")] = compiled.source
 	p.imp.register(compiled)
 	p.main[rel] = all.hasMain()
 	var tests strings.Builder
@@ -211,7 +211,7 @@ func (p *Project) Load(rel string) error {
 		fmt.Fprintf(&tests, "t.Run(%s,func(t *testing.T){ if err:=%s();err!=nil{t.Fatal(err)} })\n", f.test, f.name)
 	}
 	if tests.Len() > 0 {
-		p.Files[filepath.Join(rel, "gora_test.go")] = []byte("package " + all.name + "\nimport \"testing\"\nimport \"os\"\nfunc TestGora(t *testing.T){\nif err:=os.Chdir(" + strconv.Quote(dir) + ");err!=nil{t.Fatal(err)}\n" + tests.String() + "}\n")
+		p.Files[filepath.Join(rel, "gofa_test.go")] = []byte("package " + all.name + "\nimport \"testing\"\nimport \"os\"\nfunc TestGofa(t *testing.T){\nif err:=os.Chdir(" + strconv.Quote(dir) + ");err!=nil{t.Fatal(err)}\n" + tests.String() + "}\n")
 	}
 	return nil
 }
@@ -240,10 +240,10 @@ func IndependentCommands(dir string) ([]string, error) {
 	}
 	var files []string
 	for _, d := range entries {
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".gora") {
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".gofa") {
 			continue
 		}
-		if strings.HasSuffix(d.Name(), "_test.gora") {
+		if strings.HasSuffix(d.Name(), "_test.gofa") {
 			return nil, nil
 		}
 		files = append(files, filepath.Join(dir, d.Name()))

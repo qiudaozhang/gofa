@@ -23,21 +23,21 @@ jobs:
           go-version: ${{ matrix.go }}
           cache: true
       - name: Build compiler
-        run: go build -o bin/gora ./cmd/gora
+        run: go build -o bin/gofa ./cmd/gofa
       - name: Vet
         run: go vet ./...
       - name: Unit tests
         run: go test -race -count=1 -short ./...
       - name: Check examples
         run: |
-          ./bin/gora check --tests examples/hello.gora
-          ./bin/gora check --tests examples/port.gora
-          ./bin/gora check --tests examples/tasks.gora
-          ./bin/gora check --tests examples/api
-          ./bin/gora check --tests examples/expressions
-          ./bin/gora check --tests examples/pipeline
+          ./bin/gofa check --tests examples/hello.gofa
+          ./bin/gofa check --tests examples/port.gofa
+          ./bin/gofa check --tests examples/tasks.gofa
+          ./bin/gofa check --tests examples/api
+          ./bin/gofa check --tests examples/expressions
+          ./bin/gofa check --tests examples/pipeline
       - name: Format check
-        run: ./bin/gora fmt --check ./...
+        run: ./bin/gofa fmt --check ./...
 
   e2e:
     name: End-to-end (stable Go)
@@ -49,16 +49,16 @@ jobs:
           go-version: stable
           cache: true
       - name: Build compiler
-        run: go build -o bin/gora ./cmd/gora
+        run: go build -o bin/gofa ./cmd/gofa
       - name: Full repository check
-        run: ./bin/gora check --tests ./...
+        run: ./bin/gofa check --tests ./...
       - name: Repository format check
-        run: ./bin/gora fmt --check ./...
+        run: ./bin/gofa fmt --check ./...
       - name: Run compiler tests including integration
         run: go test -race -count=1 ./...
       - name: API example tests
-        run: cd examples/api && ../../bin/gora test -race ./...
+        run: cd examples/api && ../../bin/gofa test -race ./...
       - name: Issueboard example tests
-        run: cd examples/issueboard && ../../bin/gora test -race ./...
+        run: cd examples/issueboard && ../../bin/gofa test -race ./...
       - name: VS Code bridge test
-        run: node editors/vscode/bridge.test.js "$PWD/bin/gora"
+        run: node editors/vscode/bridge.test.js "$PWD/bin/gofa"

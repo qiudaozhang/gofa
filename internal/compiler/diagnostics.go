@@ -131,7 +131,7 @@ func (c *collector) err() error {
 	return &DiagnosticList{Items: c.items}
 }
 
-var atSource = regexp.MustCompile(`(?m)^(.+\.gora):(\d+):(\d+): (.+)$`)
+var atSource = regexp.MustCompile(`(?m)^(.+\.gofa):(\d+):(\d+): (.+)$`)
 
 type Problem struct {
 	File, Message, Code string

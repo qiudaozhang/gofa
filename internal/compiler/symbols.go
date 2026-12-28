@@ -6,7 +6,7 @@ import (
 	"slices"
 )
 
-// compiledPackage is the completed result of compiling one Gora package. It
+// compiledPackage is the completed result of compiling one Gofa package. It
 // carries the generated Go source plus the exported metadata needed by
 // importers, without exposing compiler internals for mutation.
 type compiledPackage struct {
@@ -112,7 +112,7 @@ func collectSymbols(prog program) (*packageSymbols, error) {
 	return s, diags.err()
 }
 
-// bindLocalImport copies the public declarations of a compiled Gora package
+// bindLocalImport copies the public declarations of a compiled Gofa package
 // under the import alias and qualifies their local type references.
 func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage) {
 	qualify := bindings{}

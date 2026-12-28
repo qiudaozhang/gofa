@@ -12,7 +12,7 @@ func TestRecursiveCheck(t *testing.T) {
 	}
 }
 func TestCLIFormat(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "main.gora")
+	path := filepath.Join(t.TempDir(), "main.gofa")
 	src := "fn main() {\nprintln(1)\n}\n"
 	if err := os.WriteFile(path, []byte(src), 0600); err != nil {
 		t.Fatal(err)

@@ -132,7 +132,7 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 		out.name = p.ident()
 	}
 	for p.take("import") {
-		local := p.take("gora")
+		local := p.take("gofa")
 		if p.tok != scanner.String {
 			fail(p.pos, "expected quoted Go import path")
 		}
@@ -256,7 +256,7 @@ func (p *parser) ident() string {
 	case "mut", "fn", "let", "pub", "try", "throws", "throw", "catch", "discard", "_":
 		fail(p.pos, "reserved name %q", w)
 	}
-	if p.tok != scanner.Ident || token.Lookup(w).IsKeyword() || strings.HasPrefix(w, "__gora") {
+	if p.tok != scanner.Ident || token.Lookup(w).IsKeyword() || strings.HasPrefix(w, "__gofa") {
 		fail(p.pos, "expected identifier, got %q", w)
 	}
 	p.next()

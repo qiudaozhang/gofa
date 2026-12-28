@@ -18,7 +18,7 @@ func completeAtMarker(t *testing.T, src, marker string) []Member {
 	t.Helper()
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/complete\n\ngo 1.23\n")
-	file := filepath.Join(root, "main.gora")
+	file := filepath.Join(root, "main.gofa")
 	put(t, file, src)
 	offset := strings.Index(src, marker) + len(marker)
 	if offset < len(marker) {
@@ -152,7 +152,7 @@ fn main() {
 func TestCompleteCrossPackagePublicMembers(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/completepkg\n\ngo 1.23\n")
-	put(t, filepath.Join(root, "model/model.gora"), `package model
+	put(t, filepath.Join(root, "model/model.gofa"), `package model
 pub struct User {
     pub name: string
     secret: int
@@ -160,14 +160,14 @@ pub struct User {
 }
 pub fn makeUser() -> User => User { name: "Ada", secret: 1 }
 `)
-	src := `import gora "model" as m
+	src := `import gofa "model" as m
 fn main() {
     let u = m.makeUser()
     u.
 }
 `
-	put(t, filepath.Join(root, "main.gora"), src)
-	file := filepath.Join(root, "main.gora")
+	put(t, filepath.Join(root, "main.gofa"), src)
+	file := filepath.Join(root, "main.gofa")
 	offset := strings.Index(src, "u.") + len("u.")
 	var checker Checker
 	members := memberNames(checker.CompleteAt(file, map[string][]byte{file: []byte(src)}, offset))

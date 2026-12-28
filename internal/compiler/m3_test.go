@@ -49,11 +49,11 @@ func runGenerated(t *testing.T, p *Project, extra map[string]string) string {
 }
 func TestM3HTTP(t *testing.T) {
 	root := "../../examples/api"
-	doc := readFixture(t, "../../docs/Gora-Design-v0.1.md")
+	doc := readFixture(t, "../../docs/Gofa-Design-v0.1.md")
 	_, rest, _ := strings.Cut(doc, "### 一个 HTTP 处理函数")
-	_, rest, _ = strings.Cut(rest, "```gora\n")
+	_, rest, _ = strings.Cut(rest, "```gofa\n")
 	source, _, _ := strings.Cut(rest, "```")
-	if source != readFixture(t, root+"/handler.gora") {
+	if source != readFixture(t, root+"/handler.gofa") {
 		t.Fatal("handler must match section 11")
 	}
 	p := runProject(t, root, true)
@@ -62,7 +62,7 @@ func TestM3HTTP(t *testing.T) {
 		t.Fatal(out)
 	}
 	p = runProject(t, root, false)
-	if bytes.Contains(p.Files["gora.go"], []byte("httptest")) {
+	if bytes.Contains(p.Files["gofa.go"], []byte("httptest")) {
 		t.Fatal("test leaked into build")
 	}
 	runGenerated(t, p, map[string]string{"handler_test.go": `package main
@@ -83,7 +83,7 @@ func TestRoutes(t *testing.T){
 func TestM3GoCallerAndPartialRead(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/bridge\n\ngo 1.23\n")
-	put(t, filepath.Join(root, "reader.gora"), `package bridge
+	put(t, filepath.Join(root, "reader.gofa"), `package bridge
 import "io"
 import "errors"
 pub fn readChunk(reader: io.Reader) -> string throws {
@@ -148,7 +148,7 @@ func TestM3Formatting(t *testing.T) {
 	data := []byte("fn main() {   \nprintln(\"{ keep }\" ) // }\nif true {\nprintln(1)\n}\n}")
 	want := "fn main() {\n    println(\"{ keep }\" ) // }\n    if true {\n        println(1)\n    }\n}\n"
 	for i := 0; i < 2; i++ {
-		out, err := Format("test.gora", data)
+		out, err := Format("test.gofa", data)
 		if err != nil || string(out) != want {
 			t.Fatalf("%v %q", err, out)
 		}
@@ -158,8 +158,8 @@ func TestM3Formatting(t *testing.T) {
 func TestM3Cycle(t *testing.T) {
 	d := t.TempDir()
 	put(t, filepath.Join(d, "go.mod"), "module demo\n")
-	put(t, filepath.Join(d, "a/a.gora"), "package a\nimport gora \"b\"")
-	put(t, filepath.Join(d, "b/b.gora"), "package b\nimport gora \"a\"")
+	put(t, filepath.Join(d, "a/a.gofa"), "package a\nimport gofa \"b\"")
+	put(t, filepath.Join(d, "b/b.gofa"), "package b\nimport gofa \"a\"")
 	p, err := NewProject(d, false)
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestM3Negative(t *testing.T) {
 		"fn main(){let f: fn(int) -> int = (a,b) => a+b}":                                                    "matching fn type",
 		"interface Readable { fn read() -> int } fn use(r: Readable) => r.read() fn main(){println(use(1))}": "does not implement",
 	} {
-		_, err := Compile("bad.gora", strings.NewReader(src))
+		_, err := Compile("bad.gofa", strings.NewReader(src))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: expected %q, got %v", src, want, err)
 		}
@@ -214,7 +214,7 @@ fn main() throws {
 func TestM3AssertionFailure(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/assertions\n")
-	put(t, filepath.Join(root, "example_test.gora"), `package assertions
+	put(t, filepath.Join(root, "example_test.gofa"), `package assertions
 test "reports expression" {
     assert (2 + 2) == 5
 }
@@ -228,7 +228,7 @@ test "reports expression" {
 	cmd.Dir = tmp
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	out, err := cmd.CombinedOutput()
-	if err == nil || !bytes.Contains(out, []byte("example_test.gora:3:5: assertion failed: (2 + 2) == 5")) {
+	if err == nil || !bytes.Contains(out, []byte("example_test.gofa:3:5: assertion failed: (2 + 2) == 5")) {
 		t.Fatalf("%v: %s", err, out)
 	}
 }

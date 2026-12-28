@@ -1,18 +1,18 @@
-# Gora
+# Gofa
 
-Gora 是一门以 Go 为编译目标的实验性语言。M5 加入第三方 Go 依赖、跨包泛型、源码诊断、语言服务器和 SQLite 工单服务。详见 [M5 工程化验收记录](docs/Engineering-M5.md)。完整设计和后续计划见 [语言设计](docs/Gora-Design-v0.1.md)。
+Gofa 是一门以 Go 为编译目标的实验性语言。M5 加入第三方 Go 依赖、跨包泛型、源码诊断、语言服务器和 SQLite 工单服务。详见 [M5 工程化验收记录](docs/Engineering-M5.md)。完整设计和后续计划见 [语言设计](docs/Gofa-Design-v0.1.md)。
 
 ## 快速开始
 
 编译器需要 Go 1.23 或更新版本，SQLite 示例与全仓测试需要 Go 1.26 或更新版本。已在 macOS arm64、Go 1.27.1 验证。
 
 ```sh
-go build -o bin/gora ./cmd/gora
-./bin/gora check examples/hello.gora
-./bin/gora run examples/hello.gora
-./bin/gora run examples/port.gora
-./bin/gora emit examples/hello.gora
-./bin/gora build examples/hello.gora
+go build -o bin/gofa ./cmd/gofa
+./bin/gofa check examples/hello.gofa
+./bin/gofa run examples/hello.gofa
+./bin/gofa run examples/port.gofa
+./bin/gofa emit examples/hello.gofa
+./bin/gofa build examples/hello.gofa
 ./hello
 go test ./...
 ```
@@ -21,7 +21,7 @@ check 解析并检查类型，不执行程序。emit 输出格式化 Go 代码�
 
 ## 第一个程序
 
-```gora
+```gofa
 import "fmt"
 import "strconv"
 
@@ -32,11 +32,11 @@ fn twice(text: string) throws {
 
 fn main() throws {
     let answer = try twice("21")
-    discard try fmt.Println("你好，Gora！", answer)
+    discard try fmt.Println("你好，Gofa！", answer)
 }
 ```
 
-输出为 `你好，Gora！ 42`。把 21 替换成 bad，错误会传到入口，写入标准错误并以状态码 1 退出。
+输出为 `你好，Gofa！ 42`。把 21 替换成 bad，错误会传到入口，写入标准错误并以状态码 1 退出。
 
 ## M1 语法
 
@@ -45,18 +45,18 @@ fn main() throws {
 - 用 `discard call()` 明确忽略全部返回值。若只丢弃成功值并传播错误，用 `discard try call()`。内建 println 忽略输出错误。
 - 支持 let、if / else、整数、字符串、布尔、算术与比较。&& 和 || 短路执行。旧版函数后缀 ! 和调用后缀 ? 已停用。
 
-[端口示例](examples/port.gora) 展示公开签名、私有推导、范围检查和错误恢复。
+[端口示例](examples/port.gofa) 展示公开签名、私有推导、范围检查和错误恢复。
 
 ## M2 任务清单
 
-[任务清单程序](examples/tasks.gora) 与设计文档第 2 节逐字一致。它读取当前工作目录的 tasks.txt，每行格式为“优先级|标题”，跳过空行和注释，按优先级降序稳定排序。优先级必须在 1 到 5 之间。
+[任务清单程序](examples/tasks.gofa) 与设计文档第 2 节逐字一致。它读取当前工作目录的 tasks.txt，每行格式为“优先级|标题”，跳过空行和注释，按优先级降序稳定排序。优先级必须在 1 到 5 之间。
 
 从仓库根目录运行以下命令。子 shell 让程序在 examples 目录读取随附的输入文件。
 
 ```sh
-go build -o bin/gora ./cmd/gora
-./bin/gora check examples/tasks.gora
-(cd examples && ../bin/gora run tasks.gora)
+go build -o bin/gofa ./cmd/gofa
+./bin/gofa check examples/tasks.gofa
+(cd examples && ../bin/gofa run tasks.gofa)
 go test -count=1 -v ./internal/compiler -run TestTaskList
 ```
 
@@ -78,17 +78,17 @@ go test -count=1 -v ./internal/compiler -run TestTaskList
 
 ## M3 多包任务 API
 
-[examples/api](examples/api) 是独立的 Gora 模块。main.gora 注册路由，handler.gora 直接采用设计文档第 11 节的处理函数，load.gora 读取当前目录的 tasks.txt，并通过 `import gora "model"` 调用子包。接口按文件原顺序返回所有标题，M2 命令行示例则按优先级排序。
+[examples/api](examples/api) 是独立的 Gofa 模块。main.gofa 注册路由，handler.gofa 直接采用设计文档第 11 节的处理函数，load.gofa 读取当前目录的 tasks.txt，并通过 `import gofa "model"` 调用子包。接口按文件原顺序返回所有标题，M2 命令行示例则按优先级排序。
 
 在仓库根目录构建并运行服务。用 Ctrl+C 停止。
 
 ```sh
-go build -o bin/gora ./cmd/gora
+go build -o bin/gofa ./cmd/gofa
 cd examples/api
-../../bin/gora check ./...
-../../bin/gora fmt --check ./...
-../../bin/gora test -race ./...
-../../bin/gora run .
+../../bin/gofa check ./...
+../../bin/gofa fmt --check ./...
+../../bin/gofa test -race ./...
+../../bin/gofa run .
 ```
 
 在另一个终端发出请求。
@@ -105,18 +105,18 @@ curl -i http://127.0.0.1:8080/tasks
 
 ### 项目与命令
 
-- 同一目录内的 .gora 文件共享包和导入。库可显式写 package，未声明时使用目录名。带入口的命令包使用 main。项目内路径从最近的 go.mod 所在目录解析，检测循环依赖。Go 包可用 `import "fmt" as f` 起别名。
-- 在 examples/api 下执行 `../../bin/gora build -o tasks-api .` 生成程序。build 遇到已有输出会停止。run 保留调用者的工作目录。
-- `gora emit ./model` 输出该包的 Go 源码。Go 调用方使用导出的 ValidPriority。emit 每次输出一个包，依赖包需按模块目录分别导出。
-- `gora test ./...` 发现子包，编译 _test.gora 中的 test 和 assert。每个测试包在原始源码目录运行，可读取随附文件。仅在可信项目中执行。断言失败报告文件、行列及表达式。
-- `gora fmt ./...` 直接调整缩进、行尾空白和末尾换行。使用 `--check` 只检查。当前保留行内间距和原换行。
-- check 和 test 的递归模式会处理嵌套 Gora 模块。目录内每个文件都有独立入口、没有包声明或测试时，按多个独立命令检查。
+- 同一目录内的 .gofa 文件共享包和导入。库可显式写 package，未声明时使用目录名。带入口的命令包使用 main。项目内路径从最近的 go.mod 所在目录解析，检测循环依赖。Go 包可用 `import "fmt" as f` 起别名。
+- 在 examples/api 下执行 `../../bin/gofa build -o tasks-api .` 生成程序。build 遇到已有输出会停止。run 保留调用者的工作目录。
+- `gofa emit ./model` 输出该包的 Go 源码。Go 调用方使用导出的 ValidPriority。emit 每次输出一个包，依赖包需按模块目录分别导出。
+- `gofa test ./...` 发现子包，编译 _test.gofa 中的 test 和 assert。每个测试包在原始源码目录运行，可读取随附文件。仅在可信项目中执行。断言失败报告文件、行列及表达式。
+- `gofa fmt ./...` 直接调整缩进、行尾空白和末尾换行。使用 `--check` 只检查。当前保留行内间距和原换行。
+- check 和 test 的递归模式会处理嵌套 Gofa 模块。目录内每个文件都有独立入口、没有包声明或测试时，按多个独立命令检查。
 
 ### 语言和互操作
 
 支持结构化接口、带类型上下文的表达式 Lambda、函数值与闭包。defer 在注册时保存调用参数，清理按逆序执行。失败清理使用 defer try ... catch。用 raw 保留末位 error 和同时返回的有效数据。
 
-```gora
+```gofa
 package bridge
 
 import "io"
@@ -140,16 +140,16 @@ pub fn readChunk(reader: io.Reader) -> string throws {
 在仓库根目录运行以下命令。
 
 ```sh
-go build -o bin/gora ./cmd/gora
-./bin/gora run examples/expressions
-./bin/gora run examples/pipeline
-./bin/gora check --tests ./...
-./bin/gora test -race ./...
+go build -o bin/gofa ./cmd/gofa
+./bin/gofa run examples/expressions
+./bin/gofa run examples/pipeline
+./bin/gofa check --tests ./...
+./bin/gofa test -race ./...
 ```
 
-[表达式示例](examples/expressions/main.gora) 演示函数类型实参推导、显式类型参数、接口约束、泛型结构体、变体载荷与守卫。程序依次输出“新增 写测试，优先级 3”、Ada、42 和“服务异常”。
+[表达式示例](examples/expressions/main.gofa) 演示函数类型实参推导、显式类型参数、接口约束、泛型结构体、变体载荷与守卫。程序依次输出“新增 写测试，优先级 3”、Ada、42 和“服务异常”。
 
-```gora
+```gofa
 enum Command {
     Add(title: string, priority: int)
     Done(id: int)
@@ -167,7 +167,7 @@ fn describe(cmd: Command) -> string {
 
 增加 Archive 变体但不更新上面的 match，编译器会报告 `non-exhaustive match: missing Command.Archive`。带守卫的分支只处理部分输入。开放类型用 _ 或无条件变量绑定兜底。表达式仅计算一次，按顺序匹配。
 
-[并发示例](examples/pipeline/main.gora) 完整包含设计文档第 12 节的两个代码块。生产者发送 1、2、3 后关闭通道，主函数遍历到关闭并打印 6。转发器在等待输入和等待输出时都支持关闭 stop 通道取消。[测试](examples/pipeline/pipeline_test.gora) 通过 done 通道确认任务退出，无需固定延时。
+[并发示例](examples/pipeline/main.gofa) 完整包含设计文档第 12 节的两个代码块。生产者发送 1、2、3 后关闭通道，主函数遍历到关闭并打印 6。转发器在等待输入和等待输出时都支持关闭 stop 通道取消。[测试](examples/pipeline/pipeline_test.gofa) 通过 done 通道确认任务退出，无需固定延时。
 
 - channel<T>() 无缓冲，channel<T>(n) 带缓冲。Channel<T> 可传给 Send<T> 或 Recv<T>。单次接收写作 `let (value, ok) = <-ch`。
 - go 接受无返回值且不可失败的调用。select 支持发送、接收、忽略接收值和 default。调用者负责取消与等待，不提供自动任务组。
@@ -175,23 +175,23 @@ fn describe(cmd: Command) -> string {
 
 ### VS Code
 
-[扩展说明](editors/vscode/README.md) 包含安装方法。可用 `python3 editors/vscode/package.py` 在当前目录生成 VSIX。用户设置中的 gora.compilerPath 指向仓库 bin/gora 的绝对路径。高亮与片段无需编译器，保存诊断和格式化仅在受信任工作区执行。命令行也可使用 `gora fmt -` 从标准输入读取，或通过 `gora check --tests ./...` 仅检查测试源码。
+[扩展说明](editors/vscode/README.md) 包含安装方法。可用 `python3 editors/vscode/package.py` 在当前目录生成 VSIX。用户设置中的 gofa.compilerPath 指向仓库 bin/gofa 的绝对路径。高亮与片段无需编译器，保存诊断和格式化仅在受信任工作区执行。命令行也可使用 `gofa fmt -` 从标准输入读取，或通过 `gofa check --tests ./...` 仅检查测试源码。
 
 ## M5 工程化
 
 [工单服务](examples/issueboard) 使用 SQLite 和 UUID，通过三个包组织 HTTP、输入校验和通用集合逻辑。
 
 ```sh
-go build -o bin/gora ./cmd/gora
+go build -o bin/gofa ./cmd/gofa
 cd examples/issueboard
-../../bin/gora test -race ./...
-../../bin/gora run .
+../../bin/gofa test -race ./...
+../../bin/gofa run .
 ```
 
 新终端执行 `curl -i -X POST 'http://127.0.0.1:8091/issues?title=Review&priority=4'`。默认数据保存在当前目录 issues.db，Ctrl+C 停止服务。
 
-[验收记录](docs/Engineering-M5.md) 包含接口说明、热缓存构建对照和可复现测试。VS Code 扩展 0.5.0 通过 gora lsp 连接编译器，安装后重新加载窗口。
+[验收记录](docs/Engineering-M5.md) 包含接口说明、热缓存构建对照和可复现测试。VS Code 扩展 0.5.0 通过 gofa lsp 连接编译器，安装后重新加载窗口。
 
 ## 当前边界
 
-多包泛型已验证公开函数、结构体、方法以及公开枚举的跨包构造与匹配。调用 Go 泛型函数支持从实参与回调上下文推导类型实参，也支持显式类型实参、raw 与多值解构；导入的泛型 Go 类型及其实例化方法可用于注解和返回值。本地 Gora 类型作为 Go 泛型实参、复杂泛型约束组合和任意第三方库的回调适配仍有待完善。名称解析、作用域、声明类型、独立类型与控制流检查可报告多个错误（E0102/E0103/E0104/E0201/E0401），语法和生成阶段仍报告首个错误；检查覆盖声明类型引用与泛型实参数量、泛型实参约束满足（含结构体字段、方法签名、局部注解、枚举载荷、接口签名和通道类型实参）、泛型实例化的嵌套可选拒绝、重复字段与包级名称、Map 键可比较性、表达式、调用、记录、可选值、Lambda、模式、通道、Go 导入签名与 Go 泛型实例化，以及返回路径、不可达语句、match 穷尽性、try/catch/throw、defer/go 和可变迭代限制，生成 Go 后的 go/types 仍作为兜底。编辑器补全对局部值和表达式提供类型驱动的字段、方法、接口约束成员、集合操作及 Go 类型成员建议；包别名与符号导航仍主要使用源码索引和 Go 包级成员。编译器使用最近的 go.mod，不解析 go.work。
+多包泛型已验证公开函数、结构体、方法以及公开枚举的跨包构造与匹配。调用 Go 泛型函数支持从实参与回调上下文推导类型实参，也支持显式类型实参、raw 与多值解构；导入的泛型 Go 类型及其实例化方法可用于注解和返回值。本地 Gofa 类型作为 Go 泛型实参、复杂泛型约束组合和任意第三方库的回调适配仍有待完善。名称解析、作用域、声明类型、独立类型与控制流检查可报告多个错误（E0102/E0103/E0104/E0201/E0401），语法和生成阶段仍报告首个错误；检查覆盖声明类型引用与泛型实参数量、泛型实参约束满足（含结构体字段、方法签名、局部注解、枚举载荷、接口签名和通道类型实参）、泛型实例化的嵌套可选拒绝、重复字段与包级名称、Map 键可比较性、表达式、调用、记录、可选值、Lambda、模式、通道、Go 导入签名与 Go 泛型实例化，以及返回路径、不可达语句、match 穷尽性、try/catch/throw、defer/go 和可变迭代限制，生成 Go 后的 go/types 仍作为兜底。编辑器补全对局部值和表达式提供类型驱动的字段、方法、接口约束成员、集合操作及 Go 类型成员建议；包别名与符号导航仍主要使用源码索引和 Go 包级成员。编译器使用最近的 go.mod，不解析 go.work。

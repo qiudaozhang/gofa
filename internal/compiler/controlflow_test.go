@@ -25,7 +25,7 @@ fn main() {
     let b = try risky()
 }
 `
-	_, err := Compile("bad.gora", strings.NewReader(src))
+	_, err := Compile("bad.gofa", strings.NewReader(src))
 	if err == nil {
 		t.Fatal("expected semantic diagnostics")
 	}
@@ -270,7 +270,7 @@ func TestControlFlowDiagnostics(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Compile("bad.gora", strings.NewReader(tc.src))
+			_, err := Compile("bad.gofa", strings.NewReader(tc.src))
 			if err == nil {
 				t.Fatalf("expected %q", tc.want)
 			}

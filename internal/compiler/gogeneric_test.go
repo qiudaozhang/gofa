@@ -10,7 +10,7 @@ import (
 func TestGoGenericStdlibRuntime(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/gogenericstdlib\n\ngo 1.23\n")
-	put(t, filepath.Join(root, "main.gora"), `import "slices"
+	put(t, filepath.Join(root, "main.gofa"), `import "slices"
 import "maps"
 fn main() {
     var xs = [3, 1, 2]
@@ -100,7 +100,7 @@ fn main() { fmt.Println<int>(1) }`,
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Compile("check.gora", strings.NewReader(tc.src))
+			_, err := Compile("check.gofa", strings.NewReader(tc.src))
 			if err == nil {
 				t.Fatalf("expected %q", tc.want)
 			}
@@ -161,7 +161,7 @@ require example.org/helper v0.0.0
 
 replace example.org/helper => ./helper
 `)
-	put(t, filepath.Join(root, "main.gora"), `import "example.org/helper" as h
+	put(t, filepath.Join(root, "main.gofa"), `import "example.org/helper" as h
 fn first(p: h.Pair<int, string>) -> int => p.First
 fn main() {
     let p = h.MakePair(1, "a")

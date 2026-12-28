@@ -5,12 +5,12 @@ const os = require('node:os');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const {pathToFileURL} = require('node:url');
-const exe = path.resolve(process.argv[2] || '../../bin/gora');
-const dir = fs.mkdtempSync(path.join(os.tmpdir(),'gora-vscode-'));
-const file = path.join(dir,'main.gora');
+const exe = path.resolve(process.argv[2] || '../../bin/gofa');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(),'gofa-vscode-'));
+const file = path.join(dir,'main.gofa');
 let text='fn main() {\nprintln(broken())\n}\n';
 fs.writeFileSync(file,text);
-const doc={languageId:'gora',version:1,uri:{scheme:'file',toString:()=>pathToFileURL(file).href},getText:()=>text};
+const doc={languageId:'gofa',version:1,uri:{scheme:'file',toString:()=>pathToFileURL(file).href},getText:()=>text};
 const providers={};
 let diagnostics,change;
 const vscode={

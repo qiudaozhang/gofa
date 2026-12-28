@@ -1,6 +1,6 @@
 package domain
 
-import gora "collections"
+import gofa "collections"
 import "strings"
 
 pub fn valid(title: string, priority: int) -> bool {

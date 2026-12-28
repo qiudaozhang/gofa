@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gora/internal/compiler"
-	"gora/internal/lsp"
+	"gofa/internal/compiler"
+	"gofa/internal/lsp"
 )
 
 func main() {
@@ -25,7 +25,7 @@ func main() {
 	}
 }
 func execute(args []string) error {
-	usage := errors.New("usage: gora <check|emit|run|build|test|fmt|lsp> [options] <file.gora|directory|./...>")
+	usage := errors.New("usage: gofa <check|emit|run|build|test|fmt|lsp> [options] <file.gofa|directory|./...>")
 	if len(args) == 0 {
 		return usage
 	}
@@ -72,7 +72,7 @@ func execute(args []string) error {
 			if err != nil {
 				return err
 			}
-			out, err := compiler.Format("stdin.gora", data)
+			out, err := compiler.Format("stdin.gofa", data)
 			if err != nil {
 				return err
 			}
@@ -87,15 +87,15 @@ func execute(args []string) error {
 		}
 		return compiler.FormatPath(input, recursive, check)
 	}
-	tmp, err := os.MkdirTemp("", "gora-")
+	tmp, err := os.MkdirTemp("", "gofa-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	name := strings.TrimSuffix(filepath.Base(input), ".gora")
+	name := strings.TrimSuffix(filepath.Base(input), ".gofa")
 	target := "."
 	var code []byte
-	if strings.HasSuffix(input, ".gora") {
+	if strings.HasSuffix(input, ".gofa") {
 		if action == "test" {
 			return fmt.Errorf("test requires a package directory")
 		}
@@ -137,7 +137,7 @@ func execute(args []string) error {
 					}
 					return nil
 				}
-				if !strings.HasSuffix(path, ".gora") {
+				if !strings.HasSuffix(path, ".gofa") {
 					return nil
 				}
 				dir := filepath.Dir(path)
@@ -182,7 +182,7 @@ func execute(args []string) error {
 				return err
 			}
 			if !found {
-				return errors.New("no Gora packages found")
+				return errors.New("no Gofa packages found")
 			}
 			if len(p.Files) == 0 {
 				return nil
@@ -203,7 +203,7 @@ func execute(args []string) error {
 		if p.Target != "." {
 			target = "./" + p.Target
 		}
-		code = p.Files[filepath.Join(p.Target, "gora.go")]
+		code = p.Files[filepath.Join(p.Target, "gofa.go")]
 		if action == "test" {
 			a := []string{"test", "-count=1", "-v"}
 			if race {

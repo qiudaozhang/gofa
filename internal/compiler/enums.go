@@ -31,7 +31,7 @@ func enumConstructorName(d *enumeration, v variant) string {
 	return "New" + exported(enumTypeName(d)) + exported(v.name)
 }
 func enumGetterName(v variant, i int) string {
-	return fmt.Sprintf("GoraVariant%s%d", exported(v.name), i)
+	return fmt.Sprintf("GofaVariant%s%d", exported(v.name), i)
 }
 
 // enumConstructor recognizes variant construction/constant expressions for
@@ -70,7 +70,7 @@ func (c *compiler) declareEnums(src *strings.Builder, p program) {
 		}
 		fmt.Fprintln(src, "}")
 		if d.public {
-			fmt.Fprintf(src, "func (v %s) GoraTag() int { return v.tag }\n", d.name)
+			fmt.Fprintf(src, "func (v %s) GofaTag() int { return v.tag }\n", d.name)
 			for _, v := range d.variants {
 				var params, init []string
 				for i, p := range v.fields {
@@ -122,13 +122,13 @@ func (g *generator) matchValue(e *expr, expected Type) value {
 	tag := subject + ".tag"
 	importedEnum := d != nil && enumPackage(d) != ""
 	if importedEnum {
-		tag = subject + ".GoraTag()"
+		tag = subject + ".GofaTag()"
 	}
 	if d != nil {
 		g.line("if %s<1 || %s>%d { panic(%q) }", tag, tag, len(d.variants), "invalid "+d.name+" tag")
 	}
 	// Use an ordinary switch so break leaves the match while try can still
-	// return from the enclosing Gora function.
+	// return from the enclosing Gofa function.
 	sub := &generator{compiler: g.compiler, f: g.f, vars: g.vars, mutable: g.mutable, ref: g.ref, iterating: g.iterating, seq: g.seq, cleanup: g.cleanup}
 	seen := map[string]bool{}
 	exhaustive := false

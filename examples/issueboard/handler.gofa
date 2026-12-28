@@ -5,8 +5,8 @@ import "encoding/json"
 import "errors"
 import "strconv"
 import "strings"
-import gora "collections"
-import gora "domain"
+import gofa "collections"
+import gofa "domain"
 
 struct Issue {
     pub id: string

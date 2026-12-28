@@ -20,7 +20,7 @@ func readFixture(t *testing.T, path string) string {
 }
 func compileBinary(t *testing.T, src string) string {
 	t.Helper()
-	code, err := Compile("test.gora", strings.NewReader(src))
+	code, err := Compile("test.gofa", strings.NewReader(src))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func compileBinary(t *testing.T, src string) string {
 // Compile exactly the text from section 2. Neither a hand-edited example
 // nor a hand-written translation to Go can stand in for the acceptance test.
 func TestTaskList(t *testing.T) {
-	doc := readFixture(t, "../../docs/Gora-Design-v0.1.md")
+	doc := readFixture(t, "../../docs/Gofa-Design-v0.1.md")
 	_, section, ok := strings.Cut(doc, "## 2. ")
 	if !ok {
 		t.Fatal("missing section 2")
@@ -57,8 +57,8 @@ func TestTaskList(t *testing.T) {
 		section = tail
 		return content
 	}
-	src, input, want := block("gora"), block("text"), block("text")
-	for name, content := range map[string]string{"tasks.gora": src, "tasks.txt": input, "expected.txt": want} {
+	src, input, want := block("gofa"), block("text"), block("text")
+	for name, content := range map[string]string{"tasks.gofa": src, "tasks.txt": input, "expected.txt": want} {
 		if readFixture(t, "../../examples/"+name) != content {
 			t.Fatalf("%s differs from section 2", name)
 		}
@@ -159,16 +159,16 @@ func TestM2Diagnostics(t *testing.T) {
 		"let x = [1] println(x.map(1))":            "arrow lambda",
 		"println(1 ?? 2)":                          "optional value",
 	} {
-		_, err := Compile("bad.gora", strings.NewReader("struct C { n: int mut fn bump() { self.n += 1 } }\nfn main() { "+src+" }"))
-		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "bad.gora:2:") {
+		_, err := Compile("bad.gofa", strings.NewReader("struct C { n: int mut fn bump() { self.n += 1 } }\nfn main() { "+src+" }"))
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "bad.gofa:2:") {
 			t.Errorf("%s: expected %s, got %v", src, want, err)
 		}
 	}
 }
 
 func TestTaskGoSnapshot(t *testing.T) {
-	src := readFixture(t, "../../examples/tasks.gora")
-	got, err := Compile("tasks.gora", strings.NewReader(src))
+	src := readFixture(t, "../../examples/tasks.gofa")
+	got, err := Compile("tasks.gofa", strings.NewReader(src))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +178,6 @@ func TestTaskGoSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Fatal("generated Go changed; review gora emit examples/tasks.gora against testdata/tasks.go.golden")
+		t.Fatal("generated Go changed; review gofa emit examples/tasks.gofa against testdata/tasks.go.golden")
 	}
 }

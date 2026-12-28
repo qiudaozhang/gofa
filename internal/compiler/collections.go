@@ -8,30 +8,30 @@ import (
 
 // Emit only the generic helpers actually used by the program.
 var helpers = []struct{ name, src string }{
-	{"sortedBy", `func __goraSortedBy[T any,K __goraCmp.Ordered](items []T, key func(T) K) []T {
+	{"sortedBy", `func __gofaSortedBy[T any,K __gofaCmp.Ordered](items []T, key func(T) K) []T {
  type pair struct { item T; key K }
  pairs := make([]pair,len(items))
  for i,v := range items { pairs[i]=pair{v,key(v)} }
- __goraSort.SliceStable(pairs,func(i,j int) bool{return __goraCmp.Less(pairs[i].key,pairs[j].key)})
+ __gofaSort.SliceStable(pairs,func(i,j int) bool{return __gofaCmp.Less(pairs[i].key,pairs[j].key)})
  out:=make([]T,len(items))
  for i,p:=range pairs {out[i]=p.item}
  return out
  }`},
-	{"filter", `func __goraFilter[T any](items []T,f func(T)bool) []T {
+	{"filter", `func __gofaFilter[T any](items []T,f func(T)bool) []T {
  out:=make([]T,0)
  for _,v:=range items{if f(v){out=append(out,v)}}
  return out
  }`},
-	{"map", `func __goraMap[T,U any](items []T,f func(T)U) []U {
+	{"map", `func __gofaMap[T,U any](items []T,f func(T)U) []U {
  out:=make([]U,len(items))
  for i,v:=range items{out[i]=f(v)}
  return out
  }`},
-	{"get", `func __goraGet[T any](items []T,i int) __goraOption[T] {
- if i<0||i>=len(items){return __goraOption[T]{}}
- return __goraOption[T]{items[i],true}
+	{"get", `func __gofaGet[T any](items []T,i int) __gofaOption[T] {
+ if i<0||i>=len(items){return __gofaOption[T]{}}
+ return __gofaOption[T]{items[i],true}
  }`},
-	{"take", `func __goraTake[T any](items []T,n int) []T {
+	{"take", `func __gofaTake[T any](items []T,n int) []T {
  n=min(n,len(items))
  out:=make([]T,n)
  copy(out,items[:n])
@@ -219,8 +219,8 @@ func (g *generator) collection(v value, e *expr, statement bool) value {
 		g.line("delete(%s,%s)", v.code, g.eval(e.args[0]).code)
 		return value{}
 	case isMap && e.atom == "clone":
-		g.imports["maps"] = "__goraMaps"
-		code = "__goraMaps.Clone(" + v.code + ")"
+		g.imports["maps"] = "__gofaMaps"
+		code = "__gofaMaps.Clone(" + v.code + ")"
 	case !list:
 		fail(e.pos, "unknown method %s", e.atom)
 	default:
@@ -246,21 +246,21 @@ func (g *generator) collection(v value, e *expr, statement bool) value {
 				}
 				g.helpers["option"] = true
 				typ = typeOptional(elem)
-				code = "__goraGet(" + v.code + "," + arg.code + ")"
+				code = "__gofaGet(" + v.code + "," + arg.code + ")"
 			} else {
-				code = "__goraTake(" + v.code + "," + arg.code + ")"
+				code = "__gofaTake(" + v.code + "," + arg.code + ")"
 			}
 		case "sortedBy", "filter", "map":
 			g.helpers[e.atom] = true
 			lambda := g.lambda(e.args[0], elem)
-			name := "__goraFilter"
+			name := "__gofaFilter"
 			if e.atom == "sortedBy" {
-				name = "__goraSortedBy"
-				g.imports["sort"] = "__goraSort"
-				g.imports["cmp"] = "__goraCmp"
+				name = "__gofaSortedBy"
+				g.imports["sort"] = "__gofaSort"
+				g.imports["cmp"] = "__gofaCmp"
 			}
 			if e.atom == "map" {
-				name = "__goraMap"
+				name = "__gofaMap"
 				typ = typeList(lambda.typ)
 			}
 			code = name + "(" + v.code + "," + lambda.code + ")"

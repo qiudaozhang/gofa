@@ -22,7 +22,7 @@ func FuzzParseAndFormat(f *testing.F) {
 		if len(src) > 64<<10 {
 			t.Skip()
 		}
-		_, _ = parseUnit("fuzz.gora", strings.NewReader(src))
-		_, _ = Format("fuzz.gora", []byte(src))
+		_, _ = parseUnit("fuzz.gofa", strings.NewReader(src))
+		_, _ = Format("fuzz.gofa", []byte(src))
 	})
 }

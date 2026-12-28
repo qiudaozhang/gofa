@@ -1,4 +1,4 @@
-import gora "model"
+import gofa "model"
 import "os"
 import "strconv"
 import "strings"

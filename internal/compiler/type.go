@@ -28,7 +28,7 @@ const (
 	chanRecv
 )
 
-// Type is the structural representation of a Gora type. String renders the
+// Type is the structural representation of a Gofa type. String renders the
 // corresponding Go type syntax used by the code generator.
 type Type struct {
 	kind   typeKind
@@ -104,7 +104,7 @@ func (t Type) String() string {
 		if t.elem == nil {
 			return ""
 		}
-		return "__goraOption[" + t.elem.String() + "]"
+		return "__gofaOption[" + t.elem.String() + "]"
 	case kindList:
 		if t.elem == nil {
 			return ""

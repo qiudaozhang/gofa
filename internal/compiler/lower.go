@@ -33,8 +33,8 @@ func (g *generator) block(body []statement, yield *value) bool {
 				fail(s.pos, "assert outside test")
 			}
 			cond := g.eval(s.value)
-			g.imports["errors"] = "__goraErrors"
-			g.line("if !(%s){return __goraErrors.New(%q)}", cond.code, s.pos.String()+": assertion failed: "+s.name)
+			g.imports["errors"] = "__gofaErrors"
+			g.line("if !(%s){return __gofaErrors.New(%q)}", cond.code, s.pos.String()+": assertion failed: "+s.name)
 		case "defer":
 			if s.value.args == nil || s.value.kind != "" || g.cleanup {
 				fail(s.pos, "defer requires a call")
@@ -425,6 +425,6 @@ func (g *generator) call(e *expr, statement, discard bool) value {
 func (g *generator) localOptional(tmp string, typ Type) value {
 	v := g.temp()
 	g.line("var %s %s", v, typ.String())
-	g.line("%s.item,%s.ok = %s.GoraUnwrap()", v, v, tmp)
+	g.line("%s.item,%s.ok = %s.GofaUnwrap()", v, v, tmp)
 	return value{v, typ}
 }

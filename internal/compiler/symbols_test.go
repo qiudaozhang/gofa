@@ -27,15 +27,15 @@ func TestCollectSymbolsRejectsCrossFileDuplicates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			put(t, filepath.Join(root, "go.mod"), "module example.org/dup\n\ngo 1.23\n")
-			put(t, filepath.Join(root, "a.gora"), tc.first)
-			put(t, filepath.Join(root, "b.gora"), tc.second)
+			put(t, filepath.Join(root, "a.gofa"), tc.first)
+			put(t, filepath.Join(root, "b.gofa"), tc.second)
 			p, err := NewProject(root, false)
 			if err != nil {
 				t.Fatal(err)
 			}
 			err = p.Load(".")
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "b.gora") {
-				t.Fatalf("got %v, want %q located in b.gora", err, tc.want)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "b.gofa") {
+				t.Fatalf("got %v, want %q located in b.gofa", err, tc.want)
 			}
 		})
 	}
@@ -63,7 +63,7 @@ func TestSymbolNamespaceCollisions(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Compile("check.gora", strings.NewReader(tc.src))
+			_, err := Compile("check.gofa", strings.NewReader(tc.src))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
@@ -74,7 +74,7 @@ func TestSymbolNamespaceCollisions(t *testing.T) {
 func TestCrossPackageEnums(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/states\n\ngo 1.23\n")
-	put(t, filepath.Join(root, "model/model.gora"), `package model
+	put(t, filepath.Join(root, "model/model.gofa"), `package model
 pub struct Item {
     pub name: string
 }
@@ -90,7 +90,7 @@ pub fn describe(s: State) -> string {
     }
 }
 `)
-	put(t, filepath.Join(root, "main.gora"), `import gora "model" as m
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "model" as m
 fn label(s: m.State) -> string {
     return match s {
         m.State.Idle => "idle",
@@ -118,13 +118,13 @@ func Example() {
 func TestCrossPackageEnumDiagnostics(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/enumcheck\n\ngo 1.23\n")
-	put(t, filepath.Join(root, "model/model.gora"), `package model
+	put(t, filepath.Join(root, "model/model.gofa"), `package model
 pub enum State {
     Idle
     Busy(name: string)
 }
 `)
-	put(t, filepath.Join(root, "main.gora"), `import gora "model" as m
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "model" as m
 fn main() {
     let s = m.State.Idle
     let x = match s {
@@ -141,7 +141,7 @@ fn main() {
 	if err == nil || !strings.Contains(err.Error(), "non-exhaustive match: missing m.State.Busy") {
 		t.Fatalf("got %v, want missing imported enum variant", err)
 	}
-	put(t, filepath.Join(root, "main.gora"), `import gora "model" as m
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "model" as m
 fn main() {
     let s = m.State.Busy()
     println(s)
@@ -160,12 +160,12 @@ fn main() {
 func TestCompileUnitDoesNotMutateResolver(t *testing.T) {
 	root := t.TempDir()
 	resolver := newResolver(root)
-	prog, err := parse("main.gora", strings.NewReader("fn main() { println(1) }"))
+	prog, err := parse("main.gofa", strings.NewReader("fn main() { println(1) }"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	prog.name = "main"
-	compiled, err := compileUnit(filepath.Join(root, "main.gora"), prog, "example.org/app", resolver)
+	compiled, err := compileUnit(filepath.Join(root, "main.gofa"), prog, "example.org/app", resolver)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestCompileUnitDoesNotMutateResolver(t *testing.T) {
 func TestCrossPackageInterfaceSignature(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/shapes\n\ngo 1.23\n")
-	put(t, filepath.Join(root, "model/model.gora"), `package model
+	put(t, filepath.Join(root, "model/model.gofa"), `package model
 pub interface Named {
     fn display() -> string
 }
@@ -192,7 +192,7 @@ pub fn show(item: Named) -> string {
     return item.display()
 }
 `)
-	put(t, filepath.Join(root, "main.gora"), `import gora "model"
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "model"
 struct User {
     name: string
     pub fn display() -> string => self.name

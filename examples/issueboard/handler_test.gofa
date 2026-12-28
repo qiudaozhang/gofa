@@ -11,7 +11,7 @@ fn request(method: string, url: string, path: string, status: int) -> string thr
 }
 
 test "工单持久化和重复关闭" {
-    let dir = try os.MkdirTemp("", "gora-issues-")
+    let dir = try os.MkdirTemp("", "gofa-issues-")
     defer try os.RemoveAll(dir) catch err { println(err) }
     let path = dir + "/test.db"
     let body = try request("POST", "/issues?title=alpha", path, 201)

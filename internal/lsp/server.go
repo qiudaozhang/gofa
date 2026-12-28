@@ -1,4 +1,4 @@
-// Package lsp implements Gora's stdio language server. All positions on the
+// Package lsp implements Gofa's stdio language server. All positions on the
 // wire are UTF-16 code units. Source slices and the lexer use UTF-8 offsets.
 package lsp
 
@@ -14,7 +14,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"gora/internal/compiler"
+	"gofa/internal/compiler"
 )
 
 type object = map[string]any
@@ -194,7 +194,7 @@ func (s *server) diagnose() {
 			l := min(len(lines)-1, max(0, p.Line-1))
 			chars := []rune(lines[l])
 			col := units(string(chars[:min(len(chars), max(0, p.Column-1))]))
-			reports[target] = append(reports[target], object{"source": "gora", "code": p.Code, "severity": 1, "message": p.Message, "range": span{position{l, col}, position{l, col + 1}}})
+			reports[target] = append(reports[target], object{"source": "gofa", "code": p.Code, "severity": 1, "message": p.Message, "range": span{position{l, col}, position{l, col + 1}}})
 		}
 	}
 	for file, d := range s.docs {
@@ -211,7 +211,7 @@ func (s *server) handle(method string, p params) (any, error) {
 	}
 	switch method {
 	case "initialize":
-		return object{"serverInfo": object{"name": "gora", "version": "0.5.0"}, "capabilities": object{
+		return object{"serverInfo": object{"name": "gofa", "version": "0.5.0"}, "capabilities": object{
 			"textDocumentSync": object{"openClose": true, "change": 1, "save": true},
 			"positionEncoding": "utf-16", "documentFormattingProvider": true,
 			"completionProvider": object{"triggerCharacters": []string{"."}},

@@ -155,7 +155,7 @@ func (c *compiler) lookupType(typ Type) types.Type {
 	}
 	targs := make([]types.Type, len(args))
 	for i, arg := range args {
-		gt, err := c.goTypeFromGora(arg)
+		gt, err := c.goTypeFromGofa(arg)
 		if err != nil {
 			return nil
 		}
@@ -178,9 +178,9 @@ func (c *compiler) importedType(name string) (*types.TypeName, bool) {
 	return obj, ok
 }
 
-// goTypeFromGora converts a Gora type expression into its Go type. It is
+// goTypeFromGofa converts a Gofa type expression into its Go type. It is
 // used when instantiating Go generic functions and imported generic types.
-func (c *compiler) goTypeFromGora(t Type) (types.Type, error) {
+func (c *compiler) goTypeFromGofa(t Type) (types.Type, error) {
 	switch t.kind {
 	case kindNamed:
 		if t.name == "error" {
@@ -203,7 +203,7 @@ func (c *compiler) goTypeFromGora(t Type) (types.Type, error) {
 		if t.elem == nil {
 			return nil, fmt.Errorf("invalid list type")
 		}
-		elem, err := c.goTypeFromGora(*t.elem)
+		elem, err := c.goTypeFromGofa(*t.elem)
 		if err != nil {
 			return nil, err
 		}
@@ -212,11 +212,11 @@ func (c *compiler) goTypeFromGora(t Type) (types.Type, error) {
 		if t.key == nil || t.val == nil {
 			return nil, fmt.Errorf("invalid map type")
 		}
-		key, err := c.goTypeFromGora(*t.key)
+		key, err := c.goTypeFromGofa(*t.key)
 		if err != nil {
 			return nil, err
 		}
-		val, err := c.goTypeFromGora(*t.val)
+		val, err := c.goTypeFromGofa(*t.val)
 		if err != nil {
 			return nil, err
 		}
@@ -225,7 +225,7 @@ func (c *compiler) goTypeFromGora(t Type) (types.Type, error) {
 		if t.elem == nil {
 			return nil, fmt.Errorf("invalid channel type")
 		}
-		elem, err := c.goTypeFromGora(*t.elem)
+		elem, err := c.goTypeFromGofa(*t.elem)
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +241,7 @@ func (c *compiler) goTypeFromGora(t Type) (types.Type, error) {
 		if t.elem == nil {
 			return nil, fmt.Errorf("invalid pointer type")
 		}
-		elem, err := c.goTypeFromGora(*t.elem)
+		elem, err := c.goTypeFromGofa(*t.elem)
 		if err != nil {
 			return nil, err
 		}
@@ -249,7 +249,7 @@ func (c *compiler) goTypeFromGora(t Type) (types.Type, error) {
 	case kindFunc:
 		vars := make([]*types.Var, len(t.params))
 		for i, p := range t.params {
-			gt, err := c.goTypeFromGora(p)
+			gt, err := c.goTypeFromGofa(p)
 			if err != nil {
 				return nil, err
 			}
@@ -257,7 +257,7 @@ func (c *compiler) goTypeFromGora(t Type) (types.Type, error) {
 		}
 		results := types.NewTuple()
 		if t.result != nil {
-			gt, err := c.goTypeFromGora(*t.result)
+			gt, err := c.goTypeFromGofa(*t.result)
 			if err != nil {
 				return nil, err
 			}
@@ -375,7 +375,7 @@ func (g *generator) rawResults(s statement) {
 	tmp := g.temp()
 	names[last] = tmp
 	g.line("%s := %s(%s)", strings.Join(names, ","), name, strings.Join(args, ","))
-	g.line("%s := __goraOption[error]{%s,%s!=nil}", s.names[last], tmp, tmp)
+	g.line("%s := __gofaOption[error]{%s,%s!=nil}", s.names[last], tmp, tmp)
 	for i, n := range s.names {
 		typ := g.goType(fn.Results().At(i).Type())
 		if i == last {

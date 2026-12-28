@@ -25,7 +25,7 @@ fn main() {
     let g = [1, "x"]
 }
 `
-	file := filepath.Join(t.TempDir(), "bad.gora")
+	file := filepath.Join(t.TempDir(), "bad.gofa")
 	if err := os.WriteFile(file, []byte(src), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ fn main() {
 		"cannot use string as int in argument to add",
 		"missing field age",
 		"?? requires optional value",
-		"cannot use __goraOption[int] as int in declaration of f",
+		"cannot use __gofaOption[int] as int in declaration of f",
 		"cannot use string as int in list literal",
 	}
 	for i, p := range problems {
@@ -84,8 +84,8 @@ func TestTypeCheckDiagnostics(t *testing.T) {
 		{"if let needs optional", `fn main() { if let x = 1 { println(x) } }`, "if let requires optional value"},
 		{"safe access needs optional", `struct U { name: string } fn main() { let u = U { name: "a" } println(u?.name) }`, "?. requires optional receiver"},
 		{"coalesce needs optional", `fn main() { println(1 ?? 2) }`, "?? requires optional value"},
-		{"optional assignment", `fn f() -> int? { return nil } fn main() { var x = 0 x = f() }`, "cannot use __goraOption[int] as int in assignment"},
-		{"optional argument", `fn f() -> int? { return nil } fn need(n: int) {} fn main() { need(f()) }`, "cannot use __goraOption[int] as int in argument to need"},
+		{"optional assignment", `fn f() -> int? { return nil } fn main() { var x = 0 x = f() }`, "cannot use __gofaOption[int] as int in assignment"},
+		{"optional argument", `fn f() -> int? { return nil } fn need(n: int) {} fn main() { need(f()) }`, "cannot use __gofaOption[int] as int in argument to need"},
 		{"list index type", `fn main() { let xs = [1] let x = xs["a"] }`, "cannot use string as int in index"},
 		{"map key type", `fn main() { let m: Map<string, int> = {} let x = m[1] }`, "cannot use int as string in map key"},
 		{"map optional value", `fn main() { let m: Map<string, int?> = {} let x = m["a"] }`, "use getEntry for optional map values"},
@@ -115,7 +115,7 @@ func TestTypeCheckDiagnostics(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Compile("bad.gora", strings.NewReader(tc.src))
+			_, err := Compile("bad.gofa", strings.NewReader(tc.src))
 			if err == nil {
 				t.Fatalf("expected error containing %q", tc.want)
 			}
@@ -174,13 +174,13 @@ fn main() {
 func TestTypeCheckImportedInterface(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/interfaces\n\ngo 1.23\n")
-	put(t, filepath.Join(root, "model/model.gora"), `package model
+	put(t, filepath.Join(root, "model/model.gofa"), `package model
 pub interface Named {
     fn display() -> string
 }
 pub fn show(item: Named) -> string => item.display()
 `)
-	put(t, filepath.Join(root, "main.gora"), `import gora "model"
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "model"
 struct User {
     name: string
     pub fn display() -> string => self.name
@@ -197,7 +197,7 @@ func Example() {
  // Ada
 }
 `})
-	put(t, filepath.Join(root, "main.gora"), `import gora "model"
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "model"
 struct Plain { name: string }
 fn main() {
     println(model.show(Plain { name: "Ada" }))

@@ -24,10 +24,10 @@ func TestProtocol(t *testing.T) {
 		return uriOf(file)
 	}
 	write("go.mod", "module demo.local/example\n\ngo 1.23\n")
-	model := write("model/box.gora", "package model\npub fn twice(n: int) -> int => n + n\n")
+	model := write("model/box.gofa", "package model\npub fn twice(n: int) -> int => n + n\n")
 	prefix := "    println(\"🍎你好\", model."
-	code := "import gora \"model\"\nfn main() {\n" + prefix + "twice(3))\n}\n"
-	uri := write("main.gora", code)
+	code := "import gofa \"model\"\nfn main() {\n" + prefix + "twice(3))\n}\n"
+	uri := write("main.gofa", code)
 	var input, output bytes.Buffer
 	sender := &server{out: &input}
 	send := func(id int, method string, p object) {
@@ -85,7 +85,7 @@ func TestProtocol(t *testing.T) {
 
 func TestMultipleDiagnostics(t *testing.T) {
 	root := t.TempDir()
-	path := filepath.Join(root, "main.gora")
+	path := filepath.Join(root, "main.gofa")
 	code := "fn main() {\n    missingOne()\n    missingTwo()\n}\n"
 	if err := os.WriteFile(path, []byte(code), 0600); err != nil {
 		t.Fatal(err)
@@ -121,7 +121,7 @@ func TestMultipleDiagnostics(t *testing.T) {
 
 func TestMultipleTypeDiagnostics(t *testing.T) {
 	root := t.TempDir()
-	path := filepath.Join(root, "main.gora")
+	path := filepath.Join(root, "main.gofa")
 	code := "fn main() {\n    println(1 + true)\n    let x: int = \"bad\"\n}\n"
 	if err := os.WriteFile(path, []byte(code), 0600); err != nil {
 		t.Fatal(err)
@@ -161,12 +161,12 @@ func TestMultipleTypeDiagnostics(t *testing.T) {
 	}
 }
 
-func TestGoraMemberCompletionOnIncompleteBuffer(t *testing.T) {
+func TestGofaMemberCompletionOnIncompleteBuffer(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo.local/member\n\ngo 1.23\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(root, "main.gora")
+	file := filepath.Join(root, "main.gofa")
 	text := `struct Task {
     title: string
     priority: int
@@ -196,7 +196,7 @@ fn main() {
 
 func TestGoCompletionOnIncompleteBuffer(t *testing.T) {
 	root := t.TempDir()
-	file := filepath.Join(root, "main.gora")
+	file := filepath.Join(root, "main.gofa")
 	doc := document{URI: uriOf(file), Text: "import \"strconv\" as conv\nfn main() {\nconv.\n}"}
 	s := server{docs: map[string]document{file: doc}}
 	result, err := s.symbolRequest("textDocument/completion", file, params{Position: position{2, 5}})

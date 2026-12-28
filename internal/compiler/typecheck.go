@@ -545,7 +545,7 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		tc.expr(s.value, scope, Type{})
 		tc.discardCall = prev
 	case "expr":
-		if s.value == nil || s.value.args == nil && !(tc.c.probe != nil && s.value.base != nil && s.value.atom == "_goraProbe") {
+		if s.value == nil || s.value.args == nil && !(tc.c.probe != nil && s.value.base != nil && s.value.atom == "_gofaProbe") {
 			tc.diags.reportCode(s.pos, "E0103", "expected function call")
 			break
 		}
@@ -1853,7 +1853,7 @@ func (tc *typeChecker) comparableOperands(lt, rt Type) bool {
 	if lt.IsOptional() || rt.IsOptional() {
 		return false
 	}
-	if tc.isGoInterfaceType(lt) || tc.isGoInterfaceType(rt) || tc.isGoraInterfaceType(lt) || tc.isGoraInterfaceType(rt) {
+	if tc.isGoInterfaceType(lt) || tc.isGoInterfaceType(rt) || tc.isGofaInterfaceType(lt) || tc.isGofaInterfaceType(rt) {
 		return tc.assignable(lt, rt) || tc.assignable(rt, lt)
 	}
 	return false
@@ -1875,7 +1875,7 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 		if tc.c.local[pkg] {
 			full := pkg + "." + e.atom
 			if f := tc.c.syms.lookupFunction(full); f != nil {
-				return tc.callGoraFree(e, scope, f)
+				return tc.callGofaFree(e, scope, f)
 			}
 			tc.diags.reportCode(e.pos, "E0102", "unknown function %s", full)
 			for _, a := range e.args {
@@ -1897,7 +1897,7 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 		return tc.methodCall(e, scope)
 	}
 	if f := tc.c.syms.lookupFunction(e.atom); f != nil {
-		return tc.callGoraFree(e, scope, f)
+		return tc.callGofaFree(e, scope, f)
 	}
 	if builtinFunctions[e.atom] {
 		return tc.builtinCall(e, scope)
@@ -1938,7 +1938,7 @@ func (tc *typeChecker) callFunctionValue(e *expr, scope *typedScope, params []Ty
 	return tc.finishCall(e, scope, result, false, e.atom)
 }
 
-func (tc *typeChecker) callGoraFree(e *expr, scope *typedScope, f *function) Type {
+func (tc *typeChecker) callGofaFree(e *expr, scope *typedScope, f *function) Type {
 	if f.owner == "" && len(f.generic) > 0 {
 		return tc.callGeneric(e, scope, f)
 	}
@@ -2265,12 +2265,12 @@ func (tc *typeChecker) goAssignableToTarget(actual Type, targetGo types.Type) bo
 	}
 	if iface, ok := targetGo.Underlying().(*types.Interface); ok {
 		if rec, _ := tc.c.recordType(actual); rec != nil {
-			ok, _ := tc.goraImplementsGoInterface(actual, iface)
+			ok, _ := tc.gofaImplementsGoInterface(actual, iface)
 			return ok
 		}
 		if actual.kind == kindPointer && actual.elem != nil {
 			if rec, _ := tc.c.recordType(*actual.elem); rec != nil {
-				ok, _ := tc.goraImplementsGoInterface(*actual.elem, iface)
+				ok, _ := tc.gofaImplementsGoInterface(*actual.elem, iface)
 				return ok
 			}
 		}
@@ -2466,7 +2466,7 @@ func (tc *typeChecker) lenSupported(t Type) bool {
 }
 
 func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
-	if tc.c.probe != nil && e.atom == "_goraProbe" {
+	if tc.c.probe != nil && e.atom == "_gofaProbe" {
 		if tc.isPackageExpr(e.base, scope) {
 			return Type{}
 		}
@@ -2816,8 +2816,8 @@ func (tc *typeChecker) checkValue(pos scanner.Position, actual, want Type, conte
 	if tc.assignable(actual, want) {
 		return true
 	}
-	if tc.isGoraInterfaceType(want) {
-		if ok, missing := tc.implementsGoraInterface(actual, want); !ok {
+	if tc.isGofaInterfaceType(want) {
+		if ok, missing := tc.implementsGofaInterface(actual, want); !ok {
 			suffix := ""
 			if missing != "" {
 				suffix = " (missing method " + missing + ")"
@@ -2859,8 +2859,8 @@ func (tc *typeChecker) assignable(actual, want Type) bool {
 			return ae.Equal(we) && (ad == wd || ad == chanBoth && (wd == chanSend || wd == chanRecv))
 		}
 	}
-	if tc.isGoraInterfaceType(want) {
-		ok, _ := tc.implementsGoraInterface(actual, want)
+	if tc.isGofaInterfaceType(want) {
+		ok, _ := tc.implementsGofaInterface(actual, want)
 		return ok
 	}
 	if ag, wg := tc.goTypeOf(actual), tc.goTypeOf(want); ag != nil && wg != nil {
@@ -2868,12 +2868,12 @@ func (tc *typeChecker) assignable(actual, want Type) bool {
 	} else if wg != nil {
 		if iface, ok := wg.Underlying().(*types.Interface); ok {
 			if rec, _ := tc.c.recordType(actual); rec != nil {
-				ok, _ := tc.goraImplementsGoInterface(actual, iface)
+				ok, _ := tc.gofaImplementsGoInterface(actual, iface)
 				return ok
 			}
 			if actual.kind == kindPointer && actual.elem != nil {
 				if rec, _ := tc.c.recordType(*actual.elem); rec != nil {
-					ok, _ := tc.goraImplementsGoInterface(*actual.elem, iface)
+					ok, _ := tc.gofaImplementsGoInterface(*actual.elem, iface)
 					return ok
 				}
 			}
@@ -2882,7 +2882,7 @@ func (tc *typeChecker) assignable(actual, want Type) bool {
 	return false
 }
 
-func (tc *typeChecker) isGoraInterfaceType(t Type) bool {
+func (tc *typeChecker) isGofaInterfaceType(t Type) bool {
 	name, args, ok := t.Instance()
 	if !ok || len(args) != 0 {
 		return false
@@ -2900,7 +2900,7 @@ func (tc *typeChecker) isGoInterfaceType(t Type) bool {
 	return ok
 }
 
-func (tc *typeChecker) implementsGoraInterface(actual, iface Type) (bool, string) {
+func (tc *typeChecker) implementsGofaInterface(actual, iface Type) (bool, string) {
 	ifaceName, args, ok := iface.Instance()
 	if !ok || len(args) != 0 {
 		return true, ""
@@ -3019,7 +3019,7 @@ func (tc *typeChecker) interfaceCovers(subName, reqName string) bool {
 	return true
 }
 
-func (tc *typeChecker) goraImplementsGoInterface(actual Type, iface *types.Interface) (bool, string) {
+func (tc *typeChecker) gofaImplementsGoInterface(actual Type, iface *types.Interface) (bool, string) {
 	rec, _ := tc.c.recordType(actual)
 	if rec == nil {
 		return false, ""
@@ -3079,7 +3079,7 @@ func (tc *typeChecker) satisfiesConstraint(actual, constraint Type) (bool, strin
 				return true, ""
 			}
 			if constraint.IsNamed("comparable") {
-				if c.IsNamed("comparable") || tc.isComparable(c) && !tc.isGoraInterfaceType(c) && !tc.isGoInterfaceType(c) {
+				if c.IsNamed("comparable") || tc.isComparable(c) && !tc.isGofaInterfaceType(c) && !tc.isGoInterfaceType(c) {
 					return true, ""
 				}
 				return false, "not comparable"
@@ -3101,8 +3101,8 @@ func (tc *typeChecker) satisfiesConstraint(actual, constraint Type) (bool, strin
 		}
 		return false, "not comparable"
 	}
-	if tc.isGoraInterfaceType(constraint) {
-		if ok, missing := tc.implementsGoraInterface(actual, constraint); ok {
+	if tc.isGofaInterfaceType(constraint) {
+		if ok, missing := tc.implementsGofaInterface(actual, constraint); ok {
 			return true, ""
 		} else {
 			if missing != "" {
@@ -3117,7 +3117,7 @@ func (tc *typeChecker) satisfiesConstraint(actual, constraint Type) (bool, strin
 				return types.Implements(actualGo, iface), "does not implement " + constraint.String()
 			}
 			if rec, _ := tc.c.recordType(actual); rec != nil {
-				ok, _ := tc.goraImplementsGoInterface(actual, iface)
+				ok, _ := tc.gofaImplementsGoInterface(actual, iface)
 				if ok {
 					return true, ""
 				}

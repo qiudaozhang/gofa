@@ -9,7 +9,7 @@ import (
 )
 
 // Checker is serialized by the language server. Only the imported Go
-// metadata survives edits. Local Gora packages are rechecked from overlays.
+// metadata survives edits. Local Gofa packages are rechecked from overlays.
 type Checker struct {
 	root, manifest string
 	resolver       *resolver

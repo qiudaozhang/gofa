@@ -1,3 +1,3 @@
-module gora
+module gofa
 
 go 1.23

@@ -14,7 +14,7 @@ func TestSemanticCollectsMultipleErrors(t *testing.T) {
     let b = missingTwo() + unknownVar
 }
 `
-	file := filepath.Join(t.TempDir(), "bad.gora")
+	file := filepath.Join(t.TempDir(), "bad.gofa")
 	if err := os.WriteFile(file, []byte(src), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestSemanticCollectsMultipleErrors(t *testing.T) {
 		if !strings.Contains(p.Message, want[i]) {
 			t.Errorf("problem %d = %q, want %q", i, p.Message, want[i])
 		}
-		if p.Line == 0 || !strings.HasSuffix(p.File, "bad.gora") {
+		if p.Line == 0 || !strings.HasSuffix(p.File, "bad.gofa") {
 			t.Errorf("problem %d has no source position: %+v", i, p)
 		}
 	}
@@ -85,7 +85,7 @@ func TestSemanticScopes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Compile("bad.gora", strings.NewReader(tc.src))
+			_, err := Compile("bad.gofa", strings.NewReader(tc.src))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}

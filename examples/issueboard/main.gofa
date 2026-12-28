@@ -2,7 +2,7 @@ import "net/http"
 import "os"
 
 fn databasePath() {
-    let path = os.Getenv("GORA_DB")
+    let path = os.Getenv("GOFA_DB")
     if path == "" { return "issues.db" }
     return path
 }

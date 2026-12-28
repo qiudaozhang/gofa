@@ -8,5 +8,5 @@ fn twice(text: string) throws {
 
 fn main() throws {
     let answer = try twice("21")
-    discard try fmt.Println("你好，Gora！", answer)
+    discard try fmt.Println("你好，Gofa！", answer)
 }

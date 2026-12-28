@@ -122,7 +122,7 @@ func TestDeclarationTypeDiagnostics(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Compile("check.gora", strings.NewReader(tc.src))
+			_, err := Compile("check.gofa", strings.NewReader(tc.src))
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)

@@ -9,17 +9,17 @@ import (
 )
 
 func TestPropagation(t *testing.T) {
-	data, err := os.ReadFile("../../examples/hello.gora")
+	data, err := os.ReadFile("../../examples/hello.gofa")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		input, want string
 		status      int
-	}{{"21", "你好，Gora！ 42", 0}, {"bad", "invalid syntax", 1}} {
+	}{{"21", "你好，Gofa！ 42", 0}, {"bad", "invalid syntax", 1}} {
 		t.Run(tc.input, func(t *testing.T) {
 			src := strings.Replace(string(data), "21", tc.input, 1)
-			code, err := Compile("hello.gora", strings.NewReader(src))
+			code, err := Compile("hello.gofa", strings.NewReader(src))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -42,21 +42,21 @@ func TestPropagation(t *testing.T) {
 }
 func TestDiagnostics(t *testing.T) {
 	for src, want := range map[string]string{
-		"fn main() {\nlet x = foo()?\n}": "bad.gora:2:1:",
+		"fn main() {\nlet x = foo()?\n}": "bad.gofa:2:1:",
 		"fn main() {":                    "expected expression",
 		"fn main() {} fn main() {}":      "duplicate function",
 		"fn main() { let x = 1 } ?":      "expected \"fn\"",
 		"fn main(a: int) {}":             "no parameters",
 		"fn empty() {}":                  "missing fn main",
 	} {
-		_, err := Compile("bad.gora", strings.NewReader(src))
+		_, err := Compile("bad.gofa", strings.NewReader(src))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", src, err)
 		}
 	}
 }
 func TestArithmetic(t *testing.T) {
-	prog, err := parse("math.gora", strings.NewReader("fn main() { println(2 + 3 * 4) }"))
+	prog, err := parse("math.gofa", strings.NewReader("fn main() { println(2 + 3 * 4) }"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,16 +74,16 @@ func TestM1Diagnostics(t *testing.T) {
 		{"fn main() { try println(1) }", "does not throw"},
 		{"fn f() throws {} fn main() { try f() }", "or a catch"},
 		{"fn main() { f() } fn f() throws {}", "E0201"},
-		{"import \"fmt\"\nfn main() {\n    fmt.Println(1)\n}", "bad.gora:3:5: E0201"},
+		{"import \"fmt\"\nfn main() {\n    fmt.Println(1)\n}", "bad.gofa:3:5: E0201"},
 		{"fn f() => f() fn main() {}", "recursive inference"},
 		{"fn f(b: bool) { if b { return 1 } } fn main() {}", "missing return"},
 		{"fn f(b: bool) { if b { return 1 } return false } fn main() {}", "cannot use"},
-		{"fn main() {\n println(1 + false)\n}", "bad.gora:2:"},
+		{"fn main() {\n println(1 + false)\n}", "bad.gofa:2:"},
 		{"fn main() { let x = try f() catch e {} } fn f() -> int throws { return 1 }", "catch must yield"},
 		{"fn main() { try f() catch e { return } } fn f() throws { throw 42 }", "cannot use"},
 	}
 	for _, tc := range cases {
-		_, err := Compile("bad.gora", strings.NewReader(tc.src))
+		_, err := Compile("bad.gofa", strings.NewReader(tc.src))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want %s", tc.src, err, tc.want)
 		}
@@ -115,7 +115,7 @@ fn stop() throws {
     try broken() catch err { throw wrap(err, "reason") }
 }
 `
-	code, err := Compile("test.gora", strings.NewReader(src))
+	code, err := Compile("test.gofa", strings.NewReader(src))
 	if err != nil {
 		t.Fatal(err)
 	}

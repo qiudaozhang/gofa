@@ -1,18 +1,18 @@
 {
-  "scopeName":"source.gora",
+  "scopeName":"source.gofa",
   "patterns":[
-    {"name":"comment.line.double-slash.gora","match":"//.*$"},
-    {"name":"comment.block.gora","begin":"/\\*","end":"\\*/"},
-    {"name":"string.quoted.double.gora","begin":"\"","end":"\"","patterns":[
-      {"match":"\\\\.","name":"constant.character.escape.gora"},
-      {"begin":"\\$\\{","end":"\\}","name":"meta.interpolation.gora","patterns":[{"include":"$self"}]}
+    {"name":"comment.line.double-slash.gofa","match":"//.*$"},
+    {"name":"comment.block.gofa","begin":"/\\*","end":"\\*/"},
+    {"name":"string.quoted.double.gofa","begin":"\"","end":"\"","patterns":[
+      {"match":"\\\\.","name":"constant.character.escape.gofa"},
+      {"begin":"\\$\\{","end":"\\}","name":"meta.interpolation.gofa","patterns":[{"include":"$self"}]}
     ]},
-    {"match":"\\b(fn|struct|enum|interface)\\s+([\\p{L}_][\\p{L}\\d_]*)","captures":{"1":{"name":"storage.type.gora"},"2":{"name":"entity.name.function.gora"}}},
-    {"name":"keyword.control.gora","match":"\\b(package|import|as|pub|mut|let|var|fn|if|else|return|for|in|loop|break|continue|throws|try|catch|throw|discard|match|go|select|case|default|defer|raw|test|assert)\\b"},
-    {"name":"storage.type.gora","match":"\\b(int|string|bool|byte|any|error|List|Map|Channel|Send|Recv|[A-Z]\\w*)\\b"},
-    {"name":"constant.language.gora","match":"\\b(true|false|nil|self)\\b"},
-    {"name":"constant.numeric.gora","match":"\\b[0-9][0-9_]*\\b"},
-    {"name":"keyword.operator.gora","match":"<-|->|=>|\\?\\?|\\?\\.|[+*/<>=!&|?-]"},
-    {"name":"support.function.gora","match":"\\b[a-zA-Z_]\\w*(?=\\s*\\()"}
+    {"match":"\\b(fn|struct|enum|interface)\\s+([\\p{L}_][\\p{L}\\d_]*)","captures":{"1":{"name":"storage.type.gofa"},"2":{"name":"entity.name.function.gofa"}}},
+    {"name":"keyword.control.gofa","match":"\\b(package|import|as|pub|mut|let|var|fn|if|else|return|for|in|loop|break|continue|throws|try|catch|throw|discard|match|go|select|case|default|defer|raw|test|assert)\\b"},
+    {"name":"storage.type.gofa","match":"\\b(int|string|bool|byte|any|error|List|Map|Channel|Send|Recv|[A-Z]\\w*)\\b"},
+    {"name":"constant.language.gofa","match":"\\b(true|false|nil|self)\\b"},
+    {"name":"constant.numeric.gofa","match":"\\b[0-9][0-9_]*\\b"},
+    {"name":"keyword.operator.gofa","match":"<-|->|=>|\\?\\?|\\?\\.|[+*/<>=!&|?-]"},
+    {"name":"support.function.gofa","match":"\\b[a-zA-Z_]\\w*(?=\\s*\\()"}
   ]
 }

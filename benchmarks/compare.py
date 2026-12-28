@@ -7,7 +7,7 @@ tools=[Path(x).resolve() for x in sys.argv[1:]]
 if len(tools)!=2:
     raise SystemExit("compare.py OLD_BINARY NEW_BINARY")
 with tempfile.TemporaryDirectory() as tmp:
-    for src in ["examples/hello.gora","examples/api","examples/expressions"]:
+    for src in ["examples/hello.gofa","examples/api","examples/expressions"]:
         for action in ["check","build"]:
             results=[[],[]]
             for i in range(6):

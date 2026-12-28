@@ -3,7 +3,7 @@ package compiler
 import "go/types"
 
 // instantiateGoSignature resolves a generic Go function call, either from
-// explicit Gora type arguments or by inferring them from the call arguments.
+// explicit Gofa type arguments or by inferring them from the call arguments.
 // The resulting instantiated signature is attached to the expression so code
 // generation does not need to repeat inference.
 func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *types.Signature, name string, prechecked map[int]Type) (*types.Signature, bool) {
@@ -21,7 +21,7 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 			if pos.Line == 0 {
 				pos = e.pos
 			}
-			gt, err := tc.c.goTypeFromGora(typ)
+			gt, err := tc.c.goTypeFromGofa(typ)
 			if err != nil {
 				tc.diags.reportCode(pos, "E0103", "cannot use %s as Go type argument for %s: %v", typ, name, err)
 				continue
@@ -67,7 +67,7 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 			missing = true
 			continue
 		}
-		gt, err := tc.c.goTypeFromGora(actual)
+		gt, err := tc.c.goTypeFromGofa(actual)
 		if err != nil {
 			tc.diags.reportCode(e.pos, "E0103", "cannot use inferred %s as Go type argument for %s: %v", actual, name, err)
 			missing = true

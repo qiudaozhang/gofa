@@ -114,9 +114,9 @@ func injectProbe(src []byte, offset int) ([]byte, bool) {
 		}
 		end += size
 	}
-	out := make([]byte, 0, len(src)-(end-start)+len("_goraProbe"))
+	out := make([]byte, 0, len(src)-(end-start)+len("_gofaProbe"))
 	out = append(out, src[:start]...)
-	out = append(out, "_goraProbe"...)
+	out = append(out, "_gofaProbe"...)
 	out = append(out, src[end:]...)
 	return out, true
 }
@@ -128,7 +128,7 @@ func (c *compiler) membersOf(t Type) []Member {
 	seen := map[string]bool{}
 	var out []Member
 	add := func(m Member) {
-		if m.Name == "" || strings.HasPrefix(m.Name, "__gora") || seen[m.Name] {
+		if m.Name == "" || strings.HasPrefix(m.Name, "__gofa") || seen[m.Name] {
 			return
 		}
 		seen[m.Name] = true

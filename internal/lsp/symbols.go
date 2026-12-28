@@ -3,7 +3,7 @@ package lsp
 import (
 	"fmt"
 	"go/token"
-	"gora/internal/compiler"
+	"gofa/internal/compiler"
 	"os"
 	"path/filepath"
 	"sort"
@@ -70,7 +70,7 @@ func scan(file, text, root string) *source {
 				src.goImports[alias] = goPath
 			}
 		}
-		if w.text == "import" && i+2 < len(src.words) && src.words[i+1].text == "gora" {
+		if w.text == "import" && i+2 < len(src.words) && src.words[i+1].text == "gofa" {
 			path, _ := strconv.Unquote(src.words[i+2].text)
 			if filepath.IsLocal(path) {
 				alias := filepath.Base(path)
@@ -116,7 +116,7 @@ func (s *server) index(file string) map[string]*source {
 			}
 			return nil
 		}
-		if d.Type().IsRegular() && strings.HasSuffix(path, ".gora") {
+		if d.Type().IsRegular() && strings.HasSuffix(path, ".gofa") {
 			if doc, ok := s.docs[path]; ok {
 				sources[path] = scan(path, doc.Text, p.Root)
 			} else if b, err := os.ReadFile(path); err == nil {
@@ -291,8 +291,8 @@ func (s *server) symbolRequest(method, file string, p params) (any, error) {
 		if method == "textDocument/prepareRename" {
 			return src.words[idx].loc, nil
 		}
-		if method == "textDocument/rename" && (!token.IsIdentifier(p.NewName) || strings.HasPrefix(p.NewName, "__gora") || strings.Contains(" fn pub try throws catch throw match enum mut let test assert raw discard _ ", " "+p.NewName+" ")) {
-			return nil, fmt.Errorf("invalid Gora identifier")
+		if method == "textDocument/rename" && (!token.IsIdentifier(p.NewName) || strings.HasPrefix(p.NewName, "__gofa") || strings.Contains(" fn pub try throws catch throw match enum mut let test assert raw discard _ ", " "+p.NewName+" ")) {
+			return nil, fmt.Errorf("invalid Gofa identifier")
 		}
 		changes := map[string][]object{}
 		for path, f := range all {
