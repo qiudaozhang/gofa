@@ -245,10 +245,17 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 		if !local {
 			stdlib = p.take("std")
 		}
+		spec := importSpec{path: "", pathPos: p.pos, local: local, stdlib: stdlib}
+		if p.tok != scanner.String && p.word == "_" && !local && !stdlib {
+			spec.aliasPos = p.pos
+			spec.alias = "_"
+			p.next()
+		}
 		if p.tok != scanner.String {
 			fail(p.pos, "expected quoted import path")
 		}
-		spec := importSpec{path: p.word, pathPos: p.pos, local: local, stdlib: stdlib}
+		spec.path = p.word
+		spec.pathPos = p.pos
 		p.next()
 		if p.take("as") {
 			spec.aliasPos = p.pos

@@ -1402,6 +1402,9 @@ func (tc *typeChecker) enumExpr(e *expr, scope *typedScope, d *enumeration) Type
 }
 
 func (tc *typeChecker) tupleExpr(e *expr, scope *typedScope, want Type) Type {
+	if want.IsNamed("any") {
+		want = Type{}
+	}
 	if !want.IsZero() && want.kind != kindTuple {
 		tc.diags.reportCode(e.pos, "gofa.semantic-error", "tuple value requires a tuple result or destructuring, got %s", want)
 		want = Type{}
@@ -1432,6 +1435,9 @@ func (tc *typeChecker) tupleExpr(e *expr, scope *typedScope, want Type) Type {
 }
 
 func (tc *typeChecker) listExpr(e *expr, scope *typedScope, want Type) Type {
+	if want.IsNamed("any") {
+		want = Type{}
+	}
 	target := want
 	optional := false
 	if elem, ok := want.OptionalElem(); ok {
@@ -1500,6 +1506,9 @@ func (tc *typeChecker) listExpr(e *expr, scope *typedScope, want Type) Type {
 }
 
 func (tc *typeChecker) mapExpr(e *expr, scope *typedScope, want Type) Type {
+	if want.IsNamed("any") {
+		want = Type{}
+	}
 	target := want
 	if elem, ok := want.OptionalElem(); ok {
 		target = elem
@@ -1704,9 +1713,18 @@ func (tc *typeChecker) ifExpr(e *expr, scope *typedScope, want Type) Type {
 	}
 	if thenType.IsZero() || elseType.IsZero() {
 		if !thenType.IsZero() {
+			if want.IsNamed("any") {
+				return want
+			}
 			return thenType
 		}
+		if want.IsNamed("any") {
+			return want
+		}
 		return elseType
+	}
+	if want.IsNamed("any") {
+		return want
 	}
 	if !thenType.Equal(elseType) {
 		tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot use %s as %s in if expression", elseType, thenType)
@@ -2283,9 +2301,16 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 			return Type{}
 		}
 		if p := tc.c.packages[pkg]; p != nil {
-			if obj, ok := p.Scope().Lookup(e.atom).(*types.Func); ok && obj.Exported() {
-				tc.resolveCall(e, callGoFunc)
-				return tc.callGoSignature(e, scope, obj.Type().(*types.Signature), pkg+"."+e.atom)
+			switch obj := p.Scope().Lookup(e.atom).(type) {
+			case *types.Func:
+				if obj.Exported() {
+					tc.resolveCall(e, callGoFunc)
+					return tc.callGoSignature(e, scope, obj.Type().(*types.Signature), pkg+"."+e.atom)
+				}
+			case *types.TypeName:
+				if obj.Exported() && goConversionTarget(obj.Type()) {
+					return tc.callGoConversion(e, scope, obj.Type(), pkg+"."+e.atom)
+				}
 			}
 		}
 		for _, a := range e.args {
@@ -2648,6 +2673,49 @@ func (tc *typeChecker) callGoSignature(e *expr, scope *typedScope, fn *types.Sig
 	return tc.finishCall(e, scope, result, throws, name)
 }
 
+// goConversionTarget accepts Go named types over basic kinds that Gofa can
+// explicitly convert between. Struct/interface conversions stay out of scope.
+func goConversionTarget(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	basic, ok := types.Unalias(t).Underlying().(*types.Basic)
+	if !ok {
+		return false
+	}
+	info := basic.Info()
+	return info&(types.IsNumeric|types.IsString|types.IsBoolean) != 0
+}
+
+func (tc *typeChecker) callGoConversion(e *expr, scope *typedScope, target types.Type, name string) Type {
+	tc.resolveCall(e, callGoConversion)
+	if len(e.types) > 0 {
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "not a generic function")
+	}
+	if len(e.args) != 1 {
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected 1 argument for %s", name)
+		for _, a := range e.args {
+			tc.expr(a, scope, Type{})
+		}
+		return Type{}
+	}
+	expected := tc.c.convertGoType(target)
+	tc.planCallArg(e, 0, expected, argValue)
+	actual := tc.expr(e.args[0], scope, expected)
+	if isVoidType(actual) {
+		tc.diags.reportCode(e.args[0].pos, "gofa.semantic-error", "expression has no value")
+		return tc.finishCall(e, scope, Type{}, false, name)
+	}
+	if !actual.IsZero() {
+		actualGo := tc.goTypeOf(actual)
+		if actualGo == nil || !types.ConvertibleTo(actualGo, target) {
+			tc.diags.reportCode(e.args[0].pos, "gofa.semantic-error", "cannot convert %s to %s", actual, expected)
+		}
+	}
+	result := tc.c.goType(target)
+	return tc.finishCall(e, scope, result, false, name)
+}
+
 func isEmptyInterfaceType(t types.Type) bool {
 	if t == nil {
 		return false
@@ -2680,6 +2748,9 @@ func (tc *typeChecker) isGoNilable(t Type) bool {
 	case kindPointer:
 		return true
 	case kindNamed:
+		if t.IsNamed("any") {
+			return true
+		}
 		gt := tc.goTypeOf(t)
 		if gt == nil {
 			return false
@@ -2772,7 +2843,9 @@ func (tc *typeChecker) checkGoArgsWith(e *expr, scope *typedScope, fn *types.Sig
 		if isEmptyInterfaceType(targetGo) {
 			tc.planCallArg(e, i, Type{}, argValue)
 			if _, ok := prechecked[i]; !ok {
-				tc.expr(a, scope, Type{})
+				if isVoidType(tc.expr(a, scope, typeBasic("any"))) {
+					tc.diags.reportCode(a.pos, "gofa.semantic-error", "expression has no value")
+				}
 			}
 			continue
 		}

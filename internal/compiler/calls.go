@@ -13,6 +13,7 @@ const (
 	callGoFunc
 	callGoMethod
 	callGoValue
+	callGoConversion
 	callBuiltin
 	callCollection
 	callChannel

@@ -302,8 +302,17 @@ func (v *validator) call(e *expr, scope *localScope) {
 				v.diags.report(e.pos, "unknown function %s", full)
 			}
 		} else if p := v.c.packages[pkg]; p != nil {
-			obj, ok := p.Scope().Lookup(e.atom).(*types.Func)
-			if !ok || !obj.Exported() {
+			obj := p.Scope().Lookup(e.atom)
+			switch obj := obj.(type) {
+			case *types.Func:
+				if !obj.Exported() {
+					v.diags.report(e.pos, "unknown Go function %s", full)
+				}
+			case *types.TypeName:
+				if !obj.Exported() || !goConversionTarget(obj.Type()) {
+					v.diags.report(e.pos, "unknown Go function %s", full)
+				}
+			default:
 				v.diags.report(e.pos, "unknown Go function %s", full)
 			}
 		}

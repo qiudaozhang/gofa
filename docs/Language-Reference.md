@@ -148,7 +148,7 @@ fn main() {
 开发版调用 Go 可变参数函数或方法时，可将匹配参数切片类型的列表放在最后展开，如 `fmt.Sprintf("%d %s", ...values)`，其中 `values` 为 `List<any>`。展开前只能传固定参数，不能混用单独的可变参数。
 
 
-- 直接调用 Go 包函数、方法、字段、常量、变量和泛型；`as` 别名避免冲突。
+- 直接调用 Go 包函数、方法、字段、常量、变量和泛型；`as` 别名避免冲突。Go 命名基础类型（如 `time.Duration`）可通过类型调用显式转换，例如 `time.Duration(seconds) * time.Second`。向 Go `any` 或接口参数传递表达式时，`nil` 可作为分支值，例如 `if ready { value } else { nil }`。
 - `mut` 参数对应 Go 指针/引用修改；Go 返回的指针和回调签名确定的引用参数保留底层引用，指针参数可写 `*T`。
 - Go 返回的指针、接口、通道和函数值保留 Go nil 语义，不自动包装为 `T?`；需要缺值语义时用显式 `T?`，空引用检查用 `== nil`。
 - 三值解构、多返回值与 error 可交给 `raw`；`?? throw error(...)` 用于把 Gofa 可选值转换为显式错误。Go 单 `error` 返回在 `let`/`throw` 上下文作为 `error` 值，在 `try`/`discard`/直接语句上下文按 `throws` 检查（`gofa.unhandled-error`）。

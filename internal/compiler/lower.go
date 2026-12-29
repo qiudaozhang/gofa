@@ -431,6 +431,10 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 		} else {
 			sig = signature{callee: qualifiedIRName(name), name: name}
 		}
+	case callGoConversion:
+		foreign = true
+		name := e.base.atom + "." + e.atom
+		sig = signature{callee: qualifiedIRName(name), name: name}
 	case callGoMethod:
 		foreign = true
 		receiver := g.eval(e.base)
