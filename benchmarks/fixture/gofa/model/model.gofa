@@ -1,0 +1,5 @@
+package model
+
+pub fn score(n: int) -> int {
+    return (n * 37 + 11) % 101
+}

@@ -43,20 +43,20 @@
 - 算术/比较/逻辑：`+ - * / % == != < <= > >= && || !`；`&&`/`||` 短路；字符串 `+` 与 `${expr}` 插值。
 - 基本类型：布尔运算强制求值顺序；函数实参、二元运算、记录字面量、集合字面量按源码从左到右求值一次。
 - 区间：`a..<b`（不含上界）与 `a..=b`（含上界）；切片支持 `xs[i..<j]`、`xs[i..]`、`xs[..<j]`、`xs[..]`（适用于 `string` 与 `List<T>`）。
-- 可选访问：`value?.field`、`index ?? fallback`（右侧惰性求值）、`match opt { nil => ... Some(x) => ... }`、`if let x = opt { ... }`。
+- 可选访问：`value?.field`、`index ?? fallback`（右侧惰性求值；`??` 优先级最低且右结合，比较时写 `(value ?? 0) == 1`）、`match opt { nil => ... Some(x) => ... }`、`if let x = opt { ... }`。
 - 字符串插值 `"文本 ${expr}"` 内可直接写嵌套字符串字面量、原始字符串、花括号与注释；反引号 `\`...\`` 为原始字符串。
 - 字符串方法：`len()` / `byteLen()` 返回字节长度，`bytes() -> List<byte>`、`runes() -> List<rune>` 返回拷贝。
-- `if cond { ... } else { ... }` 可作有值表达式，两个分支须产生兼容类型；`else if` 可连续使用。
-- `match subject { pattern => expr, ... }`：支持枚举变体、字面量、`|` 备选、守卫 `if`、`_` 通配、`nil`/`Some(x)`、`Some(x) if cond`；要求穷尽（否则 `E0401`）。
-- Lambda：`x => x * 2`、`(a, b) => a + b`、`() => expr` 与带块 Lambda。
-- 列表/Map 字面量：`[1, 2, 3]`、`Map<int, string> { 1: "a" }`；空字面量需要类型上下文。
+- `if cond { ... } else { ... }` 可作有值表达式，两个分支须产生兼容类型；有值 `if` 表达式可连续写 `else if`，语句级 `if` 需嵌套 `else { if ... }`（不支持语句级 `else if` 简写）。
+- `match subject { pattern => expr, ... }`：支持枚举变体、字面量、`|` 备选、守卫 `if`、`_` 通配、`nil`/`Some(x)`、`Some(x) if cond`；要求穷尽（否则 `E0401`）。`match` 只能作表达式（赋值、`return`、函数表达式体等），不能作独立语句；分支结果不能直接写 `throw`，错误分支用语句级 `if`/`throw` 或辅助函数。
+- Lambda：`x => x * 2`、`(a, b) => a + b`、`() => expr`（表达式体，参数类型由上下文提供；不支持带块 Lambda）。
+- 列表/Map 字面量：`[1, 2, 3]`、`{ 1: "a" }`；Map 字面量不写 `Map<K, V>` 前缀，由类型标注或上下文确定键值类型；空字面量需要类型上下文。
 
 ## 语句与控制流
 
 - `let name = expr`、`let name: T = expr`、`var name = expr`；支持元组解构（`let (a, b) = pair()`，`_` 忽略）与结构体按字段名解构：
   `let { x, y: py, ignored: _ } = point`。
 - `if` / `if let`，`for` 区间与集合迭代，`for (index, value) in values.enumerated()`，`for` 通道迭代，`while` 未实现，使用 `loop { ... }` 无限循环配合 `return`/`break`。
-- `break`、`continue`、`return`；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
+- `break`、`continue`、`return`；`break`/`continue` 只在 `loop { ... }` 内可用（`for` 循环中用条件守卫，不直接 `break`/`continue`）；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
 - `go call()` 启动不返回结果的非 `throws` 调用；`select` 支持通道发送/接收与 `default`。
 - 测试声明：`test "名称" { ... }`，`assert condition` 仅在测试中可用。
 
@@ -89,6 +89,7 @@ caught: bad input
 ```
 
 - `throws` 在签名末尾；`throw value` 仅允许在 `throws` 函数中或经 `try ... catch` 恢复。
+- `try expr catch err { ... }` 是表达式：`catch` 分支必须产生与成功结果兼容的值，或在分支内 `return`/`throw` 退出；void 调用可用空 `catch` 块忽略错误。
 - 调用可能失败的函数时必须处理错误：`try call()`（向上传播或由外层 `try ... catch` 捕获）、`try call() catch err { ... }`、`discard call()`（明确丢弃结果与错误），或交给 `defer` 中显式处理。
 - `wrap(err, "message")` 保留 Go `%w` 原因链；`raw call()` 保留 Go 多返回值中的有效数据与末位 `error`，配合 `if let`/解构使用。
 - `T?` 与 `nil` 表示 Gofa 缺失值；`T?` 不允许嵌套压平；`T?` 与 `T` 不能隐式互转，浮点/指针零值保持有效值。Go 的指针、接口、通道和函数值保留 Go nil 语义，可直接与 `nil` 比较或赋 `nil`，不属于 Gofa `T?`。
@@ -130,9 +131,9 @@ fn main() {
 
 ## 集合方法
 
-- `List<T>`：`len()`、`push(x)`、`get(i) -> T?`、`filter(fn)`、`map(fn)`、`sortedBy(fn)`、`take(n)`、`clone()`；下标越界 panic，`get` 返回可选值。
+- `List<T>`：`len()`、`push(x)`、`get(i) -> T?`、`filter(fn)`、`map(fn)`、`sortedBy(fn)`、`take(n)`、`clone()`；下标越界 panic，`get` 返回可选值；列表/Map 没有 `==` 结构比较，需逐项比较。
 - `string` 上也可调用 `bytes()`/`runes()`/`byteLen()`，与 `std/text` 的文本函数配合。
-- `Map<K, V>`：下标读取返回 `V?`；`getEntry` 区分缺失与有效空值；`len()`；键必须可比较。
+- `Map<K, V>`：下标读取返回 `V?`；`let (value, ok) = map.getEntry(key)` 区分缺失与有效空值（`getEntry` 仅支持两变量解构，不能作一等值或单独赋值）；`len()`、`remove(key)`、`clone()`；键必须可比较。
 - `for` 迭代 Map 的顺序不保证；需要稳定顺序请先排序；集合回调对空集合不调用。
 - 详细标准库 API（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`、`time`、`env`、`os`、`json`、`context`）见[标准库索引](Standard-Library.md)。
 
@@ -153,7 +154,7 @@ fn main() {
 | `gofa init [--module path] [目录]` | 创建 `go.mod`、`main.gofa`、`main_test.gofa` |
 | `gofa check [--tests] <路径>` | 只检查不执行；目录包与 `./...` |
 | `gofa fmt [--check] <路径>` | 格式化或只检查差异 |
-| `gofa emit [--lines] <路径>` | 输出生成 Go；`--lines` 附带 `//line` 源映射 |
+| `gofa emit [--lines] <路径>` | 输出目标包生成 Go；`--lines` 附带 `//line` 源映射；多包项目对每个子包目录/文件分别执行 |
 | `gofa run <路径>` / `gofa build [-o out] <路径>` | 构建并运行/构建二进制；默认拒绝覆盖已有输出 |
 | `gofa test [-race] <路径...>` | 编译运行 `_test.gofa` |
 | `gofa tidy [--dry-run]` / `gofa vendor [--dry-run]` | 维护 Go 依赖与 vendor（含 Gofa 源码模块） |
@@ -164,4 +165,4 @@ fn main() {
 
 ## 已实现与尚未实现
 
-已实现范围以根 README 和 M1–M20 工程记录为准。当前仍不支持或有意延期：默认参数、命名实参、可失败 Lambda、嵌套模式、完整 DAP 调试适配器、函数级增量编译、`gofa test` 结果缓存、标准库独立版本与结构体 JSON 反射、复杂 Go 联合/交叉约束的本地化诊断、`any` 到具体类型的动态转换。
+已实现范围以根 README 和 M1–M21 工程记录为准。当前仍不支持或有意延期：默认参数、命名实参、可失败 Lambda、嵌套模式、完整 DAP 调试适配器、函数级增量编译、`gofa test` 结果缓存、标准库独立版本与结构体 JSON 反射、复杂 Go 联合/交叉约束的本地化诊断、`any` 到具体类型的动态转换。

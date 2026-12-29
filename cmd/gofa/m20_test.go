@@ -3,6 +3,8 @@ package main
 import (
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -21,8 +23,8 @@ func TestRuntimeStackLocatesGofaSourceAndEmitLines(t *testing.T) {
 		t.Fatalf("expected runtime panic: %s", out)
 	}
 	if !strings.Contains(out, "panic: runtime error: index out of range") ||
-		!strings.Contains(out, filepath.Join(root, "main.gofa")+":3") ||
-		!strings.Contains(out, filepath.Join(root, "main.gofa")+":6") ||
+		!containsSourceLocation(out, filepath.Join(root, "main.gofa"), 3) ||
+		!containsSourceLocation(out, filepath.Join(root, "main.gofa"), 6) ||
 		strings.Contains(out, "gofa.go") {
 		t.Fatalf("runtime stack does not point at Gofa source:\n%s", out)
 	}
@@ -45,7 +47,15 @@ func TestRuntimeStackLocatesGofaSourceAndEmitLines(t *testing.T) {
 	cmd := exec.Command(built)
 	cmd.Dir = t.TempDir()
 	runOut, runErr := cmd.CombinedOutput()
-	if runErr == nil || !strings.Contains(string(runOut), filepath.Join(root, "main.gofa")+":3") {
+	if runErr == nil || !containsSourceLocation(string(runOut), filepath.Join(root, "main.gofa"), 3) {
 		t.Fatalf("built stack: %v %s", runErr, runOut)
 	}
+}
+
+func containsSourceLocation(text, file string, line int) bool {
+	haystack, needle := filepath.ToSlash(text), filepath.ToSlash(file)
+	if runtime.GOOS == "windows" {
+		haystack, needle = strings.ToLower(haystack), strings.ToLower(needle)
+	}
+	return strings.Contains(haystack, needle+":"+strconv.Itoa(line))
 }

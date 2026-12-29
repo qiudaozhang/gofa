@@ -1,0 +1,28 @@
+struct Row {
+    id: int
+    label: string
+    weight: int
+}
+
+fn buildRows(count: int) -> List<Row> {
+    var rows: List<Row> = []
+    for i in 0..<count {
+        let label = "row-${i}-${i % 13}"
+        rows.push(Row { id: i, label, weight: (i * 37 + 11) % 101 })
+    }
+    return rows
+}
+
+pub fn RunWorkload(count: int) -> int {
+    let filtered = buildRows(count).filter(row => row.weight % 3 != 0)
+    let sorted = filtered.sortedBy(row => row.weight)
+    var total = 0
+    for row in sorted {
+        total += row.weight + row.label.len()
+    }
+    return total
+}
+
+fn main() {
+    println(RunWorkload(1200))
+}

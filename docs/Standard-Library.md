@@ -59,7 +59,7 @@ M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17
 |---|---|---|---|
 | `groupBy<T, K: comparable>(items, key) -> Map<K, List<T>>` | 按输入顺序调用 `key` 恰好一次并分组；空输入返回空 Map；键相等沿用 Go `comparable` 规则；Map 迭代顺序不保证；`K` 仅出现在回调结果时可能需要显式类型实参（如 `groupBy<string, int>`） | 返回新 Map 和新桶列表；元素按值复制，嵌套集合仍为浅共享 | Go `map[K][]T` 与 `append` |
 
-集合边界：`filter`/`map`/`sortedBy`/`groupBy` 对空集合不调用回调；非空集合各项回调一次；`sortedBy` 稳定排序；`clone`/`take` 只复制外层切片，内层集合仍共享底层存储；`Map` 不存在时下标读取返回可选值，`getEntry` 区分“键存在但值为空”。
+集合边界：`filter`/`map`/`sortedBy`/`groupBy` 对空集合不调用回调；非空集合各项回调一次；`sortedBy` 稳定排序；`clone`/`take` 只复制外层切片，内层集合仍共享底层存储；`Map` 不存在时下标读取返回可选值，`let (value, ok) = map.getEntry(key)` 区分“键存在但值为空”（仅支持两变量解构）；Map 字面量写作 `{ key: value }` 并由类型上下文推断键值类型。
 
 ## `std/io`
 

@@ -1,0 +1,39 @@
+import gofa "model"
+
+struct Item {
+    id: int
+    label: string
+    weight: int
+}
+
+fn buildItems(count: int) -> List<Item> {
+    var items: List<Item> = []
+    for i in 0..<count {
+        let label = "item-${i}-${i % 13}"
+        items.push(Item { id: i, label, weight: model.score(i) })
+    }
+    return items
+}
+
+pub fn RunWorkload(count: int) -> int {
+    let filtered = buildItems(count).filter(item => item.weight % 3 != 0)
+    let sorted = filtered.sortedBy(item => item.weight)
+    var total = 0
+    for item in sorted {
+        total += item.weight + item.label.len()
+    }
+    return total
+}
+
+pub fn Render(count: int) -> string {
+    let sorted = buildItems(count).sortedBy(item => item.weight)
+    var out = ""
+    for item in sorted.take(20) {
+        out += "${item.id}:${item.label}:${item.weight}\n"
+    }
+    return out
+}
+
+fn main() {
+    println(RunWorkload(2000))
+}

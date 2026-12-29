@@ -79,7 +79,7 @@ func TestRuntimePanicMapsToGofaSource(t *testing.T) {
 		t.Fatalf("expected panic, got %q", out)
 	}
 	text := string(out)
-	if !strings.Contains(text, file+":3") || !strings.Contains(text, file+":6") {
+	if !containsSourceLocation(text, file, 3) || !containsSourceLocation(text, file, 6) {
 		t.Fatalf("stack does not name Gofa source %s:\n%s", file, text)
 	}
 	if strings.Contains(text, "gofa.go") {

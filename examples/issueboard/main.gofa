@@ -1,20 +1,16 @@
 import "net/http"
 import "os"
 
-fn databasePath() {
+fn databasePath() -> string {
     let path = os.Getenv("GOFA_DB")
     if path == "" { return "issues.db" }
     return path
 }
 
-fn serve(w: http.ResponseWriter, r: http.Request) {
-    try handle(w, r, databasePath()) catch err {
-        println(err)
-        http.Error(w, "database unavailable", 500)
-    }
-}
-
 fn main() throws {
-    http.HandleFunc("/issues", serve)
+    let store = try openStore(databasePath())
+    defer discard store.close()
+    let app = App { store: store }
+    http.HandleFunc("/issues", app.serve)
     try http.ListenAndServe("127.0.0.1:8091", nil)
 }

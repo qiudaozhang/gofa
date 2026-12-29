@@ -1,0 +1,4 @@
+# sku|name|quantity|unitPrice
+A-100|Native Goose|2|4500
+B-200|Rice 5kg|3|2990
+C-300|Olive Oil|1|6800

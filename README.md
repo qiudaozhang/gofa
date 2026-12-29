@@ -4,7 +4,7 @@
 
 Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清晰 Go 互操作**的实验性静态语言。Gofa 源码经过独立解析、语义检查、lowering/IR 与 Go 后端渲染后生成可读的 Go 代码，由 Go 工具链构建、测试和运行。
 
-当前实现覆盖 M1 至 M20：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、统一组件版本对应（当前 `0.0.0-dev` 开发占位，不预设发布号）与 CI 矩阵和带校验值的本地安装包；M20 增加完整 token 诊断范围与 `E0201` 快速修复、增量符号索引、请求取消/恢复与过期诊断保护、运行时堆栈到 `.gofa` 源码与 `gofa emit --lines` 生成 Go 的定位，以及教程/语言参考/迁移对照/诊断手册和 CI 执行的可运行文档示例。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
+当前实现覆盖 M1 至 M21：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、统一组件版本对应（当前 `0.0.0-dev` 开发占位，不预设发布号）与 CI 矩阵和带校验值的本地安装包；M20 增加完整 token 诊断范围与 `E0201` 快速修复、增量符号索引、请求取消/恢复与过期诊断保护、运行时堆栈到 `.gofa` 源码与 `gofa emit --lines` 生成 Go 的定位，以及教程/语言参考/迁移对照/诊断手册和 CI 执行的可运行文档示例；M21 通过 inventory 批量 CLI、订单库与服务、Issueboard/Pipeline 并发和固定 M11/手写 Go 性能对照验证真实工作负载，完成 Beta 候选冻结清单与独立文档试用，并补齐幂等提交、请求超时/取消、Issueboard 初始化与请求生命周期分离及 Pipeline 超时/并发取消/关闭传播测试。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
 
 开发计划见 [Gofa 发展路线图](docs/Roadmap.md)。其中列出 M11 之后的开发顺序、待选设计和 1.0 验收条件。
 
@@ -93,6 +93,7 @@ fn main() throws {
 | [hello.gofa](examples/hello.gofa) | 入口、错误传播、显式 discard |
 | [port.gofa](examples/port.gofa) | 公开签名、错误恢复、`wrap` |
 | [tasks.gofa](examples/tasks.gofa) | 使用 `std/text` 与 `std/fs` 的任务清单（[tasks-baseline.gofa](examples/tasks-baseline.gofa) 为直接调用 Go 的回归基线） |
+| [inventory](examples/inventory/main.gofa) | 清单与批量数据 CLI：解析校验、排序汇总、原子替换输出与失败不覆盖原文件 |
 | [orderreport.gofa](examples/orderreport.gofa) | 读取 JSON 配置、导入订单 JSON Lines 并生成统计报告（`std/json`、`std/time`、`std/context`、`std/fs`、`std/env`、`std/os`） |
 | [expressions](examples/expressions/main.gofa) | 泛型、接口约束、枚举与 `match`、方法 |
 | [pipeline](examples/pipeline/main.gofa) | 通道、`go`、`select`、取消与等待 |
@@ -302,6 +303,8 @@ cd examples/issueboard
   - [M18 日常应用与 Go 互操作](docs/Engineering-M18.md)
   - [M19 项目、依赖与可安装工具链](docs/Engineering-M19.md)
   - [M20 诊断、编辑器、调试与学习路径](docs/Engineering-M20.md)
+  - [M21 真实工作负载与 Beta](docs/Engineering-M21.md)
+  - [Beta 候选冻结清单](docs/Beta-Candidate.md)
   - [标准库预览](docs/Standard-Library.md)
   - [版本对应与本地安装包](docs/Versioning.md)
 - [VS Code 扩展](editors/vscode/README.md)
@@ -336,6 +339,7 @@ go test -race -count=1 ./...
 (cd examples/api && ../../bin/gofa test -race ./...)
 (cd examples/issueboard && ../../bin/gofa test -race ./...)
 (cd examples/orders && ../../bin/gofa test -race ./...)
+(cd examples/inventory && ../../bin/gofa test -race ./...)
 node editors/vscode/bridge.test.js "$PWD/bin/gofa"
 GOOS=windows GOARCH=amd64 go test -c -o /tmp/gofa-compiler.test.exe ./internal/compiler
 ```

@@ -1,3 +1,5 @@
+import std "time"
+
 fn managed(input: Recv<int>, output: Send<int>, stop: Recv<bool>, done: Send<bool>) {
     defer close(done)
     forward(input, output, stop)
@@ -60,4 +62,82 @@ test "缓冲通道与非阻塞选择" {
         default => { n += 1 }
     }
     assert n == 9
+}
+
+fn cancelAfter(stop: Send<bool>, milliseconds: i64) {
+    try time.sleepMillis(milliseconds) catch err {}
+    close(stop)
+}
+
+fn stage(input: Recv<int>, output: Send<int>, stop: Recv<bool>, done: Send<bool>) {
+    defer close(done)
+    defer close(output)
+    forward(input, output, stop)
+}
+
+fn source(count: int, output: Send<int>, done: Send<bool>) {
+    defer close(done)
+    for value in 1..=count {
+        output <- value
+    }
+    close(output)
+}
+
+test "超时取消阻塞的转发" {
+    let input = channel<int>()
+    let output = channel<int>()
+    let stop = channel<bool>()
+    let done = channel<bool>()
+    go managed(input, output, stop, done)
+    go cancelAfter(stop, 10)
+    let (value, ok) = <-done
+    assert !ok && !value
+}
+
+test "并发取消共享停止信号" {
+    let input = channel<int>()
+    let output = channel<int>(16)
+    let stop = channel<bool>()
+    let done0 = channel<bool>()
+    let done1 = channel<bool>()
+    let done2 = channel<bool>()
+    let done3 = channel<bool>()
+    go managed(input, output, stop, done0)
+    go managed(input, output, stop, done1)
+    go managed(input, output, stop, done2)
+    go managed(input, output, stop, done3)
+    input <- 1
+    input <- 2
+    close(stop)
+    for done in [done0, done1, done2, done3] {
+        let (value, ok) = <-done
+        assert !ok && !value
+    }
+}
+
+test "多阶段关闭传播且结果有序" {
+    let input = channel<int>()
+    let middle = channel<int>()
+    let output = channel<int>(4)
+    let stop = channel<bool>()
+    let sourceDone = channel<bool>()
+    let firstDone = channel<bool>()
+    let secondDone = channel<bool>()
+    go source(10, input, sourceDone)
+    go stage(input, middle, stop, firstDone)
+    go stage(middle, output, stop, secondDone)
+    var sum = 0
+    var expected = 1
+    for value in output {
+        assert value == expected
+        expected += 1
+        sum += value
+    }
+    assert sum == 55 && expected == 11
+    let (sourceValue, sourceOk) = <-sourceDone
+    let (firstValue, firstOk) = <-firstDone
+    let (secondValue, secondOk) = <-secondDone
+    assert !sourceOk && !sourceValue
+    assert !firstOk && !firstValue
+    assert !secondOk && !secondValue
 }

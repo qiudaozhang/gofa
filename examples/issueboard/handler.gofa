@@ -1,10 +1,13 @@
 import "database/sql"
+import "context" as gocontext
 import "modernc.org/sqlite" as _
 import "github.com/google/uuid"
 import "encoding/json"
 import "errors"
 import "strconv"
 import "strings"
+import "time"
+import "net/http"
 import gofa "collections"
 import gofa "domain"
 
@@ -15,6 +18,136 @@ struct Issue {
     pub closed: bool
 }
 
+struct IssueLookup {
+    issue: Issue
+    found: bool
+}
+
+// Store owns the database handle and schema for the lifetime of the process.
+// Requests share it; each request gets its own timeout and statement lifecycle.
+struct Store {
+    db: *sql.DB
+
+    fn initSchema() -> () throws {
+        discard try self.db.Exec("CREATE TABLE IF NOT EXISTS issues (id TEXT PRIMARY KEY, title TEXT NOT NULL, priority INTEGER NOT NULL CHECK(priority BETWEEN 1 AND 5), closed INTEGER NOT NULL DEFAULT 0)")
+    }
+
+    fn close() -> () throws {
+        try self.db.Close()
+    }
+
+    fn queryIssue(ctx: gocontext.Context, id: string) -> IssueLookup throws {
+        var title = ""
+        var priority = 0
+        var closed = false
+        try self.db.QueryRowContext(ctx, "SELECT title, priority, closed FROM issues WHERE id = ?", id).Scan(mut title, mut priority, mut closed) catch err {
+            if errors.Is(err, sql.ErrNoRows) {
+                return IssueLookup { issue: Issue { id: "", title: "", priority: 0, closed: false }, found: false }
+            }
+            throw err
+        }
+        return IssueLookup { issue: Issue { id, title, priority, closed }, found: true }
+    }
+
+    fn handle(w: http.ResponseWriter, r: http.Request) throws {
+        if !collections.within(r.Method, ["POST", "GET", "PATCH"]) {
+            w.Header().Set("Allow", "GET, POST, PATCH")
+            http.Error(w, "unsupported method", 405)
+            return
+        }
+        let parent = r.Context()
+        let (ctx, cancel) = gocontext.WithTimeout(parent, 2 * time.Second)
+        defer cancel()
+        try self.serveRequest(ctx, w, r) catch err {
+            let status = if errors.Is(err, gocontext.DeadlineExceeded) {
+                504
+            } else if errors.Is(err, gocontext.Canceled) {
+                503
+            } else {
+                500
+            }
+            http.Error(w, "database unavailable", status)
+        }
+    }
+
+    fn serveRequest(ctx: gocontext.Context, w: http.ResponseWriter, r: http.Request) -> () throws {
+        let query = r.URL.Query()
+        if r.Method == "POST" {
+            let title = strings.TrimSpace(query.Get("title"))
+            let raw = collections.first<string>(query["priority"] ?? ["3"]) ?? "3"
+            let priority = try strconv.Atoi(raw) catch err { 0 }
+            if !domain.valid(title, priority) {
+                http.Error(w, "invalid title or priority", 400)
+                return
+            }
+            let requested = strings.TrimSpace(query.Get("id"))
+            let id = if requested == "" { uuid.NewString() } else { requested }
+            let result = try self.db.ExecContext(ctx, "INSERT INTO issues(id, title, priority) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING", id, title, priority)
+            let changed = try result.RowsAffected()
+            if changed == 1 {
+                try respond(w, 201, Issue { id, title, priority, closed: false })
+                return
+            }
+            let lookup = try self.queryIssue(ctx, id)
+            if !lookup.found {
+                throw error("duplicate issue disappeared")
+            }
+            if lookup.issue.title != title || lookup.issue.priority != priority {
+                http.Error(w, "conflicting duplicate id", 409)
+                return
+            }
+            try respond(w, 200, lookup.issue)
+            return
+        }
+
+        let id = query.Get("id")
+        if id == "" {
+            http.Error(w, "missing id", 400)
+            return
+        }
+        let lookup = try self.queryIssue(ctx, id)
+        if !lookup.found {
+            http.Error(w, "not found", 404)
+            return
+        }
+        var issue = lookup.issue
+        if r.Method == "PATCH" {
+            let result = try self.db.ExecContext(ctx, "UPDATE issues SET closed = 1 WHERE id = ? AND closed = 0", id)
+            let changed = try result.RowsAffected()
+            if changed == 0 {
+                http.Error(w, "already closed", 409)
+                return
+            }
+            issue.closed = true
+        }
+        try respond(w, 200, issue)
+    }
+}
+
+fn openStore(path: string) -> Store throws {
+    let db = try sql.Open("sqlite", path)
+    db.SetMaxOpenConns(1)
+    try db.Ping()
+    let store = Store { db: db }
+    try store.initSchema() catch err {
+        try db.Close() catch closeErr {
+            println(closeErr)
+        }
+        throw err
+    }
+    return store
+}
+
+struct App {
+    store: Store
+
+    fn serve(w: http.ResponseWriter, r: http.Request) {
+        try self.store.handle(w, r) catch err {
+            http.Error(w, "database unavailable", 500)
+        }
+    }
+}
+
 fn respond(w: http.ResponseWriter, status: int, issue: Issue) throws {
     let body = try json.Marshal(issue)
     w.Header().Set("Content-Type", "application/json")
@@ -23,56 +156,4 @@ fn respond(w: http.ResponseWriter, status: int, issue: Issue) throws {
         println(err)
         0
     }
-}
-
-fn handle(w: http.ResponseWriter, r: http.Request, path: string) throws {
-    let query = r.URL.Query()
-    if !collections.within(r.Method, ["POST", "GET", "PATCH"]) {
-        w.Header().Set("Allow", "GET, POST, PATCH")
-        http.Error(w, "unsupported method", 405)
-        return
-    }
-    let db = try sql.Open("sqlite", path)
-    defer try db.Close() catch err { println(err) }
-    discard try db.Exec("CREATE TABLE IF NOT EXISTS issues (id TEXT PRIMARY KEY, title TEXT NOT NULL, priority INTEGER NOT NULL CHECK(priority BETWEEN 1 AND 5), closed INTEGER NOT NULL DEFAULT 0)")
-    if r.Method == "POST" {
-        let title = strings.TrimSpace(query.Get("title"))
-        let raw = collections.first<string>(query["priority"] ?? ["3"]) ?? "3"
-        let priority = try strconv.Atoi(raw) catch err { 0 }
-        if !domain.valid(title, priority) {
-            http.Error(w, "invalid title or priority", 400)
-            return
-        }
-        let id = uuid.NewString()
-        discard try db.Exec("INSERT INTO issues(id, title, priority) VALUES (?, ?, ?)", id, title, priority)
-        try respond(w, 201, Issue { id, title, priority, closed: false })
-        return
-    }
-
-    let id = query.Get("id")
-    if id == "" {
-        http.Error(w, "missing id", 400)
-        return
-    }
-    var title = ""
-    var priority = 0
-    var closed = false
-    let row = db.QueryRow("SELECT title, priority, closed FROM issues WHERE id = ?", id)
-    try row.Scan(mut title, mut priority, mut closed) catch err {
-        if errors.Is(err, sql.ErrNoRows) {
-            http.Error(w, "not found", 404)
-            return
-        }
-        throw err
-    }
-    if r.Method == "PATCH" {
-        let result = try db.Exec("UPDATE issues SET closed = 1 WHERE id = ? AND closed = 0", id)
-        let changed = try result.RowsAffected()
-        if changed == 0 {
-            http.Error(w, "already closed", 409)
-            return
-        }
-        closed = true
-    }
-    try respond(w, 200, Issue { id, title, priority, closed })
 }

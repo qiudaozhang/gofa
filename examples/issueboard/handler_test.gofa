@@ -1,31 +1,108 @@
 import "net/http/httptest"
+import "context" as gocontext
 
-fn request(method: string, url: string, path: string, status: int) -> string throws {
+fn request(app: App, method: string, url: string, status: int) -> string throws {
     let w = httptest.NewRecorder()
     let r = httptest.NewRequest(method, url, nil)
-    try handle(w, r, path)
+    app.serve(w, r)
     if w.Code != status {
-        throw error("unexpected HTTP status ${w.Code} for ${method} ${url}")
+        throw error("unexpected HTTP status ${w.Code} for ${method} ${url}: ${w.Body.String()}")
     }
     return w.Body.String()
 }
 
-test "工单持久化和重复关闭" {
+fn sendStatus(app: App, method: string, url: string, results: Send<int>) {
+    let w = httptest.NewRecorder()
+    let r = httptest.NewRequest(method, url, nil)
+    app.serve(w, r)
+    results <- w.Code
+}
+
+test "工单持久化、幂等重复提交与重复关闭" {
     let dir = try os.MkdirTemp("", "gofa-issues-")
     defer try os.RemoveAll(dir) catch err { println(err) }
     let path = dir + "/test.db"
-    let body = try request("POST", "/issues?title=alpha", path, 201)
+    let store = try openStore(path)
+    defer discard store.close()
+    let app = App { store: store }
+    let body = try request(app, "POST", "/issues?id=issue-1&title=alpha", 201)
     var item = Issue { id: "", title: "", priority: 0, closed: false }
     try json.Unmarshal(bytes(body), mut item)
-    assert item.priority == 3 && !item.closed
+    assert item.id == "issue-1" && item.priority == 3 && !item.closed
+    let replay = try request(app, "POST", "/issues?id=issue-1&title=alpha", 200)
+    assert replay == body
+    discard try request(app, "POST", "/issues?id=issue-1&title=other", 409)
     let url = "/issues?id=" + item.id
-    assert try request("GET", url, path, 200) == body
-    let updated = try request("PATCH", url, path, 200)
+    assert try request(app, "GET", url, 200) == body
+    let updated = try request(app, "PATCH", url, 200)
     assert strings.Contains(updated, "\"Closed\":true")
-    discard try request("PATCH", url, path, 409)
-    discard try request("GET", "/issues?id=none", path, 404)
-    discard try request("GET", "/issues", path, 400)
-    discard try request("POST", "/issues?title=a&priority=9", path, 400)
-    discard try request("POST", "/issues?title=%20", path, 400)
-    discard try request("DELETE", url, path, 405)
+    discard try request(app, "PATCH", url, 409)
+    discard try request(app, "GET", "/issues?id=none", 404)
+    discard try request(app, "GET", "/issues", 400)
+    discard try request(app, "POST", "/issues?title=a&priority=9", 400)
+    discard try request(app, "POST", "/issues?title=%20", 400)
+    discard try request(app, "DELETE", url, 405)
+}
+
+test "初始化生命周期、超时、取消与关闭" {
+    let dir = try os.MkdirTemp("", "gofa-issues-")
+    defer try os.RemoveAll(dir) catch err { println(err) }
+    let store = try openStore(dir + "/lifecycle.db")
+    let app = App { store: store }
+    discard try request(app, "POST", "/issues?title=live", 201)
+
+    let (expiredCtx, stopExpired) = gocontext.WithTimeout(gocontext.Background(), 0)
+    defer stopExpired()
+    let expiredReq = httptest.NewRequest("GET", "/issues?id=missing", nil).WithContext(expiredCtx)
+    let expiredRec = httptest.NewRecorder()
+    app.serve(expiredRec, expiredReq)
+    assert expiredRec.Code == 504
+
+    let (canceledCtx, stopCanceled) = gocontext.WithCancel(gocontext.Background())
+    stopCanceled()
+    let canceledReq = httptest.NewRequest("GET", "/issues?id=missing", nil).WithContext(canceledCtx)
+    let canceledRec = httptest.NewRecorder()
+    app.serve(canceledRec, canceledReq)
+    assert canceledRec.Code == 503
+
+    try store.close()
+    let closedReq = httptest.NewRequest("GET", "/issues?id=missing", nil)
+    let closedRec = httptest.NewRecorder()
+    app.serve(closedRec, closedReq)
+    assert closedRec.Code == 500
+}
+
+test "并发重复提交与并发读取" {
+    let dir = try os.MkdirTemp("", "gofa-issues-")
+    defer try os.RemoveAll(dir) catch err { println(err) }
+    let store = try openStore(dir + "/concurrent.db")
+    defer discard store.close()
+    let app = App { store: store }
+    let results = channel<int>(8)
+    let url = "/issues?id=shared&title=concurrent&priority=2"
+    for i in 0..<8 {
+        go sendStatus(app, "POST", url, results)
+    }
+    var created = 0
+    var replayed = 0
+    for i in 0..<8 {
+        let (status, ok) = <-results
+        assert ok
+        if status == 201 {
+            created += 1
+        } else {
+            if status == 200 {
+                replayed += 1
+            }
+        }
+    }
+    assert created == 1 && replayed == 7
+
+    for i in 0..<8 {
+        go sendStatus(app, "GET", "/issues?id=shared", results)
+    }
+    for i in 0..<8 {
+        let (status, ok) = <-results
+        assert ok && status == 200
+    }
 }

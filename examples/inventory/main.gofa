@@ -1,0 +1,130 @@
+import std "context"
+import std "fs"
+import std "io"
+import std "os" as stdos
+import std "path"
+import std "text"
+import "os" as goos
+
+struct Item {
+    sku: string
+    name: string
+    quantity: int
+    unitPrice: int
+}
+
+struct Line {
+    sku: string
+    name: string
+    quantity: int
+    total: int
+}
+
+struct Report {
+    lines: List<Line>
+    totalQuantity: int
+    totalValue: int
+}
+
+fn parseLine(raw: string, line: int) -> Item? throws {
+    let content = text.trimSpace(raw)
+    if content == "" || text.hasPrefix(content, "#") {
+        return nil
+    }
+    let parts = text.split(content, "|")
+    if parts.len() != 4 {
+        throw error("line ${line}: expected sku|name|quantity|unitPrice")
+    }
+    let sku = text.trimSpace(parts[0])
+    let name = text.trimSpace(parts[1])
+    if sku == "" || name == "" {
+        throw error("line ${line}: sku and name must not be empty")
+    }
+    let quantity = try text.parseInt(text.trimSpace(parts[2])) catch err {
+        throw wrap(err, "line ${line}: invalid quantity")
+    }
+    let unitPrice = try text.parseInt(text.trimSpace(parts[3])) catch err {
+        throw wrap(err, "line ${line}: invalid unitPrice")
+    }
+    if quantity < 0 || unitPrice < 0 {
+        throw error("line ${line}: quantity and unitPrice must not be negative")
+    }
+    return Item { sku, name, quantity, unitPrice }
+}
+
+fn parse(data: string) -> List<Item> throws {
+    var items: List<Item> = []
+    var seen: Map<string, bool> = {}
+    for (index, raw) in text.splitLines(data).enumerated() {
+        if let item = try parseLine(raw, index + 1) {
+            if seen[item.sku] ?? false {
+                throw error("line ${index + 1}: duplicate sku ${item.sku}")
+            }
+            seen[item.sku] = true
+            items.push(item)
+        }
+    }
+    return items
+}
+
+fn buildReport(items: List<Item>) -> Report {
+    let sorted = items.sortedBy(item => item.sku)
+    var lines: List<Line> = []
+    var totalQuantity = 0
+    var totalValue = 0
+    for item in sorted {
+        let total = item.quantity * item.unitPrice
+        lines.push(Line { sku: item.sku, name: item.name, quantity: item.quantity, total })
+        totalQuantity += item.quantity
+        totalValue += total
+    }
+    return Report { lines, totalQuantity, totalValue }
+}
+
+fn render(report: Report) -> string {
+    var output = "sku|name|quantity|total\n"
+    for line in report.lines {
+        output += "${line.sku}|${line.name}|${line.quantity}|${line.total}\n"
+    }
+    output += "TOTAL||${report.totalQuantity}|${report.totalValue}\n"
+    return output
+}
+
+// Replace the destination atomically through a sibling temporary file so a
+// parse, write or rename failure leaves any existing output untouched.
+fn writeOutput(ctx: context.Context, outputPath: string, content: string) -> () throws {
+    if outputPath == "" || outputPath == "-" {
+        try io.writeStdoutContext(ctx, content)
+        return
+    }
+    try context.check(ctx)
+    let directory = path.dir(outputPath)
+    let temporary = try goos.CreateTemp(directory, ".inventory-*.tmp")
+    let temporaryPath = temporary.Name()
+    defer discard goos.Remove(temporaryPath)
+    try temporary.Close()
+    try fs.writeTextContext(ctx, temporaryPath, content)
+    try goos.Rename(temporaryPath, outputPath)
+}
+
+fn run(ctx: context.Context, inputPath: string, outputPath: string) -> () throws {
+    try context.check(ctx)
+    var data = ""
+    if inputPath == "-" {
+        data = string(try io.readStdinContext(ctx))
+    } else {
+        data = try fs.readTextContext(ctx, inputPath)
+    }
+    let items = try parse(data)
+    let report = buildReport(items)
+    try writeOutput(ctx, outputPath, render(report))
+}
+
+fn main() throws {
+    let args = stdos.args()
+    if args.len() < 2 || args.len() > 3 {
+        throw error("usage: inventory <input|-> [output|-]")
+    }
+    let outputPath = if args.len() == 3 { args[2] } else { "-" }
+    try run(context.background(), args[1], outputPath)
+}

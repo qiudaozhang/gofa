@@ -3389,6 +3389,13 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 	if !list && !isMap && !tc.isStringType(receiver) {
 		return Type{}, false
 	}
+	if isMap && e.atom == "getEntry" {
+		key, _, _ := receiver.MapKeyVal()
+		actual := tc.expr(e.args[0], scope, key)
+		tc.require(e.args[0], actual, key, " in getEntry")
+		tc.diags.reportCode(e.pos, "E0103", "getEntry requires destructuring: let (value, ok) = map.getEntry(key)")
+		return Type{}, true
+	}
 	if tc.isStringType(receiver) {
 		switch e.atom {
 		case "len", "byteLen":

@@ -39,6 +39,7 @@ jobs:
           ./bin/gofa check --tests examples/api
           ./bin/gofa check --tests examples/expressions
           ./bin/gofa check --tests examples/pipeline
+          ./bin/gofa check --tests examples/inventory
       - name: Format check
         run: ./bin/gofa fmt --check ./...
 
@@ -124,5 +125,7 @@ jobs:
         run: cd examples/issueboard && ../../bin/gofa test -race ./...
       - name: Orders example tests
         run: cd examples/orders && ../../bin/gofa test -race ./...
+      - name: Inventory example tests
+        run: cd examples/inventory && ../../bin/gofa test -race ./...
       - name: VS Code bridge test
         run: node editors/vscode/bridge.test.js "$PWD/bin/gofa"

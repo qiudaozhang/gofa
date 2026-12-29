@@ -100,7 +100,7 @@ invalid: strconv.Atoi: parsing "bad": invalid syntax
 invalid=0
 ```
 
-包装错误时保留原因链：`throw wrap(err, "读取配置失败")`。`wrap` 使用 Go 的 `%w` 语义，`std/errors.is` 和 `std/fs.notExist` 等判断仍能识别底层错误。
+包装错误时保留原因链：`throw wrap(err, "读取配置失败")`。`wrap` 使用 Go 的 `%w` 语义，`std/errors.is` 和 `std/fs.notExist` 等判断仍能识别底层错误。`try expr catch err { ... }` 是表达式，`catch` 分支需产生与成功结果兼容的值，或在分支内 `return`/`throw`；成功表达式为 void 时可用空 `catch` 块。
 
 ## 4. 可选值：`T?`、`nil`、`if let`、`?.`、`??`
 
@@ -219,7 +219,7 @@ cd /tmp/gofa-demo
 /path/to/gofa test .
 ```
 
-包目录中的 `.gofa` 文件属于同一包，`pub` 声明才能被其他包导入。项目内导入使用相对路径；跨模块 Gofa 源码导入使用完整模块路径并复用 Go 模块图：
+包目录中的 `.gofa` 文件属于同一包，`pub` 声明才能被其他包导入。项目内导入路径相对于模块根（最近 `go.mod` 所在目录）；跨模块 Gofa 源码导入使用完整模块路径并复用 Go 模块图。下面假设项目根目录就是 `app/`：
 
 ```gofa
 // app/main.gofa
@@ -238,6 +238,8 @@ package lib
 pub fn Greeting() -> string => "hello"
 ```
 
+若模块根是 `app/` 的上一级目录，则应写 `import gofa "app/lib"`。
+
 测试放在 `_test.gofa` 文件中，使用 `test "名称" { ... }` 与 `assert`：
 
 ```gofa
@@ -254,4 +256,4 @@ test "answer" {
 - VS Code 扩展提供语法高亮、补全、诊断、悬停、定义/引用、重命名、格式化与错误快速修复；安装和限制见[编辑器说明](../editors/vscode/README.md)。
 - 诊断格式、错误码、`try`/`discard` 快速修复、运行时堆栈与生成 Go 的对应关系见[诊断手册](Diagnostics.md)。
 - 从 Go 迁移时先阅读 [Go 迁移对照](Go-Migration.md)；完整语法速查见[语言参考](Language-Reference.md)。
-- 可运行示例位于 [examples](../examples)：`tasks.gofa`、`orderreport.gofa`、`api`、`orders`、`issueboard`、`pipeline` 等。
+- 可运行示例位于 [examples](../examples)：`tasks.gofa`、`orderreport.gofa`、`inventory`、`api`、`orders`、`issueboard`、`pipeline` 等。

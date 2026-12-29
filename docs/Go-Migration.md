@@ -73,7 +73,7 @@ value none
 
 要点：
 
-- `try` 必须出现，错误不会静默丢弃；未处理得到 `E0201`。
+- `try` 必须出现，错误不会静默丢弃；未处理得到 `E0201`。`try expr catch err { ... }` 的 catch 分支需产生与成功结果兼容的值，或 `return`/`throw` 退出。
 - 字符串支持 `.bytes()`/`.runes()`/`.byteLen()` 与开放切片 `s[i..]`/`s[..]`；rune 字面量写作 `'a'`；插值内可直接嵌套字符串字面量。
 - 清理调用可写 `defer discard f()` 显式丢弃结果与错误，或 `defer try f() catch err {}` 处理错误。
 - `wrap(err, "parse")` 使用 `%w` 语义，保留 Go 错误链。
