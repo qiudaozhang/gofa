@@ -284,7 +284,7 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 	}
 	// A missing rollback binary must leave both state and history retryable.
 	previous := testExe(filepath.Join(prefix, "versions", "0.0.2-beta", "bin", "gofa"))
-	if err := os.Rename(previous, previous+".saved"); err != nil {
+	if err := os.Rename(previous, filepath.Join(root, "saved-old")); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command("python3", script, "rollback", "--prefix", prefix).CombinedOutput(); err == nil {
@@ -293,13 +293,40 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 	if got := versionAt(); got != "0.0.3-beta/0.0.3-beta" {
 		t.Fatalf("failed rollback changed active version: %s", got)
 	}
-	if err := os.Rename(previous+".saved", previous); err != nil {
+	writeTestFile(t, previous, "broken")
+	if out, err := exec.Command("python3", script, "rollback", "--prefix", prefix).CombinedOutput(); err == nil || !strings.Contains(string(out), "checksum mismatch") {
+		t.Fatalf("expected rollback checksum error: %v: %s", err, out)
+	}
+	if err := os.Remove(previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "saved-old"), previous); err != nil {
 		t.Fatal(err)
 	}
 	run("rollback", "--prefix", prefix)
 	if got := versionAt(); got != "0.0.2-beta/0.0.2-beta" {
 		t.Fatalf("rolled back version = %s", got)
 	}
+	// Re-upgrade after rollback must reuse only intact, registered files.
+	retained := testExe(filepath.Join(prefix, "versions", "0.0.3-beta", "bin", "gofa"))
+	if err := os.Rename(retained, filepath.Join(root, "saved-next")); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, retained, "broken")
+	if out, err := exec.Command("python3", script, "upgrade", pkg2, "--prefix", prefix).CombinedOutput(); err == nil || !strings.Contains(string(out), "checksum mismatch") {
+		t.Fatalf("expected retained checksum error: %v: %s", err, out)
+	}
+	if err := os.Remove(retained); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "saved-next"), retained); err != nil {
+		t.Fatal(err)
+	}
+	run("upgrade", pkg2, "--prefix", prefix)
+	if got := versionAt(); got != "0.0.3-beta/0.0.3-beta" {
+		t.Fatalf("re-upgraded version = %s", got)
+	}
+	run("rollback", "--prefix", prefix)
 	// A corrupted archive must be rejected before changing the installation.
 	bad := filepath.Join(root, "bad.zip")
 	makeCorruptPackage(t, pkg1, bad)

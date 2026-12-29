@@ -60,7 +60,9 @@ python3 scripts/local_toolchain.py upgrade dist/gofa-toolchain-0.0.3-beta.zip --
 python3 scripts/local_toolchain.py rollback --prefix "$HOME/.local/share/gofa"
 ```
 
-升级保留 `versions/<旧版本>`，首次安装后还没有可回退版本。切换版本时，安装器先准备二进制与元数据，最后写入 `state.json`。如果因旧版本文件缺失而回退失败，补齐文件后可重试。
+升级保留 `versions/<旧版本>`，首次安装后还没有可回退版本。切换版本时，安装器先准备二进制与元数据，最后写入 `state.json`。仓库最新版安装器在回退前检查旧版本的文件清单和摘要。文件缺失或损坏时，当前版本和回退记录不变，恢复原文件后可重试。
+
+回退后可用原来的压缩包再次执行同一条 `upgrade` 命令。安装器仅复用已登记、校验通过且清单与压缩包一致的版本，不覆盖同名目录。若目标仍在回退历史中，使用 `rollback` 逐级切换。此改进需要使用更新后的仓库脚本，已发布的 `v0.0.2-beta` 标签内脚本不支持回退后再次升级到保留版本。
 
 结束演练后，可用以下命令卸载。
 

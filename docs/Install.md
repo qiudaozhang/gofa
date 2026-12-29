@@ -28,14 +28,16 @@ GitHub Release 另附所有压缩包的 `SHA256SUMS`。
 
 ## 校验下载
 
-在下载目录中校验（把 `SHA256SUMS` 与压缩包放在同一目录）：
+只需下载本机对应的压缩包和同一版本的 `SHA256SUMS`。在下载目录中选择对应命令，按实际架构修改文件名。看到该文件名和 `OK` 后再解压。缺少匹配记录或校验失败时停止安装。
 
 ```sh
-# macOS
-shasum -a 256 -c SHA256SUMS
+# macOS arm64
+pkg=gofa-toolchain-0.0.2-beta-darwin-arm64.zip
+awk -v pkg="$pkg" '$2 == pkg' SHA256SUMS | shasum -a 256 -c -
 
-# Linux
-sha256sum -c SHA256SUMS
+# Linux amd64
+pkg=gofa-toolchain-0.0.2-beta-linux-amd64.zip
+awk -v pkg="$pkg" '$2 == pkg' SHA256SUMS | sha256sum -c -
 ```
 
 Windows PowerShell 可对单个文件计算哈希后与 `SHA256SUMS` 中对应行比较：

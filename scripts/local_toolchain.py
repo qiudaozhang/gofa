@@ -163,7 +163,11 @@ def safe_extract(archive: Path, dest: Path) -> Path:
     return root
 
 
-def verify_package_tree(root: Path) -> dict:
+def verify_package_tree(root: Path, *, installed_version: str | None = None) -> dict:
+    if installed_version is not None:
+        for entry in root.rglob("*"):
+            if entry.is_symlink() or entry.resolve() != entry:
+                fail(f"linked file in installed version: {entry}")
     sums_path = root / "SHA256SUMS"
     if not sums_path.is_file():
         fail("package is missing SHA256SUMS")
@@ -199,7 +203,10 @@ def verify_package_tree(root: Path) -> dict:
     info = json.loads(version_file.read_text())
     version = info.get("compiler")
     check_version(version)
-    if root.name != f"gofa-toolchain-{version}":
+    if installed_version is not None:
+        if version != installed_version:
+            fail("installed version metadata does not match requested version")
+    elif root.name != f"gofa-toolchain-{version}":
         fail("package version metadata does not match package directory")
     bin_name = "gofa.exe" if (root / "bin" / "gofa.exe").is_file() else "gofa"
     if not (root / "bin" / bin_name).is_file():
@@ -291,12 +298,19 @@ def install_archive(archive: Path, prefix: Path, upgrade: bool) -> dict:
         if upgrade and version == state.get("current"):
             fail(f"version {version} is already installed")
         version_dir = prefix / "versions" / version
-        if version_dir.is_symlink() or version_dir.exists():
-            if not upgrade:
+        reuse = version in state["installed"]
+        if reuse:
+            if version in state["history"]:
+                fail(f"version {version} is in rollback history; use rollback")
+            verify_package_tree(version_dir, installed_version=version)
+            if (root / "SHA256SUMS").read_bytes() != (version_dir / "SHA256SUMS").read_bytes():
+                fail(f"installed version {version} differs from this archive")
+        else:
+            if version_dir.is_symlink() or version_dir.exists():
                 fail(f"version directory already exists: {version}")
-            fail(f"version {version} is already present; rollback or uninstall first")
-        (prefix / "versions").mkdir(parents=True, exist_ok=True)
-        os.replace(root, version_dir)
+            (prefix / "versions").mkdir(parents=True, exist_ok=True)
+            os.replace(root, version_dir)
+            state["installed"].append(version)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if upgrade and state.get("current"):
@@ -304,11 +318,11 @@ def install_archive(archive: Path, prefix: Path, upgrade: bool) -> dict:
         if state["current"] not in history:
             history.append(state["current"])
     state["current"] = version
-    state["installed"].append(version)
     try:
         activate(prefix, state)
     except OSError:
-        shutil.rmtree(version_dir)
+        if not reuse:
+            shutil.rmtree(version_dir)
         raise
     return state
 
@@ -338,6 +352,7 @@ def command_rollback(args: argparse.Namespace) -> None:
     target = history.pop()
     if not (prefix / "versions" / target).is_dir():
         fail(f"previous version {target} is missing")
+    verify_package_tree(prefix / "versions" / target, installed_version=target)
     state["current"] = target
     activate(prefix, state)
     print(f"rolled back to {target} in {prefix}")
