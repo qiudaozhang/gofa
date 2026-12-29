@@ -78,3 +78,39 @@
 - 本地安装包脚本通过 `TestLocalToolchainPackageInstallUpgradeRollbackUninstall` 调用 `scripts/local_toolchain.py` 验证打包与生命周期，并在临时前缀运行安装后的 `gofa version --json`
 
 M19 新增测试位于 [`internal/compiler/m19_test.go`](../internal/compiler/m19_test.go)、[`internal/lsp/m19_test.go`](../internal/lsp/m19_test.go)、[`cmd/gofa/m19_test.go`](../cmd/gofa/m19_test.go) 和 [`internal/version/version_test.go`](../internal/version/version_test.go)。既有 M1–M18 测试、golden 快照、示例和编辑器 bridge 保持通过。
+
+## 两轮健壮性审核与跨平台验证
+
+2026-12-29，针对从 `92a05b9`（含）到 `9d333ed` 的变更完成两轮审核。修复与回归测试一并提交到 [`40fe6ce`](https://github.com/qiudaozhang/gofa/commit/40fe6ce2165bec590dda57e1c2e1d32b7b0c0e76)，组件版本维持 `0.0.0-dev`。
+
+### 第一轮 · 失败恢复、模块解析与插值
+
+| 场景 | 修复后的行为 | 回归测试 |
+|---|---|---|
+| 编译失败后重试 | 同一个 `Project` 再次加载仍会报告错误，修正源码后可以重新编译。模块查询失败会丢弃不完整的列表，取消或超时不会写入外部包错误缓存。 | [TestLoadRetriesFailedPackage、TestVendorManifestRetry](../internal/compiler/m19_test.go) |
+| 嵌套模块与未保存文件 | 编译器与依赖工具按最长模块路径前缀匹配。跨模块检查读取编辑器中未保存的源码，缓存区分源码目录、生成路径和依赖清单。 | [TestNestedModuleOverlay](../internal/compiler/m19_test.go)、[TestResolveNestedGofaModule](../cmd/gofa/m19_test.go) |
+| 依赖整理与回滚 | `tidy` 和 `vendor` 在失败或试运行后报告恢复错误。若旧 vendor 目录无法恢复，保留备份并在错误中给出路径。 | [TestRestoreVendorKeepsBackupOnFailure](../cmd/gofa/m19_test.go) |
+| 本地安装与升级 | 拒绝重复的归档或校验条目，首次安装保护已有二进制。切换版本前先准备文件，最后更新状态。回退失败后可以重试，卸载保留未登记的版本目录。 | [TestLocalToolchainPackageInstallUpgradeRollbackUninstall](../cmd/gofa/m19_test.go) |
+| 字符串插值 | 表达式解析器识别插值的结束位置，能处理嵌套分支、引号中的 `}` 和连续插值。 | [TestNestedInterpolationExpressions](../internal/compiler/m16_test.go) |
+
+### 第二轮 · 语言语义、标准库与编辑器
+
+- **文件复制与 JSON**　`copyFile` 和 `copyFileContext` 在截断普通目标文件前检查已打开的文件句柄，拒绝目录源以及指向同一文件的路径或硬链接。JSON 编码与解析统一限制数组和对象嵌套深度，128 层成功，129 层返回错误。见 [TestCopyRejectsSameFile、TestJSONEncodingDepth](../internal/compiler/m18_test.go)。
+- **跨包可选值**　列表和映射支持双向递归转换，记录解构、枚举构造与匹配、`catch` 分支使用正确的可选值表示。泛型转换依据原始声明，调用方传入的 `Box<int?>` 和 `identity<int?>` 保留调用方类型。见 [跨包运行测试](../internal/compiler/m18_test.go)和 [TestCrossPackageGenerics](../internal/compiler/m5_test.go)。
+- **分支与模式匹配**　有类型提示的分支可以返回 `nil` 或空列表。匹配时区分 `Some(x)` 与 `Some.Ready`，允许未使用的可选模式绑定。连续 `else if` 受语法嵌套深度限制。见 [M16 回归测试](../internal/compiler/m16_test.go)和 [TestParserDepthBudget](../internal/compiler/fuzz_test.go)。
+- **重命名与依赖刷新**　重命名解构变量会把 `{ value }` 展开为 `{ value: renamed }`，保留原字段名。从库模块发起重命名也会检查同一 `go.work` 中未打开的调用文件。VS Code 监听 `gofa-modules.json`，并在请求期间有 Gofa 文档打开、关闭或修改时拒绝过期编辑。见 [局部绑定测试](../internal/lsp/rename_test.go)、[工作区重命名测试](../internal/lsp/m19_test.go)和 [VS Code 桥接测试](../editors/vscode/bridge.test.js)。
+
+### 验证结果
+
+[`40fe6ce` 的 GitHub Actions 运行 #52422760571](https://github.com/qiudaozhang/gofa/actions/runs/52422760571) 首次运行 **6/6 通过**。三个操作系统都执行了短测试，完整回归在 Linux 上执行。
+
+| 任务 | 验证范围 | 结果 |
+|---|---|---|
+| 最低 Go 1.23 | 构建、静态检查、短测试与竞态检测、示例和格式检查 | [通过](https://github.com/qiudaozhang/gofa/actions/runs/52422760571/job/162162552041) |
+| Ubuntu | 稳定版 Go 短测试 | [通过](https://github.com/qiudaozhang/gofa/actions/runs/52422760571/job/162162552494) |
+| macOS | 稳定版 Go 短测试 | [通过](https://github.com/qiudaozhang/gofa/actions/runs/52422760571/job/162162552723) |
+| Windows | 稳定版 Go 短测试及路径、链接、工作区、vendor 和 replace 专项 | [通过](https://github.com/qiudaozhang/gofa/actions/runs/52422760571/job/162162552531) |
+| SQLite 示例 | Go 1.26 工单集成与示例竞态测试 | [通过](https://github.com/qiudaozhang/gofa/actions/runs/52422760571/job/162162552549) |
+| 稳定版 Go 完整回归 | 全仓库检查、格式检查、全量竞态测试、API／工单／订单示例与 VS Code 桥接 | [通过](https://github.com/qiudaozhang/gofa/actions/runs/52422760571/job/162162552488) |
+
+本地在 macOS arm64、Go 1.27.1 上通过了 `go test -count=1 ./...`、`go test -race -short -count=1 ./...`、`go vet ./...`、格式检查和 VS Code 桥接测试。`FuzzParseAndFormat` 在 15 秒的本地模糊测试中执行了 153,726 次，未发现崩溃或重复格式化结果不一致。

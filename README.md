@@ -335,4 +335,6 @@ GOOS=windows GOARCH=amd64 go test -c -o /tmp/gofa-compiler.test.exe ./internal/c
 
 GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 push、PR 和手动触发时运行最低 Go 1.23、跨平台短测试、Go 1.26+ SQLite 示例与稳定版全量回归，并取消同一引用上过期的运行。
 
+2026-12-29 的[两轮健壮性审核](docs/Engineering-M19.md#两轮健壮性审核与跨平台验证)覆盖了失败恢复、跨包可选值、文件复制和工作区重命名等问题。修复提交 `40fe6ce` 的 [6 项 CI 任务全部通过](https://github.com/qiudaozhang/gofa/actions/runs/52422760571)。
+
 新增语言或编译器行为时，应同时补充运行时/诊断测试、必要的 golden 快照、对应工程记录文档，并保持全量回归通过。

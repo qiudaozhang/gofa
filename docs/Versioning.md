@@ -29,7 +29,9 @@
 | 本机已实测 | macOS arm64、Go 1.27.1 | M19 本地全量回归 |
 | 跨平台路径/链接/replace | Linux、macOS、Windows（CI 已通过） | `cross-platform` 矩阵执行 `-short` 测试；Windows 额外运行路径、符号链接与 replace 专项；符号链接不可用的环境会明确跳过该用例 |
 
-本阶段本机实测为 macOS arm64、Go 1.27.1；GitHub Actions 上的 Linux/Windows 短测试、Windows 路径/链接/replace 专项、最低 Go 1.23、Go 1.26 SQLite 示例与稳定版全量回归均已实际通过（2026-12-28）。Windows 上 `gofa run` 使用 `.exe` 临时产物；`gofa build -o <路径>` 在缺少扩展名时也会补 `.exe`，与 Windows 可执行文件约定一致。Windows 支持以 CI 证据为准，发布前仍建议在目标 Windows 机器用本地安装包做一次验收。
+2026-12-29，提交 `40fe6ce` 的 [GitHub Actions 验证](https://github.com/qiudaozhang/gofa/actions/runs/52422760571)全部通过。Linux、macOS 和 Windows 均通过短测试，Linux 另跑了稳定版 Go 完整回归。最低 Go 版本、SQLite 示例和 Windows 专项的结果见[两轮审核与验证记录](Engineering-M19.md#两轮健壮性审核与跨平台验证)。
+
+Windows 上 `gofa run` 使用 `.exe` 临时产物；`gofa build -o <路径>` 在缺少扩展名时也会补 `.exe`，与 Windows 可执行文件约定一致。Windows 支持以 CI 证据为准，发布前仍建议在目标 Windows 机器用本地安装包做一次验收。
 
 ## 本地生成与安装
 
@@ -42,13 +44,11 @@ python3 scripts/local_toolchain.py package --compiler bin/gofa --output dist/gof
 
 包内包含 `gofa-toolchain-0.0.0-dev/bin/gofa`（Windows 为 `gofa.exe`）、`share/gofa/version.json`、`extension/gofa-language-0.0.0-dev.vsix`、`README.txt` 与逐文件 `SHA256SUMS`；同时生成 `.zip.sha256` 侧车校验文件。安装包布局是单个顶层目录，安装器会拒绝路径逃逸、缺失/多余文件和哈希不匹配。
 
-安装、升级、回退与卸载：
+首次安装时，安装器会拒绝覆盖目标前缀下已有的 Gofa 二进制或安装元数据。安装后可查询当前版本。
 
 ```sh
 python3 scripts/local_toolchain.py install dist/gofa-toolchain-0.0.0-dev.zip --prefix "$HOME/.local/share/gofa"
 "$HOME/.local/share/gofa/bin/gofa" version --json
-python3 scripts/local_toolchain.py rollback --prefix "$HOME/.local/share/gofa"
-python3 scripts/local_toolchain.py uninstall --prefix "$HOME/.local/share/gofa"
 ```
 
 要本地演练升级，可用 `-ldflags -X` 构造一个同属 `0.0.x` 的合成构建（例如 `0.0.1`，仅用于验证升级/回退，不代表发布决定）：
@@ -60,4 +60,12 @@ python3 scripts/local_toolchain.py upgrade dist/gofa-toolchain-0.0.1.zip --prefi
 python3 scripts/local_toolchain.py rollback --prefix "$HOME/.local/share/gofa"
 ```
 
-升级保留 `versions/<旧版本>` 供 `rollback` 切回；卸载只删除安装器管理的 `versions/`、`bin/gofa`、清单和当前状态文件，不会清空包含其他文件的目录。该工具只用于本地验收，不替代公开发布前的许可证、渠道和发布者决定。
+升级保留 `versions/<旧版本>`，首次安装后还没有可回退版本。切换版本时，安装器先准备二进制与元数据，最后写入 `state.json`。如果因旧版本文件缺失而回退失败，补齐文件后可重试。
+
+结束演练后，可用以下命令卸载。
+
+```sh
+python3 scripts/local_toolchain.py uninstall --prefix "$HOME/.local/share/gofa"
+```
+
+卸载会删除安装记录中的版本目录、活动二进制和状态文件，保留 `versions/` 下未登记的目录。该工具只用于本地验收，公开发布前仍需确认许可证、渠道和发布者。
