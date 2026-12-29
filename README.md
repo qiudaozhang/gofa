@@ -38,6 +38,9 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 
 ### 真实可用的 Go 互操作
 
+开发版支持用 `...args` 调用 Go 可变参数方法。[标准库示例](docs/Standard-Library.md) 展示了按分计算金额、区分 JSON 缺键和 null，以及直接在 Gofa 中扫描 SQL 行和管理事务。
+
+
 - 直接依赖 `go.mod` 中的第三方 Go 模块，支持本地 `replace`、`go.sum`、Go 包别名和批量 `go list` 导出加载。
 - 支持活动 `go.work` 工作区、工作区 `use`/`replace`、模块级或工作区级 `vendor`（`go work vendor`），并在临时构建模块与缓存键中保持相同的依赖布局。
 - 跨模块 Gofa 包通过完整导入路径 `import gofa "example.org/lib/util"` 直接导入 Gofa 源码，复用 Go 模块版本、MVS、`replace`、工作区覆盖与离线 vendor；`gofa tidy`/`gofa vendor` 会保留仅在 `.gofa` 中使用的 Go 依赖并生成可校验差异，避免直接 Go 命令误删。

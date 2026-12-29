@@ -247,7 +247,7 @@ null
 
 转换失败或空接口均返回缺值。自定义 Go 命名类型需要先显式处理。金额与长标识符需要保持精度时，保留十进制文本或直接读取 i64，避免经过浮点数。
 
-`std/row` 面向驱动或桥接层已扫描的 `Map<string, any>`。所有读取都可能抛错。缺列说明查询列名与程序不匹配，`column(record, key) -> any?` 仅在 SQL NULL 时返回缺值。必填列使用 `intValue`、`int64Value`、`floatValue`、`stringValue` 或 `boolValue`。这些函数遇到 NULL 或转换失败会报告列名，不把异常当成 0、空串或 false。建立连接、扫描行和事务管理沿用 Go 驱动。
+`std/row` 面向驱动或桥接层已扫描的 `Map<string, any>`。所有读取都可能抛错。缺列说明查询列名与程序不匹配，`column(record, key) -> any?` 仅在 SQL NULL 时返回缺值。必填列使用 `intValue`、`int64Value`、`floatValue`、`stringValue` 或 `boolValue`。这些函数遇到 NULL 或转换失败会报告列名，不把异常当成 0、空串或 false。开发版可配合下文的 std/sql 使用。
 
 ```gofa runnable
 import std "row"
@@ -289,3 +289,54 @@ fn main() throws {
 ```
 
 需要检查必填键或区分缺键与 null 时，使用 `json.parse`、`json.field`、`json.typeName`。结构体映射不负责业务校验，Gofa 可选值也没有自动的 JSON null 映射。
+
+## 开发版的精确金额和 JSON 字段
+
+`json.parseObject` 只接受单个对象，数字保留为 Go 的 `json.Number`。用 `dynamic.text` 取原始数字文本。`json.lookup` 将缺键、显式 null 和有值字段分开，0 和 false 都属于有值。普通 `json.parse` 的浮点行为保持不变。
+
+```gofa runnable
+import std "money"
+import std "json"
+import std "dynamic"
+
+fn main() throws {
+    let fields = try json.parseObject(`{"amount":0.10,"memo":null}`)
+    for key in ["amount", "memo", "absent"] {
+        let text = match json.lookup(fields, key) {
+            json.Member.Present(v) => dynamic.text(v) ?? "other",
+            json.Member.Null => "null",
+            json.Member.Missing => "missing",
+        }
+        println(text)
+    }
+    println(money.format(try money.add(try money.parse("0.10"), 20)))
+}
+```
+
+```text runnable-output
+0.10
+null
+missing
+0.30
+```
+
+`money.parse` 将可带正负号的十进制文本转成 i64 分，允许首尾空白，拒绝指数、超过两位的小数或越界金额。`format` 固定输出两位小数。`add`、`subtract` 和按非负整数数量计算的 `multiply` 都会检查溢出。写入 DECIMAL 前还要检查目标列的精度范围。
+
+## 开发版 SQL
+
+`import std "sql"` 使用已注册的 Go 驱动和调用方提供的连接池。`sql.query(ctx, db, statement, args)` 接受 `List<any>` 参数，返回完整的行列表。大结果集应分页。列名重复会报错，使用 AS 区分别名。`sql.scan(rows)` 和 `sql.scanWith(rows, normalize)` 接管并关闭 Rows，后者对每个单元调用转换函数。默认保留驱动类型，DECIMAL 字节可用 `row.stringValue` 读取。
+
+```gofa
+import std "sql"
+import "context"
+import "database/sql" as dbsql
+
+fn save(ctx: context.Context, db: *dbsql.DB, id: int, cents: i64) throws {
+    let tx = try sql.begin(ctx, db)
+    defer discard tx.Rollback()
+    discard try sql.txExec(ctx, tx, "UPDATE invoices SET cents = ? WHERE id = ?", [cents, id])
+    try tx.Commit()
+}
+```
+
+事务内用 `txQuery` 和 `txExec`，事务外用 `query` 和 `exec`。提交失败继续向上传递错误。成功提交后的 Rollback 返回值可忽略。

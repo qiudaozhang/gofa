@@ -454,12 +454,12 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 		sig.callee = qualifiedIRName(sig.name)
 	}
 	if e.async {
-		g.emit(irGo{call: irCallExpr(sig.callee, args...)})
+		g.emit(irGo{call: irCall{callee: sig.callee, args: args, ellipsis: e.spread}})
 		return value{}
 	}
 	if e.deferred {
 		if !sig.throws {
-			g.emit(irDefer{call: irCallExpr(sig.callee, args...)})
+			g.emit(irDefer{call: irCall{callee: sig.callee, args: args, ellipsis: e.spread}})
 			return value{}
 		}
 		// Evaluate the method value and every argument now, even if locals change later.
@@ -485,7 +485,7 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 			g.emit(irDeferFunc{body: deferredBody})
 		}()
 	}
-	call := irCallExpr(sig.callee, args...)
+	call := irCall{callee: sig.callee, args: args, ellipsis: e.spread}
 	g.mark(e.pos)
 	if !e.attempt {
 		if statement {

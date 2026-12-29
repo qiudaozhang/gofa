@@ -278,6 +278,11 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 			generatedImports[nextLine] = site
 		}
 	}
+	type pendingImport struct {
+		alias   string
+		exports *compiledPackage
+	}
+	var pending []pendingImport
 	blank := map[string]bool{}
 	for _, spec := range prog.imports {
 		quoted := spec.path
@@ -328,18 +333,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		c.aliases[pkg.Path()] = alias
 		c.local[alias] = spec.local || stdLib != nil
 		if exports := imp.exported(path); exports != nil {
-			aliasFor := func(target string) string {
-				if a := c.aliases[target]; a != "" {
-					return a
-				}
-				if r, ok := c.imp.(*resolver); ok {
-					if cp := r.compiled[target]; cp != nil {
-						return cp.name
-					}
-				}
-				return ""
-			}
-			c.syms.bindLocalImport(alias, exports, aliasFor)
+			pending = append(pending, pendingImport{alias, exports})
 		} else if spec.local || stdLib != nil {
 			return nil, fmt.Errorf("%s: import %s: local package was not compiled", file, path)
 		}
@@ -348,6 +342,29 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		} else {
 			addImport("import "+alias+" "+quoted+"\n", spec.pathPos)
 		}
+	}
+	// Requalify exported signatures after every explicit import alias is known.
+	for _, item := range pending {
+		alias, exports := item.alias, item.exports
+		aliasFor := func(target string) string {
+			if a := c.aliases[target]; a != "" {
+				return a
+			}
+			if r, ok := c.imp.(*resolver); ok {
+				if cp := r.compiled[target]; cp != nil {
+					return cp.name
+				}
+			}
+			if exports.typesPkg != nil {
+				for _, pkg := range exports.typesPkg.Imports() {
+					if pkg.Path() == target {
+						return c.qualifier(pkg)
+					}
+				}
+			}
+			return ""
+		}
+		c.syms.bindLocalImport(alias, exports, aliasFor)
 	}
 	c.helpers = map[string]bool{}
 	for _, f := range prog.funcs {

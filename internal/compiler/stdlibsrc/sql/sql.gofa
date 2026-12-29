@@ -1,0 +1,64 @@
+package sql
+
+import "context"
+import "database/sql" as dbsql
+import "reflect"
+
+pub fn scan(rows: *dbsql.Rows) -> List<Map<string, any>> throws {
+    return try scanWith(rows, value => value)
+}
+
+pub fn scanWith(rows: *dbsql.Rows, normalize: fn(any) -> any) -> List<Map<string, any>> throws {
+    defer discard rows.Close()
+    let names = try rows.Columns()
+    var seen: Map<string, bool> = {}
+    var values: List<any> = []
+    for name in names {
+        if seen[name] ?? false {
+            throw error("duplicate SQL column '${name}'; use distinct aliases")
+        }
+        seen[name] = true
+        let empty: any = nil
+        values.push(empty)
+    }
+    // Build scan pointers once, after the backing array has reached its final size.
+    let storage = reflect.ValueOf(values)
+    var targets: List<any> = []
+    for i in 0..<names.len() {
+        targets.push(storage.Index(i).Addr().Interface())
+    }
+    var result: List<Map<string, any>> = []
+    loop {
+        if !rows.Next() {
+            break
+        }
+        try rows.Scan(...targets)
+        var record: Map<string, any> = {}
+        for (i, name) in names.enumerated() {
+            record[name] = normalize(values[i])
+        }
+        result.push(record)
+    }
+    try rows.Err()
+    return result
+}
+
+pub fn query(ctx: context.Context, db: *dbsql.DB, statement: string, args: List<any>) -> List<Map<string, any>> throws {
+    return try scan(try db.QueryContext(ctx, statement, ...args))
+}
+
+pub fn txQuery(ctx: context.Context, tx: *dbsql.Tx, statement: string, args: List<any>) -> List<Map<string, any>> throws {
+    return try scan(try tx.QueryContext(ctx, statement, ...args))
+}
+
+pub fn begin(ctx: context.Context, db: *dbsql.DB) -> *dbsql.Tx throws {
+    return try db.BeginTx(ctx, nil)
+}
+
+pub fn exec(ctx: context.Context, db: *dbsql.DB, statement: string, args: List<any>) -> dbsql.Result throws {
+    return try db.ExecContext(ctx, statement, ...args)
+}
+
+pub fn txExec(ctx: context.Context, tx: *dbsql.Tx, statement: string, args: List<any>) -> dbsql.Result throws {
+    return try tx.ExecContext(ctx, statement, ...args)
+}

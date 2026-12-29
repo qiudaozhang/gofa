@@ -470,7 +470,7 @@ func (g *lowerer) destructure(s statement) {
 	for _, n := range s.names {
 		lhs = append(lhs, irIdent(n))
 	}
-	g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{irCallNamed(name, o.values...)}})
+	g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{irCallName{name: name, args: o.values, ellipsis: e.spread}}})
 	for i, n := range s.names {
 		g.bind(n, g.goType(results.At(i).Type()), s.mutable)
 	}

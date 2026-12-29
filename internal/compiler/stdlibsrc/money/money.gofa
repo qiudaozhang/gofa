@@ -1,0 +1,64 @@
+package money
+
+import "strconv"
+import "strings"
+
+// Parse signed decimal text directly into hundredths without a floating-point step.
+pub fn parse(text: string) -> i64 throws {
+    let input = strings.TrimSpace(text)
+    let negative = strings.HasPrefix(input, "-")
+    var digits = input
+    if negative || strings.HasPrefix(input, "+") {
+        digits = input[1..]
+    }
+    let (whole, fraction, found) = strings.Cut(digits, ".")
+    if whole == "" || (found && (fraction == "" || fraction.len() > 2)) {
+        throw error("expected decimal amount with at most two fractional digits")
+    }
+    for ch in (whole + fraction).bytes() {
+        if ch < byte(48) || ch > byte(57) {
+            throw error("invalid decimal amount")
+        }
+    }
+    let padded = fraction + "00"
+    let sign = if negative { "-" } else { "" }
+    return try strconv.ParseInt(sign + whole + padded[0..<2], 10, 64)
+}
+
+pub fn format(cents: i64) -> string {
+    let raw = strconv.FormatInt(cents, 10)
+    let sign = if cents < 0 { "-" } else { "" }
+    var digits = strings.TrimPrefix(raw, "-")
+    if digits.len() < 3 {
+        digits = "000"[digits.len()..] + digits
+    }
+    let split = digits.len() - 2
+    return sign + digits[0..<split] + "." + digits[split..]
+}
+
+pub fn add(a: i64, b: i64) -> i64 throws {
+    let total = a + b
+    if (b > 0 && total < a) || (b < 0 && total > a) {
+        throw error("money addition overflow")
+    }
+    return total
+}
+
+pub fn subtract(a: i64, b: i64) -> i64 throws {
+    let difference = a - b
+    if (b > 0 && difference > a) || (b < 0 && difference < a) {
+        throw error("money subtraction overflow")
+    }
+    return difference
+}
+
+pub fn multiply(cents: i64, quantity: int) -> i64 throws {
+    if quantity < 0 {
+        throw error("negative quantity")
+    }
+    let total = cents * i64(quantity)
+    if quantity != 0 && total / i64(quantity) != cents {
+        throw error("money multiplication overflow")
+    }
+    return total
+}

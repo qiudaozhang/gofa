@@ -659,3 +659,31 @@ pub fn marshal(value: any) -> string throws {
 pub fn unmarshal<T>(text: string, mut target: T) -> () throws {
     try codec.Unmarshal(bytes(text), mut target)
 }
+
+// Keep numeric tokens as encoding/json.Number for precise decimal decoding.
+pub fn parseObject(text: string) -> Map<string, any> throws {
+    if !codec.Valid(bytes(text)) || !strings.HasPrefix(strings.TrimSpace(text), "{") {
+        throw error("expected a single JSON object")
+    }
+    let decoder = codec.NewDecoder(strings.NewReader(text))
+    decoder.UseNumber()
+    var fields: Map<string, any> = {}
+    try decoder.Decode(mut fields)
+    return fields
+}
+
+pub enum Member {
+    Missing
+    Null
+    Present(value: any)
+}
+
+pub fn lookup(fields: Map<string, any>, key: string) -> Member {
+    if let value = fields[key] {
+        if value == nil {
+            return Member.Null
+        }
+        return Member.Present(value)
+    }
+    return Member.Missing
+}

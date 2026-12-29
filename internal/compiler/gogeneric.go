@@ -50,7 +50,7 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 	}
 	infer := map[*types.TypeParam]Type{}
 	for i, arg := range e.args {
-		pattern := goCallParamType(fn, i)
+		pattern := goCallParamType(fn, i, e.spread)
 		if pattern == nil || !goContainsTypeParam(pattern) || goArgNeedsContext(arg) || !goPatternHasUnbound(pattern, infer) {
 			continue
 		}
@@ -115,7 +115,7 @@ func (tc *typeChecker) inferGoCallbackResults(e *expr, scope *typedScope, fn *ty
 			if _, done := prechecked[i]; done {
 				continue
 			}
-			pattern := goCallParamType(fn, i)
+			pattern := goCallParamType(fn, i, e.spread)
 			if pattern == nil {
 				continue
 			}
@@ -273,12 +273,12 @@ func (c *compiler) goSubstituteTypeParams(t types.Type, infer map[*types.TypePar
 	}
 }
 
-func goCallParamType(fn *types.Signature, i int) types.Type {
+func goCallParamType(fn *types.Signature, i int, spread bool) types.Type {
 	params := fn.Params()
 	if params == nil || params.Len() == 0 {
 		return nil
 	}
-	if fn.Variadic() && i >= params.Len()-1 {
+	if !spread && fn.Variadic() && i >= params.Len()-1 {
 		last := params.At(params.Len() - 1).Type()
 		if slice, ok := types.Unalias(last).Underlying().(*types.Slice); ok {
 			return slice.Elem()

@@ -500,7 +500,7 @@ func (g *lowerer) rawResults(s statement) {
 	for _, n := range names {
 		lhs = append(lhs, irIdent(n))
 	}
-	g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{irCallExpr(callee, args...)}})
+	g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{irCall{callee: callee, args: args, ellipsis: e.spread}}})
 	g.emit(irOne(":=", irIdent(s.names[last]), irComposite{
 		typ: "__gofaOption[error]",
 		fields: []irField{

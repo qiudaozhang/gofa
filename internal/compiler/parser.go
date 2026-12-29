@@ -154,6 +154,7 @@ type expr struct {
 	arms                []matchArm
 	types               []Type
 	goInst              *goInstance
+	spread              bool
 	async               bool
 	raw, deferred       bool
 	base, index         *expr
@@ -1051,9 +1052,20 @@ func (p *parser) bindings() ([]string, []scanner.Position) {
 	return names, positions
 }
 
-func (p *parser) items(end string) []*expr {
+func (p *parser) items(end string, call *expr) []*expr {
 	items := []*expr{}
 	for !p.take(end) {
+		if call != nil && p.take(".") {
+			p.need(".")
+			p.need(".")
+			call.spread = true
+			items = append(items, p.expression(0))
+			p.take(",")
+			if !p.take(end) {
+				fail(p.pos, "spread argument must be last")
+			}
+			break
+		}
 		mut := p.take("mut")
 		a := p.expression(0)
 		a.mutable = mut
@@ -1116,14 +1128,14 @@ func (p *parser) expression(min int) *expr {
 			return e
 		}
 		if p.take("(") {
-			e.args = p.items(")")
+			e.args = p.items(")", e)
 		} else if e.atom[0] >= 'A' && e.atom[0] <= 'Z' && p.take("{") {
 			p.recordLiteral(e)
 		}
 	case '[':
 		p.next()
 		e.kind = "list"
-		e.args = p.items("]")
+		e.args = p.items("]", nil)
 	case '{':
 		p.next()
 		e.kind = "map"
@@ -1248,7 +1260,7 @@ func (p *parser) expression(min int) *expr {
 			continue
 		}
 		if p.take("(") {
-			e.args = p.items(")")
+			e.args = p.items(")", e)
 		}
 	}
 	if attempt {

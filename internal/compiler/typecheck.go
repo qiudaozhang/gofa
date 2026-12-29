@@ -1267,7 +1267,11 @@ func (tc *typeChecker) exprInner(e *expr, scope *typedScope, want Type) Type {
 		}
 	}
 	if e.args != nil {
-		return tc.callExpr(e, scope)
+		result := tc.callExpr(e, scope)
+		if e.spread && (e.call == nil || e.call.goSig == nil) {
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "spread requires a variadic Go function or method")
+		}
+		return result
 	}
 	if e.base != nil {
 		return tc.selectorExpr(e, scope)
@@ -2699,6 +2703,14 @@ func (tc *typeChecker) checkGoArgsWith(e *expr, scope *typedScope, fn *types.Sig
 	params := fn.Params()
 	nparams := params.Len()
 	variadic := fn.Variadic()
+	if e.spread {
+		if !variadic || len(e.args) != nparams {
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "spread requires one list after the fixed arguments of a variadic Go call")
+			return
+		}
+		// Check the final argument against the whole slice, not its element.
+		variadic = false
+	}
 	if variadic {
 		if len(e.args) < nparams-1 {
 			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected at least %d arguments for %s", nparams-1, name)
