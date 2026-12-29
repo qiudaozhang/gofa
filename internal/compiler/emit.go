@@ -556,6 +556,11 @@ func (c *compiler) resolve(e *expr) signature {
 		return signature{callee: irName{callName}, name: callName, result: f.result, throws: f.throws}
 	}
 	switch name {
+	case "typeAs":
+		c.helpers["option"] = true
+		c.helpers["typeAs"] = true
+		callee := "__gofaTypeAs[" + e.types[0].String() + "]"
+		return signature{callee: irName{callee}, name: callee, result: typeOptional(e.types[0])}
 	case "close":
 		return signature{callee: irName{name}, name: name}
 	case "println":

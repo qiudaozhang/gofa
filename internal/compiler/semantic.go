@@ -39,7 +39,7 @@ type validator struct {
 var builtinFunctions = map[string]bool{
 	"close": true, "println": true, "error": true, "wrap": true,
 	"bytes": true, "string": true, "int": true, "bool": true,
-	"len": true, "channel": true,
+	"len": true, "channel": true, "typeAs": true,
 }
 
 func validateProgram(prog program, c *compiler) error {

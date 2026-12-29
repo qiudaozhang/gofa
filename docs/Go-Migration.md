@@ -138,7 +138,33 @@ next queued
 ## 常见差异与边界
 
 - 没有隐式错误忽略；必须 `try`、`catch`、`discard` 或 `throw`。
-- 不支持默认参数、命名实参、可失败 Lambda、嵌套模式、结构体 JSON 反射及 `any` 到具体类型的动态转换；对应场景继续调用 Go 或写显式辅助函数。
+- 不支持默认参数、命名实参、可失败 Lambda、嵌套模式、结构体 JSON 反射及动态值的隐式类型转换；对应场景继续调用 Go 或写显式辅助函数。
 - 方法声明必须写在结构体或接口块内；转发、指针/值接收者等细节由编译器生成并交给 Go 校验。
 - 无完整 DAP 调试器；运行时 panic 堆栈会定位到 `.gofa` 源文件与行号，可用 `gofa emit --lines` 查看对应生成 Go，见[诊断手册](Diagnostics.md#运行时故障定位)。
 - 构建缓存、工作区/vendor 布局和跨模块 Gofa 导入规则见 [M19 记录](Engineering-M19.md)；标准库 API 与失败语义见[标准库索引](Standard-Library.md)。
+
+## 开发版 · 从 Go 的 any 提取值
+
+当 Go 已将请求体解成 `map[string]any` 时，直接读取动态值即可。下面的程序模拟默认 JSON 解码得到的 `[]any`、`map[string]any` 和 `float64`。
+
+```gofa runnable
+fn quantity(raw: any) -> f64 throws {
+    let items = typeAs<List<any>>(raw) ?? throw error("items must be an array")
+    let first = items.get(0) ?? throw error("items is empty")
+    let row = typeAs<Map<string, any>>(first) ?? throw error("expected object")
+    let value = row["quantity"] ?? throw error("missing quantity")
+    return typeAs<f64>(value) ?? throw error("expected number")
+}
+
+fn main() throws {
+    let row: Map<string, any> = {"quantity": 2.5}
+    let items: List<any> = [row]
+    println(try quantity(items))
+}
+```
+
+```text runnable-output
+2.5
+```
+
+`typeAs<T>(raw)` 返回 `T?`，与 Go 的 `value, ok := raw.(T)` 对应。类型不匹配和空接口返回缺值。接口中持有的带类型 nil 指针仍能匹配，解包后应按 Go 规则判断指针是否为 nil。它不会把字符串解析为数字，也不会把 `float64` 截成 `int`。使用 `UseNumber` 的 Go 解码器应先按实际类型提取 `json.Number`。对未解码的文本，优先使用 [std/json](Standard-Library.md#stdjson)。

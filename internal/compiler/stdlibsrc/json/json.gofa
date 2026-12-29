@@ -2,6 +2,7 @@ package json
 
 import "math"
 import "strconv"
+import "strings"
 import "unicode/utf8"
 
 pub enum Value {
@@ -388,6 +389,46 @@ pub fn get(value: Value, key: string) -> Value? {
 pub fn field(value: Value, key: string) -> Value throws {
     let members = try objectValue(value)
     return members[key] ?? throw error("missing JSON field ${key}")
+}
+
+fn arrayItem(items: List<Value>, key: string) -> Value throws {
+    if key == "" || strings.HasPrefix(key, "-") || strings.HasPrefix(key, "+") {
+        throw error("expected non-negative JSON array index")
+    }
+    let index = try strconv.Atoi(key)
+    return items.get(index) ?? throw error("JSON array index out of range: ${key}")
+}
+
+fn step(value: Value, key: string) -> Value throws {
+    return match value {
+        Value.Array(items) => try arrayItem(items, key),
+        _ => try field(value, key),
+    }
+}
+
+pub fn at(value: Value, path: string) -> Value throws {
+    if path == "" {
+        return value
+    }
+    var current = value
+    for part in strings.Split(path, ".") {
+        current = try step(current, part) catch err {
+            throw wrap(err, "JSON path ${path} at '${part}'")
+        }
+    }
+    return current
+}
+
+fn failSize() -> int throws {
+    throw error("expected JSON array or object")
+}
+
+pub fn size(value: Value) -> int throws {
+    return match value {
+        Value.Array(items) => items.len(),
+        Value.Object(members) => members.len(),
+        _ => try failSize(),
+    }
 }
 
 fn failString() -> string throws {

@@ -163,6 +163,25 @@ M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17
 
 ## `std/json`
 
+开发版可解析一次后读取多处嵌套字段。
+
+```gofa runnable
+import std "json"
+
+fn main() throws {
+    let doc = try json.parse(`{"data":{"items":[{"id":8},null]}}`)
+    println(try json.size(try json.at(doc, "data.items")))
+    println(try json.intValue(try json.at(doc, "data.items.0.id")))
+    println(json.typeName(try json.at(doc, "data.items.1")))
+}
+```
+
+```text runnable-output
+2
+8
+null
+```
+
 递归枚举 `Value` 是 JSON 的统一树模型，不使用结构体反射或标签。`parse` 严格按 RFC 8259 语法解析：校验输入有效 UTF-8、转义/代理对、数字语法、尾随数据和 128 层嵌套上限；无效输入返回带字节位置的错误。重复对象键按 Go 语义后者覆盖前者。`encode` 仅在对象键上按字典序输出以保证确定性，拒绝 `NaN`/`±Inf` 和无效 UTF-8 字符串；`Number` 使用 `float64`，`intValue` 仅接受 `[-2^53, 2^53]` 内的精确整数值。
 
 | API | 行为与失败语义 | 复制/共享 | Go 对应 |
@@ -172,6 +191,8 @@ M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17
 | `encode(value) -> string throws` | 输出紧凑确定性 JSON；对象键按字典序；非有限数字、无效 UTF-8 或数组和对象嵌套超过 128 层时失败 | 返回新字符串 | 手写编码器 |
 | `get(value, key) -> Value?` | 对象中按键读取，键缺失或非对象返回 `nil` | 返回树中值的浅拷贝 | 组合 `map` 查找 |
 | `field(value, key) -> Value throws` | 对象中按键读取，缺失或非对象返回错误 | 返回树中值的浅拷贝 | 组合 `map` 查找 |
+| `at(value, path) -> Value throws`（开发版） | 点分路径逐段访问对象或数组。空路径返回根，数组索引从 0 开始，仅接受无符号十进制数字。缺键、越界或中途遇到标量时报错，末端 JSON null 原样返回。含点或空键用 `field` 直接读取 | 浅拷贝 | 对象查找与数组下标 |
+| `size(value) -> int throws`（开发版） | 返回对象键数或数组元素数，其他类型报错 | 标量 | `len` |
 | `typeName(value) -> string` | 返回 `null`/`bool`/`number`/`string`/`array`/`object` | 新字符串 | 类型名称 |
 | `stringValue`/`boolValue`/`numberValue(value) -> T throws` | 仅接受对应变体，否则返回错误 | 标量或字符串值 | 类型断言辅助 |
 | `intValue(value) -> int throws` | `numberValue` 后要求有限、整数且处于精确整数范围 | 标量 | `math.Trunc` + 范围检查 |

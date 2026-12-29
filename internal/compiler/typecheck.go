@@ -2895,6 +2895,23 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 		return tc.finishCall(e, scope, typeBasic(target), false, e.atom)
 	}
 	switch e.atom {
+	case "typeAs":
+		if len(e.types) != 1 || len(e.args) != 1 {
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected typeAs<T>(value)")
+			return Type{}
+		}
+		target := e.types[0]
+		tc.validateTypeSeen(target, e.pos, map[string]bool{})
+		if target.IsOptional() || isVoidType(target) {
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "typeAs requires a non-optional value type")
+			return Type{}
+		}
+		input := tc.expr(e.args[0], scope, Type{})
+		if !input.IsZero() && !input.IsNamed("any") {
+			tc.diags.reportCode(e.args[0].pos, "gofa.semantic-error", "typeAs requires an any value, got %s", input)
+		}
+		tc.planCallArg(e, 0, typeBasic("any"), argValue)
+		return tc.finishCall(e, scope, typeOptional(target), false, e.atom)
 	case "channel":
 		return tc.channelCall(e, scope)
 	case "println":

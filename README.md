@@ -276,6 +276,8 @@ cd examples/issueboard
 
 ## Go 互操作与工具链能力
 
+开发版可用 [`typeAs<T>(value)`](docs/Go-Migration.md) 从 Go 的 `any` 提取值，或用 [`json.at` 和 `json.size`](docs/Standard-Library.md#stdjson) 读取嵌套响应。见[真实服务迁移与校验结果](docs/Beta-Trials.md)。这些功能尚未包含在 `0.0.2-beta` 安装包中。
+
 - **模块与导入**：`import "github.com/..."` 引用外部 Go 包；`import gofa "相对路径"` 引用项目内 Gofa 包，`import gofa "模块路径/子包"` 直接导入同一模块图/工作区/vendor 中的 Gofa 源码；支持 `as` 别名和 `_` 空白导入。自动发现当前模块所属的 `go.work`，支持 `GOWORK=off`/显式工作区路径、工作区 `replace`、模块级与工作区级 `vendor`；`gofa tidy`/`gofa vendor` 识别仅在 `.gofa` 中使用的依赖，vendor 模式额外保存 `__gofa_src` 与 `gofa-modules.json`。LSP 监测模块清单、`go.work`、`vendor/modules.txt` 及伴随 Gofa 模块源码，支持跨模块定义跳转；VS Code 扩展自动刷新监听范围内的 `.go`、`.gofa` 源码和清单变化。未接入监听的客户端可保存 Gofa 文件刷新诊断。二进制缓存跟踪实际参与构建的工作区、replace 和 vendor 源码。
 - **Go 泛型**：支持 Go 泛型函数/类型的显式类型实参、实参推导和返回值使用；本地 Gofa 类型、泛型实例和可选类型可作为 Go 泛型类型实参；以 Go 接口为约束的 Gofa 类型参数可传给 Go 接口参数。
 - **接口与回调**：本地结构体方法可显式实现单/多方法 Go 接口及约束，签名/错误尾项不匹配在 Gofa 层诊断；函数值/Lambda 可适配单方法 Go 接口；Go 函数值、结构体回调字段可直接调用；`http.HandlerFunc` 路径保留空值保护。

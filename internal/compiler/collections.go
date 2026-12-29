@@ -4,6 +4,10 @@ import "maps"
 
 // Emit only the generic helpers actually used by the program.
 var helpers = []struct{ name, src string }{
+	{"typeAs", `func __gofaTypeAs[T any](input any) __gofaOption[T] {
+ item, ok := input.(T)
+ return __gofaOption[T]{item:item,ok:ok}
+ }`},
 	{"emptyList", `func __gofaEmptyList[T any](_ T) []T { return []T{} }`},
 	{"emptyMap", `func __gofaEmptyMap[K comparable,V any](_ K,_ V) map[K]V { return map[K]V{} }`},
 	{"sortedBy", `func __gofaSortedBy[T any,K __gofaCmp.Ordered](items []T, key func(T) K) []T {

@@ -52,3 +52,27 @@ go test -json -count=1 ./cmd/gofa -run '^(TestRunProgramArguments|TestBuildRepla
 - 旧版 `run` 拒绝额外参数，需要先构建再调用。开发版将路径后 `--` 之后的参数原样传入程序，含空串、空格及以连字符开头的参数。
 - 无效 JSON 会报告文件名和行号，文件不存在会显示路径，两者均非零退出。回归见 [CLI 测试](../cmd/gofa/main_test.go)。
 - 编写时在 `for` 中跳过空行只得到 `expected loop`。开发版明确提示 `continue` 的限制和条件守卫写法。示例使用 `if line != ""`，未改变循环语义。
+
+## 第二轮 · 减少 Go 桥接与动态 JSON 处理
+
+以同一服务 `62294ba` 的两个独立副本对照。基线工具链为 `2fa09fe`，两边都先迁移路由初始化。开发版新增 [typeAs](Go-Migration.md) 和 [json.at、json.size](Standard-Library.md#stdjson)。这些能力尚未随 `0.0.2-beta` 发布。
+
+| 原有代码 | 迁移方式 | 验证边界 |
+|---|---|---|
+| 14 处 `bridge.Get` 和 9 处 `bridge.IsNull` | 必填数组用 `body["items"] ?? throw ...`，普通字段用 `body[key] ?? nil` 后比较 nil | 前者区分缺键和显式 null，后者按服务原有规则合并处理 |
+| 5 处 `AsList` 和 3 处 `AsMap` | `typeAs<List<any>>(raw)`、`typeAs<Map<string, any>>(item)` | 错误类型与空数组共用校验消息时可用 `?? []`，对象错误仍保留行号 |
+| Go 测试辅助文件中的路径遍历及五种读取函数 | `try json.at(doc, "data.items.0.id")` 后按需读取类型或容器大小 | 标准库严格区分数字、布尔和字符串。旧测试辅助函数曾接受部分跨类型输入，迁移后的断言更严格 |
+
+迁移补丁涉及 9 个文件，新增 53 行、删除 195 行，其中删除 112 行 Go。保留对 SQL 数值、数字字符串和 0/1 布尔的业务转换，避免改变生产请求规则。
+
+通过服务自己的 HTTP 路由、中间件和请求解码器，使用禁止执行 SQL 的连接器对比以下请求。14 次均返回 HTTP 422，迁移前后响应正文逐字相同。
+
+| POST 路径 | 用例数 | 输入问题 |
+|---|---:|---|
+| `/api/orders` | 9 | items 缺失、null、对象、空数组、非对象元素、数量为零、重复商品、用户为 null、字符串用户 ID 配合小数数量 |
+| `/api/products/batch/price` | 2 | null 元素、负价格 |
+| `/api/products/batch/status` | 1 | active 为 null |
+| `/api/users/batch/status` | 1 | 用户 ID 为零 |
+| `/api/inventory-logs/batch` | 1 | items 是字符串 |
+
+另用固定响应验证嵌套整数、字符串、布尔和数组长度。对全新副本应用补丁后，包含原有 8 个集成测试的静态检查、6 个非数据库单测、离线 vendor 和无缓存构建通过。未运行会重建数据库的集成测试，成功写入路径和真实 MySQL 返回值仍需在独立数据库复测。
