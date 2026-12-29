@@ -48,7 +48,7 @@
 ## 4. 已知限制
 
 - 调试采用 M20 方案 A：无 DAP、断点、单步或变量查看；用运行时堆栈与 `gofa emit --lines`/生成 Go 调试。
-- 增量分析为包粒度，无函数级增量；`gofa test` 不缓存测试结果。固定项目实测见 [M21 工程记录](Engineering-M21.md) 21.2 与后续生成优化：单文件改动约 188ms，运行时分配为 `86,327 ns/op / 219,728 B/op / 2,314 allocs/op`（等价手写 Go 为 `176,227 ns/op / 100,600 B/op / 2,305 allocs/op`；关键路径以 `gofa emit` 与基准为准）。
+- 增量分析为包粒度，无函数级增量；`gofa test` 不缓存测试结果。固定项目实测见 [M21 工程记录](Engineering-M21.md) 21.2 与后续生成优化：单文件改动约 188ms，运行时分配为 `81,432 ns/op / 141,328 B/op / 2,304 allocs/op`（等价手写 Go 为 `176,227 ns/op / 100,600 B/op / 2,305 allocs/op`；关键路径以 `gofa emit` 与基准为准）。
 - 不支持语句级 `else if`（有值 `if` 表达式支持）、`while`、默认参数、命名实参、带块或可失败 Lambda、嵌套模式、`any` 到具体类型的动态转换；`break`/`continue` 仅在 `loop` 可用；`match` 仅作表达式且分支不能直接 `throw`。
 - `std/json` 为递归 `Value` 树，无结构体反射/标签与流式增量编码；`std/time` 无时区数据库/本地化格式；`std/context` 不暴露 `Value` 或自定义 Deadline 构造，阻塞系统调用只能协作式取消。
 - `std/io`/`std/fs` 的单文件覆盖写不是原子替换；`examples/inventory` 等需要原子替换的调用方自行使用同目录临时文件 + 重命名。批量工具不依赖结构体 JSON 反射。

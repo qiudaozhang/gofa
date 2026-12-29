@@ -68,7 +68,11 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 			g.emit(irBranch{kind: s.kind})
 		case "for":
 			if s.target != nil {
-				g.rangeLoop(s)
+				var prealloc *listPrealloc
+				if i > 0 {
+					prealloc = g.emptyListPrealloc(body[i-1], s)
+				}
+				g.rangeLoop(s, prealloc)
 			} else {
 				g.loop(s)
 			}
