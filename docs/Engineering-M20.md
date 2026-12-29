@@ -63,7 +63,20 @@ M20 已交付最低调试路径：运行时 panic 堆栈定位 `.gofa` 源码，
 - **标准库便利函数**：`std/text` 新增 `toLower`、`toUpper`、`join`、`index`、`trimPrefix`、`trimSuffix`、`runeCount`，API 见[标准库索引](Standard-Library.md)。
 - 已同步迁移内嵌标准库 `fs`/`io`/`time`、示例和既有测试；新增回归测试位于 [`internal/compiler/m20_feedback_test.go`](../internal/compiler/m20_feedback_test.go)。
 
-仍未实现的语言便利项（经反馈核实、留待后续迭代按真实需求决定）：`const`、rune 字面量、字符串 `.bytes()`/`.runes()`、开放切片语法、元组返回类型、插值内嵌字符串字面量、`defer discard f()` 及 `any` 到具体类型的动态转换。
+## 20.7 语言便利项补齐（2026-12-29）
+
+反馈中核实并补齐的语言便利项：
+
+- **顶层 `const`**：`const name = expr`、`const name: T = expr`、`pub const`；常量表达式类型检查、递归/重名诊断、跨 Gofa 包公开常量可引用；生成 Go `const`，私有名称保持不导出。
+- **rune 字面量**：支持 `'a'`、转义与 Unicode rune，默认类型 `rune`，可上下文定到数值类型，可用于 `match` 字面量模式。
+- **字符串方法**：`string` 支持 `.bytes() -> List<byte>`、`.runes() -> List<rune>`、`.byteLen() -> int`（`len()` 继续返回字节长度）；与 `std/text` 的字符串函数配合使用。
+- **开放切片**：支持 `xs[i..<j]`、`xs[i..]`、`xs[..<j]`、`xs[..]`，同时适用于 `string` 和 `List<T>`；空边界保留 Go 切片语义。
+- **元组返回与解构**：支持 `-> (A, B)` 返回类型、`return (a, b)`、推断返回元组、结构体方法元组返回，以及 `let (a, _) = f()` 解构；元组首版仅用于函数返回与解构，不支持 `throws` 元组结果或作为一等值。
+- **插值内嵌字符串字面量**：`"${text.trimSpace("  hi  ")}"` 可直接书写未转义字符串；同时兼容旧的 `\"` 转义写法、嵌套 `{}`、原始字符串与注释，插入表达式位置继续映射到 `.gofa` 源。
+- **`defer discard f()`**：延迟调用丢弃返回值并显式忽略错误，补全清理路径；原有 `defer try f() catch err {}` 保留。
+- 原始字符串字面量同时加入表达式与 `match` 支持。
+
+仍未实现的语言便利项：`any` 到具体类型的动态转换。该操作需要明确运行时失败/默认值语义，暂留待真实用例决定。回归测试位于 [`internal/compiler/m21_language_test.go`](../internal/compiler/m21_language_test.go)。
 
 ## 验证
 
@@ -79,7 +92,7 @@ M20 已交付最低调试路径：运行时 panic 堆栈定位 `.gofa` 源码，
 - `node editors/vscode/bridge.test.js "$PWD/bin/gofa"`
 - `GOOS=windows GOARCH=amd64 go test -c`（`internal/compiler`、`internal/lsp`、`cmd/gofa`）与 `GOOS=windows GOARCH=amd64 go build -o /tmp/gofa.exe ./cmd/gofa`
 
-新增测试位于 [`internal/compiler/m20_test.go`](../internal/compiler/m20_test.go)、[`internal/compiler/m20_feedback_test.go`](../internal/compiler/m20_feedback_test.go)、[`internal/compiler/docs_test.go`](../internal/compiler/docs_test.go)、[`internal/lsp/m20_test.go`](../internal/lsp/m20_test.go)、[`internal/lsp/session_test.go`](../internal/lsp/session_test.go) 与 [`cmd/gofa/m20_test.go`](../cmd/gofa/m20_test.go)。
+新增测试位于 [`internal/compiler/m20_test.go`](../internal/compiler/m20_test.go)、[`internal/compiler/m20_feedback_test.go`](../internal/compiler/m20_feedback_test.go)、[`internal/compiler/m21_language_test.go`](../internal/compiler/m21_language_test.go)、[`internal/compiler/docs_test.go`](../internal/compiler/docs_test.go)、[`internal/lsp/m20_test.go`](../internal/lsp/m20_test.go)、[`internal/lsp/session_test.go`](../internal/lsp/session_test.go) 与 [`cmd/gofa/m20_test.go`](../cmd/gofa/m20_test.go)。
 
 ### 验证结果
 

@@ -173,11 +173,14 @@ func (g *lowerer) special(e *expr, typ Type) value {
 		return g.literal(e, typ)
 	case "slice":
 		base := g.eval(e.base)
-		o := operands{g: g}
-		o.add(base.code)
-		o.add(g.eval(e.index).code)
-		o.add(g.eval(e.right).code)
-		return value{irSlice{x: o.values[0], low: o.values[1], high: o.values[2]}, base.typ}
+		var low, high irExpr
+		if e.index != nil {
+			low = g.eval(e.index).code
+		}
+		if e.right != nil {
+			high = g.eval(e.right).code
+		}
+		return value{irSlice{x: base.code, low: low, high: high}, base.typ}
 	case "index":
 		return g.index(e, false)
 	}
@@ -185,6 +188,13 @@ func (g *lowerer) special(e *expr, typ Type) value {
 	return value{}
 }
 func (g *lowerer) field(e *expr) value {
+	if e.constDecl != nil {
+		name := e.constDecl.goName()
+		if e.base != nil {
+			name = e.base.atom + "." + name
+		}
+		return value{qualifiedIRName(name), e.constDecl.typ}
+	}
 	if g.isPackage(e) {
 		obj := g.packages[e.base.atom].Scope().Lookup(e.atom)
 		if obj == nil || !obj.Exported() {
@@ -287,6 +297,53 @@ func (g *lowerer) interpolate(e *expr) value {
 func (g *lowerer) isPackage(e *expr) bool {
 	return e.base != nil && e.base.base == nil && e.base.args == nil && g.vars[e.base.atom].IsZero() && g.packages[e.base.atom] != nil
 }
+func (g *lowerer) tupleCallExpr(e *expr) irExpr {
+	if e.call == nil {
+		fail(e.pos, "missing call resolution")
+	}
+	targetPkg := ""
+	switch e.call.kind {
+	case callGofaFree:
+		f := e.target
+		name := e.atom
+		if e.base != nil {
+			name = e.base.atom + "." + name
+			if g.isPackage(e) && g.local[e.base.atom] {
+				targetPkg = e.base.atom
+			}
+		}
+		copy := *e
+		copy.atom = name
+		sig := g.resolve(&copy)
+		if f != nil && f.owner == "" && len(f.generic) > 0 {
+			var concrete []string
+			for _, tp := range f.generic {
+				concrete = append(concrete, e.instance[tp.name].String())
+			}
+			if sig.callee != nil {
+				sig.callee = irTypeApply{base: sig.callee, args: concrete}
+			}
+		}
+		o := operands{g: g}
+		g.appendCallArgs(&o, e, targetPkg)
+		return irCallExpr(sig.callee, o.values...)
+	case callGofaMethod:
+		receiver := g.eval(e.base)
+		f := e.target
+		targetPkg = g.foreignPackageAlias(receiver.typ)
+		if !f.explicit {
+			g.generate(f)
+		}
+		o := operands{g: g}
+		o.add(irSel(receiver.code, f.goName()))
+		g.appendCallArgs(&o, e, targetPkg)
+		return irCallExpr(o.values[0], o.values[1:]...)
+	default:
+		fail(e.pos, "tuple calls require destructuring")
+	}
+	return nil
+}
+
 func (g *lowerer) destructureRecord(s statement) {
 	plan := s.recordPlan
 	if plan == nil {
@@ -319,6 +376,20 @@ func (g *lowerer) destructure(s statement) {
 	e := s.value
 	if e.raw {
 		g.rawResults(s)
+		return
+	}
+	if e.typ.kind == kindTuple {
+		call := g.tupleCallExpr(e)
+		var lhs []irExpr
+		for _, name := range s.names {
+			lhs = append(lhs, irIdent(name))
+		}
+		g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{call}})
+		for i, name := range s.names {
+			if i < len(e.typ.args) {
+				g.bind(name, e.typ.args[i], s.mutable)
+			}
+		}
 		return
 	}
 	if e.base != nil && e.atom == "getEntry" && !e.attempt && len(e.args) == 1 && len(s.names) == 2 {

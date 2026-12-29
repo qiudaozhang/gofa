@@ -21,6 +21,8 @@
 |---|---|
 | `fn name(a: T, mut b: U) -> R throws { ... }` | 函数；`throws` 表示可能失败；`-> ()` 或省略表示无返回值；表达式体可写 `=> expr` |
 | `fn name<T: Constraint>(x: T) -> T` | 泛型函数或方法；约束可以是接口，也可以是 Go 接口约束 |
+| `fn name() -> (A, B)` | 元组结果（首版仅支持函数/方法返回与 `let (a, b) = call()` 解构，不支持 `throws` 元组结果） |
+| `const name = expr` / `const name: T = expr` | 顶层常量；支持 `pub const` 与常量间引用 |
 | `struct Name { field: T ... }` | 记录；字段默认私有，`pub field: T` 公开；可含方法 |
 | `enum Name { A B(x: T) C(x: T, y: U) }` | 枚举；变体可带载荷；可与 `match` 穷尽检查配合 |
 | `interface Name { fn method(a: T) -> R }` | 接口；结构体以显式方法实现 |
@@ -30,7 +32,7 @@
 
 ## 类型
 
-- 基本类型：`int`、`i64`、定宽整数与浮点（`int8`…`uint64`、`float32`、`float64`，及短别名 `i8`/`u8`/`f32`/`f64` 等）、`bool`、`string`、`byte`、`rune`。
+- 基本类型：`int`、`i64`、定宽整数与浮点（`int8`…`uint64`、`float32`、`float64`，及短别名 `i8`/`u8`/`f32`/`f64` 等）、`bool`、`string`、`byte`、`rune`。rune 字面量写作 `'a'`，默认类型 `rune`，可定到数值类型。
 - 显式数值转换：`int(x)`、`i8(x)`、`u16(x)`、`f64(x)` 等；变量缩窄遵循 Go 截断/转换语义，常量越界在编译期拒绝。
 - 复合类型：`List<T>`、`Map<K, V>`、`T?`（Gofa 可选）、`*T`（Go 指针类型）、函数类型 `fn(T, U) -> R`、通道 `Send<T>`/`Recv<T>`/`channel<T>()`。
 - 函数值、顶层函数与 Lambda 可传给单方法 Go 接口；Go 接口约束可作为类型参数约束。
@@ -40,8 +42,10 @@
 
 - 算术/比较/逻辑：`+ - * / % == != < <= > >= && || !`；`&&`/`||` 短路；字符串 `+` 与 `${expr}` 插值。
 - 基本类型：布尔运算强制求值顺序；函数实参、二元运算、记录字面量、集合字面量按源码从左到右求值一次。
-- 区间：`a..<b`（不含上界）与 `a..=b`（含上界）。
+- 区间：`a..<b`（不含上界）与 `a..=b`（含上界）；切片支持 `xs[i..<j]`、`xs[i..]`、`xs[..<j]`、`xs[..]`（适用于 `string` 与 `List<T>`）。
 - 可选访问：`value?.field`、`index ?? fallback`（右侧惰性求值）、`match opt { nil => ... Some(x) => ... }`、`if let x = opt { ... }`。
+- 字符串插值 `"文本 ${expr}"` 内可直接写嵌套字符串字面量、原始字符串、花括号与注释；反引号 `\`...\`` 为原始字符串。
+- 字符串方法：`len()` / `byteLen()` 返回字节长度，`bytes() -> List<byte>`、`runes() -> List<rune>` 返回拷贝。
 - `if cond { ... } else { ... }` 可作有值表达式，两个分支须产生兼容类型；`else if` 可连续使用。
 - `match subject { pattern => expr, ... }`：支持枚举变体、字面量、`|` 备选、守卫 `if`、`_` 通配、`nil`/`Some(x)`、`Some(x) if cond`；要求穷尽（否则 `E0401`）。
 - Lambda：`x => x * 2`、`(a, b) => a + b`、`() => expr` 与带块 Lambda。
@@ -49,10 +53,10 @@
 
 ## 语句与控制流
 
-- `let name = expr`、`let name: T = expr`、`var name = expr`；支持元组解构与结构体按字段名解构：
+- `let name = expr`、`let name: T = expr`、`var name = expr`；支持元组解构（`let (a, b) = pair()`，`_` 忽略）与结构体按字段名解构：
   `let { x, y: py, ignored: _ } = point`。
 - `if` / `if let`，`for` 区间与集合迭代，`for (index, value) in values.enumerated()`，`for` 通道迭代，`while` 未实现，使用 `loop { ... }` 无限循环配合 `return`/`break`。
-- `break`、`continue`、`return`；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）。
+- `break`、`continue`、`return`；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
 - `go call()` 启动不返回结果的非 `throws` 调用；`select` 支持通道发送/接收与 `default`。
 - 测试声明：`test "名称" { ... }`，`assert condition` 仅在测试中可用。
 
@@ -127,6 +131,7 @@ fn main() {
 ## 集合方法
 
 - `List<T>`：`len()`、`push(x)`、`get(i) -> T?`、`filter(fn)`、`map(fn)`、`sortedBy(fn)`、`take(n)`、`clone()`；下标越界 panic，`get` 返回可选值。
+- `string` 上也可调用 `bytes()`/`runes()`/`byteLen()`，与 `std/text` 的文本函数配合。
 - `Map<K, V>`：下标读取返回 `V?`；`getEntry` 区分缺失与有效空值；`len()`；键必须可比较。
 - `for` 迭代 Map 的顺序不保证；需要稳定顺序请先排序；集合回调对空集合不调用。
 - 详细标准库 API（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`、`time`、`env`、`os`、`json`、`context`）见[标准库索引](Standard-Library.md)。
@@ -159,4 +164,4 @@ fn main() {
 
 ## 已实现与尚未实现
 
-已实现范围以根 README 和 M1–M20 工程记录为准。当前仍不支持或有意延期：默认参数、命名实参、可失败 Lambda、嵌套模式、完整 DAP 调试适配器、函数级增量编译、`gofa test` 结果缓存、标准库独立版本与结构体 JSON 反射、复杂 Go 联合/交叉约束的本地化诊断。
+已实现范围以根 README 和 M1–M20 工程记录为准。当前仍不支持或有意延期：默认参数、命名实参、可失败 Lambda、嵌套模式、完整 DAP 调试适配器、函数级增量编译、`gofa test` 结果缓存、标准库独立版本与结构体 JSON 反射、复杂 Go 联合/交叉约束的本地化诊断、`any` 到具体类型的动态转换。

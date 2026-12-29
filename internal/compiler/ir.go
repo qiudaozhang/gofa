@@ -269,9 +269,13 @@ func writeIRExpr(b *strings.Builder, e irExpr) {
 	case irSlice:
 		writeIRExpr(b, x.x)
 		b.WriteByte('[')
-		writeIRExpr(b, x.low)
+		if x.low != nil {
+			writeIRExpr(b, x.low)
+		}
 		b.WriteByte(':')
-		writeIRExpr(b, x.high)
+		if x.high != nil {
+			writeIRExpr(b, x.high)
+		}
 		b.WriteByte(']')
 	case irCall:
 		writeIRExpr(b, x.callee)

@@ -12,10 +12,10 @@ Gofa 以 Go 为编译目标，不需要重写运行时或放弃 Go 工具链、�
 | 函数 | `func add(a, b int) int` | `fn add(a: int, b: int) -> int => a + b`；公开函数写 `pub fn` |
 | 参数修改 | 指针或切片引用 | `mut x: int` 在签名和调用点写出修改；`mut value` |
 | 错误 | `func f() (int, error)` + `if err != nil` | `fn f() -> int throws` + `try f()` / `try ... catch` / `throw` / `wrap` |
-| 多返回值与错误 | `v, err := g()` | `let (v, err) = raw g()` 或 `let v = try goCall()`（显式 `throws` 映射） |
+| 多返回值与错误 | `v, err := g()` | Go 多用 `let (v, err) = raw g()` 或 `let v = try goCall()`；Gofa 函数可用 `-> (A, B)` 与 `let (a, b) = f()` |
 | “没有值” | `(T, bool)`、指针、哨兵错误 | Go 指针/接口保持 Go nil 语义；Gofa 业务缺值用 `T?` + `if let` / `?.` / `??` / `match ... nil, Some(x)` |
 | 结构体 | `type T struct { ... }` + 方法接收者 | `struct T { field: T }` + 结构体内 `fn method() -> R`（`self`） |
-| 枚举/状态 | `const` + `switch` | `enum` + `match`，穷尽检查缺失分支（`E0401`） |
+| 枚举/状态 | `const` + `switch` | `enum` + `match`，穷尽检查缺失分支（`E0401`）；常量可写顶层 `const MAX = ...` |
 | 接口 | 隐式实现 | 显式方法集满足接口；多方法约束用 `struct` 方法实现 |
 | 泛型 | `func F[T any](v T) T` | `fn F<T>(v: T) -> T`；可作为 Go 泛型实参 |
 | 集合 | `[]T`、`map[K]V` | `List<T>`、`Map<K, V>`（浅共享，下标读取返回 `V?`） |
@@ -74,6 +74,8 @@ value none
 要点：
 
 - `try` 必须出现，错误不会静默丢弃；未处理得到 `E0201`。
+- 字符串支持 `.bytes()`/`.runes()`/`.byteLen()` 与开放切片 `s[i..]`/`s[..]`；rune 字面量写作 `'a'`；插值内可直接嵌套字符串字面量。
+- 清理调用可写 `defer discard f()` 显式丢弃结果与错误，或 `defer try f() catch err {}` 处理错误。
 - `wrap(err, "parse")` 使用 `%w` 语义，保留 Go 错误链。
 - 可选值不是指针：整数/字符串零值仍是有效值，`nil` 与零值可区分。
 
@@ -136,7 +138,7 @@ next queued
 ## 常见差异与边界
 
 - 没有隐式错误忽略；必须 `try`、`catch`、`discard` 或 `throw`。
-- 不支持默认参数、命名实参、可失败 Lambda、嵌套模式、结构体 JSON 反射；对应场景继续调用 Go 或写显式辅助函数。
+- 不支持默认参数、命名实参、可失败 Lambda、嵌套模式、结构体 JSON 反射及 `any` 到具体类型的动态转换；对应场景继续调用 Go 或写显式辅助函数。
 - 方法声明必须写在结构体或接口块内；转发、指针/值接收者等细节由编译器生成并交给 Go 校验。
 - 无完整 DAP 调试器；运行时 panic 堆栈会定位到 `.gofa` 源文件与行号，可用 `gofa emit --lines` 查看对应生成 Go，见[诊断手册](Diagnostics.md#运行时故障定位)。
 - 构建缓存、工作区/vendor 布局和跨模块 Gofa 导入规则见 [M19 记录](Engineering-M19.md)；标准库 API 与失败语义见[标准库索引](Standard-Library.md)。

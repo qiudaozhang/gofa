@@ -38,6 +38,13 @@ func (v *validator) declarations(prog program) {
 		}
 	}
 	v.typeSites = nil
+	for _, d := range prog.consts {
+		if !d.typ.IsZero() {
+			v.typeReferences(d.typ)
+			v.checkType(d.typ, d.namePos, nil)
+		}
+		v.expr(d.value, newScope(nil, 0, 0))
+	}
 	for _, d := range prog.enums {
 		v.c.useType(d.name, "enum", d.pos, d.pos, d.public)
 		if d.public && !startsUpper(d.name) {
@@ -93,6 +100,9 @@ func (v *validator) declarations(prog program) {
 		}
 		if !f.result.IsZero() {
 			v.checkType(f.result, f.result.pos, generics)
+		}
+		if f.throws && f.result.kind == kindTuple {
+			v.diags.reportCode(f.result.pos, "E0103", "tuple result cannot be throws")
 		}
 	}
 }

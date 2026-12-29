@@ -395,6 +395,7 @@ func (p *Project) loadExternalGofa(target gofaTarget) (string, error) {
 		}
 		all.enums = append(all.enums, unit.enums...)
 		all.records = append(all.records, unit.records...)
+		all.consts = append(all.consts, unit.consts...)
 	}
 	if files == 0 {
 		return "", fmt.Errorf("%s: no Gofa files", dir)

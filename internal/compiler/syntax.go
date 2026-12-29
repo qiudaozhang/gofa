@@ -68,7 +68,7 @@ func (p *parser) enumeration(public bool) *enumeration {
 // Look ahead only for an adjacent, balanced type list followed by '('.
 // Keep less-than comparisons on the ordinary expression path.
 func (p *parser) genericCall(end int) bool {
-	if p.word != "<" || p.s.Position.Offset != end || end >= len(p.source) {
+	if p.word != "<" || p.tokenStart != end || end >= len(p.source) {
 		return false
 	}
 	depth := 0
@@ -115,9 +115,9 @@ func (p *parser) match(pos scanner.Position) *expr {
 		case p.word == "nil":
 			p.next()
 			a.nilPattern = true
-		case p.tok == scanner.Int || p.tok == scanner.Float || p.tok == scanner.String || p.word == "true" || p.word == "false":
+		case p.tok == scanner.Int || p.tok == scanner.Float || p.tok == scanner.String || p.tok == scanner.RawString || p.tok == scanner.Char || p.word == "true" || p.word == "false":
 			for {
-				if p.tok != scanner.Int && p.tok != scanner.Float && p.tok != scanner.String && p.word != "true" && p.word != "false" {
+				if p.tok != scanner.Int && p.tok != scanner.Float && p.tok != scanner.String && p.tok != scanner.RawString && p.tok != scanner.Char && p.word != "true" && p.word != "false" {
 					fail(p.pos, "expected literal pattern")
 				}
 				a.literals = append(a.literals, p.word)

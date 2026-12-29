@@ -1,11 +1,13 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"go/token"
 	"io"
 	"strings"
 	"text/scanner"
+	"unicode/utf8"
 )
 
 type importSpec struct {
@@ -24,7 +26,26 @@ type program struct {
 	records          []*record
 	imports          []importSpec
 	funcs            []*function
+	consts           []*constant
 }
+type constant struct {
+	pos, namePos scanner.Position
+	name         string
+	public       bool
+	typ          Type
+	value        *expr
+}
+
+func (c *constant) goName() string {
+	if c.public {
+		return exported(c.name)
+	}
+	if token.IsExported(c.name) {
+		return "__gofaPrivate" + c.name
+	}
+	return c.name
+}
+
 type record struct {
 	public  bool
 	pos     scanner.Position
@@ -118,6 +139,7 @@ type expr struct {
 	// Free calls and function references are resolved by the type checker
 	// before lowering.
 	target              *function
+	constDecl           *constant
 	instance            bindings
 	call                *callResolution
 	localDecl           scanner.Position
@@ -162,16 +184,21 @@ func (p *parser) leave() { p.depth-- }
 type sourceRange struct{ start, end int }
 
 type parser struct {
-	mapPos    func(scanner.Position) scanner.Position
-	lastEnd   int
-	cursor    int
-	depth     int
-	stopArrow bool
-	source    string
-	s         scanner.Scanner
-	tok       rune
-	word      string
-	pos       scanner.Position
+	mapPos     func(scanner.Position) scanner.Position
+	lastEnd    int
+	cursor     int
+	tokenStart int
+	scanBase   int
+	scanLine   int
+	scanColumn int
+	depth      int
+	stopArrow  bool
+	source     string
+	filename   string
+	s          scanner.Scanner
+	tok        rune
+	word       string
+	pos        scanner.Position
 }
 
 func parse(file string, r io.Reader) (out program, err error) {
@@ -200,14 +227,11 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 	}
 	p := new(parser)
 	p.source = string(data)
+	p.filename = file
 	out.interfaces = map[string][]*function{}
 	out.interfacePos = map[string]scanner.Position{}
 	out.publicInterfaces = map[string]bool{}
-	p.s.Init(strings.NewReader(p.source))
-	p.s.Mode &^= scanner.ScanFloats
-	p.s.Mode |= scanner.ScanInts
-	p.s.Filename = file
-	p.s.Error = func(s *scanner.Scanner, msg string) { fail(s.Position, "%s", msg) }
+	p.initScanner()
 	p.next()
 	if p.take("package") {
 		out.name = p.ident()
@@ -247,6 +271,22 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 			continue
 		}
 		public := p.take("pub")
+		if p.take("const") {
+			c := &constant{pos: p.pos, namePos: p.pos, public: public}
+			c.name = p.ident()
+			if p.take(":") {
+				c.typ = p.typeName()
+			}
+			p.need("=")
+			c.value = p.expression(0)
+			p.take(";")
+			if seen[c.name] {
+				fail(c.pos, "duplicate constant %s", c.name)
+			}
+			seen[c.name] = true
+			out.consts = append(out.consts, c)
+			continue
+		}
 		if p.take("enum") {
 			out.enums = append(out.enums, p.enumeration(public))
 			continue
@@ -363,6 +403,94 @@ func (p *parser) floatAhead() bool {
 	return false
 }
 
+func lineColumnAt(source string, offset int) (int, int) {
+	line, column := 1, 1
+	for i := 0; i < offset && i < len(source); {
+		r, size := utf8.DecodeRuneInString(source[i:])
+		if r == '\n' {
+			line++
+			column = 1
+		} else {
+			column++
+		}
+		i += size
+	}
+	return line, column
+}
+
+func (p *parser) initScanner() {
+	p.scanBase, p.scanLine, p.scanColumn = 0, 1, 1
+	p.s.Init(strings.NewReader(p.source))
+	p.initScannerState()
+}
+
+func (p *parser) resetScanner(offset int) {
+	p.scanBase = offset
+	p.scanLine, p.scanColumn = lineColumnAt(p.source, offset)
+	p.s.Init(strings.NewReader(p.source[offset:]))
+	p.initScannerState()
+}
+
+func (p *parser) initScannerState() {
+	p.s.Mode &^= scanner.ScanFloats
+	p.s.Mode |= scanner.ScanInts
+	p.s.Filename = p.filename
+	p.s.Error = func(s *scanner.Scanner, msg string) { fail(p.adjustPosition(s.Position), "%s", msg) }
+}
+
+func (p *parser) adjustPosition(pos scanner.Position) scanner.Position {
+	pos.Offset += p.scanBase
+	if pos.Line == 1 {
+		pos.Column += p.scanColumn - 1
+	}
+	pos.Line += p.scanLine - 1
+	if p.mapPos != nil {
+		pos = p.mapPos(pos)
+	}
+	return pos
+}
+
+func (p *parser) sourcePosition(offset int) scanner.Position {
+	line, column := lineColumnAt(p.source, offset)
+	pos := scanner.Position{Filename: p.filename, Offset: offset, Line: line, Column: column}
+	if p.mapPos != nil {
+		pos = p.mapPos(pos)
+	}
+	return pos
+}
+
+func (p *parser) nextStringStart() int {
+	i := p.cursor
+	for i < len(p.source) {
+		switch p.source[i] {
+		case ' ', '\t', '\r', '\n':
+			i++
+		case '/':
+			if i+1 < len(p.source) && p.source[i+1] == '/' {
+				i += 2
+				for i < len(p.source) && p.source[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			if i+1 < len(p.source) && p.source[i+1] == '*' {
+				end := strings.Index(p.source[i+2:], "*/")
+				if end < 0 {
+					return -1
+				}
+				i += 2 + end + 2
+				continue
+			}
+			return -1
+		case '"':
+			return i
+		default:
+			return -1
+		}
+	}
+	return -1
+}
+
 func (p *parser) next() {
 	if p.word != "" {
 		p.lastEnd = p.pos.Offset + len(p.word)
@@ -371,13 +499,23 @@ func (p *parser) next() {
 	if p.floatAhead() {
 		p.s.Mode |= scanner.ScanFloats
 	}
-	p.tok = p.s.Scan()
-	rawStart := p.s.Position.Offset
-	p.word = p.s.TokenText()
-	p.pos = p.s.Position
-	if p.mapPos != nil {
-		p.pos = p.mapPos(p.pos)
+	if offset := p.nextStringStart(); offset >= 0 {
+		end, err := scanGofaString(p.source, offset)
+		if err != nil {
+			fail(p.sourcePosition(offset), "%s", err)
+		}
+		p.tok = scanner.String
+		p.word = p.source[offset:end]
+		p.pos = p.sourcePosition(offset)
+		p.tokenStart = offset
+		p.cursor = end
+		p.resetScanner(end)
+		return
 	}
+	p.tok = p.s.Scan()
+	p.tokenStart = p.scanBase + p.s.Position.Offset
+	p.word = p.s.TokenText()
+	p.pos = p.adjustPosition(p.s.Position)
 	switch p.word {
 	case "?", "+", "=", "!", "<", ">", "-", "&", "|":
 		pair := p.word + string(p.s.Peek())
@@ -387,7 +525,128 @@ func (p *parser) next() {
 			p.s.Next()
 		}
 	}
-	p.cursor = rawStart + len(p.word)
+	p.cursor = p.tokenStart + len(p.word)
+}
+
+func scanGofaString(source string, start int) (int, error) {
+	if start >= len(source) || source[start] != '"' {
+		return 0, errors.New("expected string")
+	}
+	for i := start + 1; i < len(source); {
+		switch source[i] {
+		case '\\':
+			i += 2
+		case '\n':
+			return 0, errors.New("unterminated string")
+		case '"':
+			return i + 1, nil
+		case '$':
+			if i+1 < len(source) && source[i+1] == '{' {
+				end, err := scanInterpolationBrace(source, i+1)
+				if err != nil {
+					return 0, err
+				}
+				i = end + 1
+				continue
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return 0, errors.New("unterminated string")
+}
+
+func scanInterpolationBrace(source string, open int) (int, error) {
+	depth := 1
+	for i := open + 1; i < len(source); {
+		switch source[i] {
+		case '"':
+			end, err := scanGofaString(source, i)
+			if err != nil {
+				return 0, err
+			}
+			i = end
+		case '\\':
+			if i+1 < len(source) && source[i+1] == '"' {
+				i += 2
+				closed := false
+				for i < len(source) {
+					if source[i] == '\\' && i+1 < len(source) && source[i+1] == '"' {
+						i += 2
+						closed = true
+						break
+					}
+					if source[i] == '"' {
+						i++
+						closed = true
+						break
+					}
+					if source[i] == '\\' {
+						i += 2
+						continue
+					}
+					i++
+				}
+				if !closed {
+					return 0, errors.New("unterminated string")
+				}
+				continue
+			}
+			i += 2
+		case '`':
+			i++
+			for i < len(source) && source[i] != '`' {
+				i++
+			}
+			if i >= len(source) {
+				return 0, errors.New("unterminated raw string")
+			}
+			i++
+		case '\'':
+			i++
+			for i < len(source) {
+				if source[i] == '\\' {
+					i += 2
+					continue
+				}
+				if source[i] == '\'' {
+					i++
+					break
+				}
+				i++
+			}
+		case '/':
+			if i+1 < len(source) && source[i+1] == '/' {
+				i += 2
+				for i < len(source) && source[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			if i+1 < len(source) && source[i+1] == '*' {
+				end := strings.Index(source[i+2:], "*/")
+				if end < 0 {
+					return 0, errors.New("unterminated comment")
+				}
+				i += 2 + end + 2
+				continue
+			}
+			i++
+		case '{':
+			depth++
+			i++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i, nil
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return 0, errors.New("unterminated interpolation")
 }
 func (p *parser) take(w string) bool {
 	if p.word != w {
@@ -517,7 +776,21 @@ func (p *parser) signature(public bool, owner string) *function {
 	f.explicit = p.take("->")
 	if f.explicit {
 		if p.take("(") {
-			p.need(")")
+			if !p.take(")") {
+				var results []Type
+				for {
+					results = append(results, p.typeName())
+					if !p.take(",") {
+						p.need(")")
+						break
+					}
+				}
+				if len(results) == 1 {
+					f.result = results[0]
+				} else {
+					f.result = typeTuple(results)
+				}
+			}
 		} else {
 			f.result = p.typeName()
 		}
@@ -666,6 +939,9 @@ func (p *parser) blockRange() ([]statement, sourceRange) {
 			st.kind = "assert"
 		case p.take("defer"):
 			st.kind = "defer"
+			if p.take("discard") {
+				st.op = "discard"
+			}
 		case p.take("throw"):
 			st.kind = "throw"
 		case p.take("discard"):
@@ -684,7 +960,7 @@ func (p *parser) blockRange() ([]statement, sourceRange) {
 			st.kind = "receive"
 		}
 		raw := st.kind == "let" && p.take("raw")
-		start := p.s.Position.Offset
+		start := p.tokenStart
 		st.value = p.expression(0)
 		st.valueEnd = p.lastEnd
 		if raw {
@@ -694,7 +970,7 @@ func (p *parser) blockRange() ([]statement, sourceRange) {
 			st.value.raw = true
 		}
 		if st.kind == "assert" {
-			st.name = strings.TrimSpace(p.source[start:p.s.Position.Offset])
+			st.name = strings.TrimSpace(p.source[start:p.tokenStart])
 		}
 		if st.kind == "expr" && p.take("<-") {
 			st.kind = "send"
@@ -724,7 +1000,11 @@ func (p *parser) bindings() ([]string, []scanner.Position) {
 	var positions []scanner.Position
 	for {
 		positions = append(positions, p.pos)
-		names = append(names, p.ident())
+		if group && p.take("_") {
+			names = append(names, "_")
+		} else {
+			names = append(names, p.ident())
+		}
 		if !group || !p.take(",") {
 			break
 		}
@@ -776,7 +1056,7 @@ func (p *parser) expression(min int) *expr {
 	attempt := p.take("try")
 	e := &expr{pos: pos, atom: p.word, atomPos: p.pos}
 	switch p.tok {
-	case scanner.Int, scanner.Float, scanner.String:
+	case scanner.Int, scanner.Float, scanner.String, scanner.RawString, scanner.Char:
 		p.next()
 	case scanner.Ident:
 		if p.take("match") {
@@ -787,7 +1067,7 @@ func (p *parser) expression(min int) *expr {
 			e.right = p.expression(0)
 			return e
 		}
-		start := p.s.Position.Offset
+		start := p.tokenStart
 		e.atom = p.ident()
 		if p.genericCall(start + len(e.atom)) {
 			e.types = p.typeArgs()
@@ -826,21 +1106,32 @@ func (p *parser) expression(min int) *expr {
 			p.need("=>")
 			return &expr{pos: pos, kind: "lambda", right: p.expression(0)}
 		}
-		e = p.expression(0)
-		names := []string{e.atom}
-		positions := []scanner.Position{e.atomPos}
-		for p.take(",") {
-			positions = append(positions, p.pos)
-			names = append(names, p.ident())
+		items := []*expr{}
+		for {
+			items = append(items, p.expression(0))
+			if !p.take(",") {
+				break
+			}
 		}
 		p.need(")")
 		if !p.stopArrow && p.take("=>") {
+			names := make([]string, len(items))
+			positions := make([]scanner.Position, len(items))
+			for i, item := range items {
+				if item.kind != "" || item.base != nil || item.args != nil || item.left != nil || item.right != nil || item.atom == "" {
+					fail(item.pos, "expected lambda parameter")
+				}
+				names[i] = item.atom
+				positions[i] = item.atomPos
+			}
 			lambda := &expr{pos: pos, kind: "lambda", names: names, bindingPos: positions, atom: names[0], right: p.expression(0)}
 			lambda.scopeStart, lambda.scopeEnd = pos.Offset, p.pos.Offset
 			return lambda
 		}
-		if len(names) > 1 {
-			fail(pos, "expected lambda")
+		if len(items) > 1 {
+			e = &expr{pos: pos, kind: "tuple", args: items}
+		} else {
+			e = items[0]
 		}
 	case '!', '-':
 		if p.word != "!" && p.word != "-" {
@@ -863,12 +1154,24 @@ func (p *parser) expression(min int) *expr {
 	for {
 		if p.take("[") {
 			checkChain()
-			e = &expr{pos: pos, kind: "index", base: e, index: p.expression(0)}
+			e = &expr{pos: pos, kind: "index", base: e}
+			if p.word == "." && p.s.Peek() == '.' {
+				p.take(".")
+				p.need(".")
+				e.kind = "slice"
+				if p.take("<") {
+					e.right = p.expression(0)
+				}
+				p.need("]")
+				continue
+			}
+			e.index = p.expression(0)
 			if p.take(".") {
 				p.need(".")
-				p.need("<")
 				e.kind = "slice"
-				e.right = p.expression(0)
+				if p.take("<") {
+					e.right = p.expression(0)
+				}
 			}
 			p.need("]")
 			continue
@@ -883,7 +1186,7 @@ func (p *parser) expression(min int) *expr {
 		safe := p.word == "?."
 		p.next()
 		namePos := p.pos
-		start := p.s.Position.Offset
+		start := p.tokenStart
 		name := p.word
 		if name == "map" {
 			p.next()

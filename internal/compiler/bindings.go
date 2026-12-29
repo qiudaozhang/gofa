@@ -177,6 +177,8 @@ func (v *validator) expressionBindings(e *expr, scope *localScope) {
 	}
 	if f := v.c.syms.lookupFunction(name); f != nil && e.args == nil {
 		v.c.use(e.atom, FunctionSymbol, f.namePos, pos, f.public, e.shorthand)
+	} else if c := v.c.syms.lookupConst(name); c != nil && e.args == nil {
+		v.c.use(e.atom, FunctionSymbol, c.namePos, pos, c.public, e.shorthand)
 	}
 }
 

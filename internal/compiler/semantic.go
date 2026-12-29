@@ -252,7 +252,7 @@ func (v *validator) expr(e *expr, scope *localScope) {
 		}
 		return
 	}
-	if scope.has(e.atom) || v.c.syms.lookupFunction(e.atom) != nil {
+	if scope.has(e.atom) || v.c.syms.lookupFunction(e.atom) != nil || v.c.syms.lookupConst(e.atom) != nil {
 		return
 	}
 	v.diags.report(e.pos, "unknown value %s", e.atom)
@@ -326,6 +326,7 @@ func (v *validator) selector(e *expr, scope *localScope) {
 		if v.c.local[pkg] {
 			full := pkg + "." + e.atom
 			if v.c.syms.lookupFunction(full) == nil &&
+				v.c.syms.lookupConst(full) == nil &&
 				v.c.syms.lookupRecord(full) == nil &&
 				v.c.syms.lookupEnum(full) == nil {
 				v.diags.report(e.pos, "unknown symbol %s", full)
@@ -350,7 +351,7 @@ func (v *validator) isLiteral(atom string) bool {
 	if atom == "true" || atom == "false" || atom == "nil" {
 		return true
 	}
-	if strings.HasPrefix(atom, "\"") || strings.HasPrefix(atom, "`") {
+	if strings.HasPrefix(atom, "\"") || strings.HasPrefix(atom, "`") || isRuneLiteralAtom(atom) {
 		return true
 	}
 	return len(atom) > 0 && atom[0] >= '0' && atom[0] <= '9'

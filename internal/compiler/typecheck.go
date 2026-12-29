@@ -79,11 +79,13 @@ const (
 )
 
 type typeChecker struct {
-	c       *compiler
-	diags   collector
-	state   map[*function]int
-	results map[*function]Type
-	current *funcCheckCtx
+	c          *compiler
+	diags      collector
+	state      map[*function]int
+	results    map[*function]Type
+	constState map[*constant]int
+	constTypes map[*constant]Type
+	current    *funcCheckCtx
 
 	// Function-local semantic context. ensureFunction saves and resets these
 	// when it type-checks a callee before finishing the caller.
@@ -96,9 +98,14 @@ type typeChecker struct {
 
 func checkTypes(prog program, c *compiler) error {
 	tc := &typeChecker{
-		c:       c,
-		state:   map[*function]int{},
-		results: map[*function]Type{},
+		c:          c,
+		state:      map[*function]int{},
+		results:    map[*function]Type{},
+		constState: map[*constant]int{},
+		constTypes: map[*constant]Type{},
+	}
+	for _, d := range prog.consts {
+		tc.ensureConst(d)
 	}
 	for _, d := range prog.enums {
 		tc.checkEnum(d)
@@ -113,6 +120,44 @@ func checkTypes(prog program, c *compiler) error {
 		tc.ensureFunction(f)
 	}
 	return tc.diags.err()
+}
+
+func (tc *typeChecker) ensureConst(d *constant) Type {
+	if tc.constState[d] == 2 {
+		return tc.constTypes[d]
+	}
+	if d == nil {
+		return Type{}
+	}
+	if tc.constState[d] == 1 {
+		tc.diags.reportCode(d.pos, "E0401", "recursive constant %s", d.name)
+		return Type{}
+	}
+	tc.constState[d] = 1
+	prev := tc.current
+	prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt := tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall
+	tc.current = &funcCheckCtx{f: &function{name: d.name}, explicit: true, generics: map[string]Type{}}
+	tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = 0, 0, map[string]bool{}, nil, nil
+	declared := d.typ
+	if !declared.IsZero() {
+		tc.validateTypeSeen(declared, d.pos, map[string]bool{})
+	}
+	actual := tc.expr(d.value, newTypedScope(nil), declared)
+	if isVoidType(actual) {
+		tc.diags.reportCode(d.value.pos, "E0103", "expression has no value")
+		actual = Type{}
+	}
+	if !declared.IsZero() {
+		tc.require(d.value, actual, declared, " in constant "+d.name)
+		d.typ = declared
+	} else {
+		d.typ = actual
+	}
+	tc.constTypes[d] = d.typ
+	tc.constState[d] = 2
+	tc.current = prev
+	tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt
+	return d.typ
 }
 
 func (tc *typeChecker) checkEnum(d *enumeration) {
@@ -549,7 +594,14 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 			break
 		}
 		s.value.deferred = true
-		tc.expr(s.value, scope, Type{})
+		if s.op == "discard" {
+			prev := tc.discardCall
+			tc.discardCall = s.value
+			tc.expr(s.value, scope, Type{})
+			tc.discardCall = prev
+		} else {
+			tc.expr(s.value, scope, Type{})
+		}
 	case "go":
 		if s.value == nil || s.value.args == nil || s.value.kind != "" {
 			tc.diags.reportCode(s.pos, "E0103", "go requires a call")
@@ -628,6 +680,11 @@ func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
 	actual := tc.expr(s.value, scope, Type{})
 	if isVoidType(actual) {
 		tc.diags.reportCode(s.value.pos, "E0103", "expression has no value")
+		scope.declare(name, Type{}, s.mutable)
+		return
+	}
+	if actual.kind == kindTuple {
+		tc.diags.reportCode(s.value.pos, "E0103", "tuple values require destructuring")
 		scope.declare(name, Type{}, s.mutable)
 		return
 	}
@@ -730,6 +787,26 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 		tc.require(e.args[0], actual, k, " in getEntry")
 		scope.declare(s.names[0], v, s.mutable)
 		scope.declare(s.names[1], typeBasic("bool"), s.mutable)
+		return
+	}
+	localCall := e.args != nil && !e.attempt && (e.base == nil || !tc.isPackageExpr(e.base, scope) || tc.c.local[e.base.atom])
+	if localCall {
+		actual := tc.expr(e, scope, Type{})
+		if actual.kind == kindTuple {
+			if len(actual.args) != len(s.names) {
+				tc.diags.reportCode(e.pos, "E0103", "wrong number of bindings")
+			}
+			for i, name := range s.names {
+				var typ Type
+				if i < len(actual.args) {
+					typ = actual.args[i]
+				}
+				scope.declare(name, typ, s.mutable)
+			}
+			return
+		}
+		tc.diags.reportCode(s.pos, "E0103", "expected Go multi-result function")
+		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
 	if !tc.isPackageExpr(e.base, scope) || e.args == nil || e.attempt {
@@ -1171,6 +1248,8 @@ func (tc *typeChecker) exprInner(e *expr, scope *typedScope, want Type) Type {
 			return tc.matchExpr(e, scope, want)
 		case "list":
 			return tc.listExpr(e, scope, want)
+		case "tuple":
+			return tc.tupleExpr(e, scope, want)
 		case "map":
 			return tc.mapExpr(e, scope, want)
 		case "record":
@@ -1222,6 +1301,16 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 		}
 		return tc.contextualBasic(want, typeBasic("string"), "string")
 	}
+	if isRuneLiteralAtom(atom) {
+		target := want
+		if elem, ok := target.OptionalElem(); ok {
+			target = elem
+		}
+		if tc.isNumericType(target) {
+			return target
+		}
+		return typeBasic("rune")
+	}
 	if strings.HasPrefix(atom, "`") {
 		return typeBasic("string")
 	}
@@ -1237,6 +1326,10 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 	if f := tc.c.syms.lookupFunction(atom); f != nil {
 		e.target = f
 		return tc.functionValueType(f)
+	}
+	if d := tc.c.syms.lookupConst(atom); d != nil {
+		e.constDecl = d
+		return tc.ensureConst(d)
 	}
 	tc.diags.reportCode(e.pos, "E0102", "unknown value %s", atom)
 	return Type{}
@@ -1302,6 +1395,36 @@ func (tc *typeChecker) enumExpr(e *expr, scope *typedScope, d *enumeration) Type
 		tc.require(a, actual, v.fields[i].typ, " in variant "+d.name+"."+e.atom)
 	}
 	return typeNamed(d.name, nil)
+}
+
+func (tc *typeChecker) tupleExpr(e *expr, scope *typedScope, want Type) Type {
+	if !want.IsZero() && want.kind != kindTuple {
+		tc.diags.reportCode(e.pos, "E0103", "tuple value requires a tuple result or destructuring, got %s", want)
+		want = Type{}
+	}
+	if want.kind == kindTuple && len(want.args) != len(e.args) {
+		tc.diags.reportCode(e.pos, "E0103", "wrong number of tuple elements: got %d, want %d", len(e.args), len(want.args))
+	}
+	elems := make([]Type, len(e.args))
+	for i, a := range e.args {
+		var expected Type
+		if want.kind == kindTuple && i < len(want.args) {
+			expected = want.args[i]
+		}
+		actual := tc.expr(a, scope, expected)
+		if isVoidType(actual) {
+			tc.diags.reportCode(a.pos, "E0103", "expression has no value")
+			continue
+		}
+		if !expected.IsZero() {
+			tc.require(a, actual, expected, " in tuple")
+			elements := expected
+			elems[i] = elements
+		} else {
+			elems[i] = actual
+		}
+	}
+	return typeTuple(elems)
 }
 
 func (tc *typeChecker) listExpr(e *expr, scope *typedScope, want Type) Type {
@@ -1788,6 +1911,9 @@ func literalPatternType(lit string) Type {
 	if strings.HasPrefix(lit, "\"") || strings.HasPrefix(lit, "`") {
 		return typeBasic("string")
 	}
+	if isRuneLiteralAtom(lit) {
+		return typeBasic("rune")
+	}
 	if lit == "true" || lit == "false" {
 		return typeBasic("bool")
 	}
@@ -1804,7 +1930,7 @@ func (tc *typeChecker) patternCompatible(lit, subject Type) bool {
 	if subject.Equal(lit) {
 		return true
 	}
-	if lit.IsNamed("int") && tc.isNumericType(subject) {
+	if (lit.IsNamed("int") || lit.IsNamed("rune")) && tc.isNumericType(subject) {
 		return true
 	}
 	if lit.IsNamed("float64") && tc.basicInfo(subject)&types.IsFloat != 0 {
@@ -1825,10 +1951,14 @@ func (tc *typeChecker) sliceExpr(e *expr, scope *typedScope) Type {
 	if !base.IsZero() && !valid {
 		tc.diags.reportCode(e.pos, "E0103", "cannot slice %s", base)
 	}
-	lo := tc.expr(e.index, scope, Type{})
-	tc.require(e.index, lo, typeBasic("int"), " in slice")
-	hi := tc.expr(e.right, scope, Type{})
-	tc.require(e.right, hi, typeBasic("int"), " in slice")
+	if e.index != nil {
+		lo := tc.expr(e.index, scope, Type{})
+		tc.require(e.index, lo, typeBasic("int"), " in slice")
+	}
+	if e.right != nil {
+		hi := tc.expr(e.right, scope, Type{})
+		tc.require(e.right, hi, typeBasic("int"), " in slice")
+	}
 	if !valid {
 		return Type{}
 	}
@@ -2059,6 +2189,10 @@ func (tc *typeChecker) binaryOperands(e *expr, scope *typedScope) (Type, Type) {
 
 func isIntAtom(s string) bool {
 	return len(s) > 0 && s[0] >= '0' && s[0] <= '9'
+}
+
+func isRuneLiteralAtom(s string) bool {
+	return len(s) >= 2 && s[0] == '\''
 }
 
 func isFloatLiteralAtom(s string) bool {
@@ -2930,6 +3064,10 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 				e.target = f
 				return tc.functionValueType(f)
 			}
+			if d := tc.c.syms.lookupConst(full); d != nil {
+				e.constDecl = d
+				return tc.ensureConst(d)
+			}
 			if tc.c.syms.lookupRecord(full) != nil || tc.c.syms.lookupEnum(full) != nil {
 				return Type{}
 			}
@@ -3236,7 +3374,7 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		return Type{}, true
 	}
 	arity := 1
-	if e.atom == "len" || e.atom == "clone" {
+	if e.atom == "len" || e.atom == "clone" || e.atom == "bytes" || e.atom == "runes" || e.atom == "byteLen" {
 		arity = 0
 	}
 	if len(e.args) != arity {
@@ -3250,6 +3388,19 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 	_, _, isMap := receiver.MapKeyVal()
 	if !list && !isMap && !tc.isStringType(receiver) {
 		return Type{}, false
+	}
+	if tc.isStringType(receiver) {
+		switch e.atom {
+		case "len", "byteLen":
+			return typeBasic("int"), true
+		case "bytes":
+			return typeList(typeBasic("byte")), true
+		case "runes":
+			return typeList(typeBasic("rune")), true
+		default:
+			tc.diags.reportCode(e.pos, "E0103", "unknown method %s on %s", e.atom, receiver)
+			return Type{}, true
+		}
 	}
 	switch {
 	case e.atom == "len":

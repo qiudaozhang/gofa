@@ -362,6 +362,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		return &compiledPackage{path: pathName, name: prog.name}, nil
 	}
 	var declarations strings.Builder
+	c.declareConstants(&declarations, prog)
 	c.declareEnums(&declarations, prog)
 	c.declareInterfaces(&declarations, prog)
 	for _, f := range prog.funcs {
@@ -466,6 +467,12 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 			publicRecords[rec.name] = rec
 		}
 	}
+	publicConsts := map[string]*constant{}
+	for _, d := range prog.consts {
+		if d.public {
+			publicConsts[d.name] = d
+		}
+	}
 	publicEnums := map[string]*enumeration{}
 	for _, d := range prog.enums {
 		if d.public {
@@ -501,6 +508,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		qualifiers:       qualifiers,
 		typesPkg:         checked,
 		funcs:            publicFuncs,
+		consts:           publicConsts,
 		records:          publicRecords,
 		enums:            publicEnums,
 		interfaces:       interfaces,
@@ -509,6 +517,18 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		typeInfo:         typeInfo,
 		uses:             c.uses,
 	}, nil
+}
+
+func (c *compiler) declareConstants(src *strings.Builder, p program) {
+	for _, d := range p.consts {
+		var body []irStmt
+		g := &lowerer{compiler: c, f: &function{name: d.name}, body: &body, vars: map[string]Type{}, mutable: map[string]bool{}, ref: map[string]bool{}, iterating: map[string]bool{}}
+		v := g.eval(d.value)
+		if len(body) != 0 {
+			fail(d.value.pos, "constant %s requires a constant expression", d.name)
+		}
+		fmt.Fprintf(src, "const %s %s = %s\n", d.goName(), d.typ.String(), renderIRExpr(v.code))
+	}
 }
 
 func (c *compiler) resolve(e *expr) signature {

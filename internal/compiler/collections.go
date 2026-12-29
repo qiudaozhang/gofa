@@ -261,67 +261,83 @@ func (g *lowerer) collection(v value, e *expr, statement bool) value {
 	_, _, isMap := v.typ.MapKeyVal()
 	var code irExpr
 	typ := v.typ
-	switch {
-	case e.atom == "len":
-		code = irCallNamed("len", v.code)
-		typ = typeBasic("int")
-	case isMap && e.atom == "remove":
-		o := operands{g: g}
-		o.add(v.code)
-		o.add(g.callArgValue(e, 0).code)
-		g.emit(irExprStmt{irCallNamed("delete", o.values...)})
-		return value{}
-	case isMap && e.atom == "clone":
-		g.imports["maps"] = "__gofaMaps"
-		code = irCallNamed("__gofaMaps.Clone", v.code)
-	case !list:
-		fail(e.pos, "unknown method %s", e.atom)
-	default:
+	if v.typ.IsString() {
 		switch e.atom {
-		case "push":
-			if g.iterating[renderIRExpr(v.code)] {
-				fail(e.pos, "cannot push during mutable iteration")
-			}
-			o := operands{g: g}
-			target := o.destination(v.code)
-			o.add(v.code)
-			o.add(g.callArgValue(e, 0).code)
-			g.emit(irOne("=", target(), irCallNamed("append", o.values[len(o.values)-2:]...)))
-			return value{}
-		case "clone":
-			code = irCallNamed("append", irComposite{typ: typ.String()}, v.code)
-			if call, ok := code.(irCallName); ok {
-				call.ellipsis = true
-				code = call
-			}
-		case "get", "take":
-			g.helpers[e.atom] = true
-			o := operands{g: g}
-			o.add(v.code)
-			o.add(g.callArgValue(e, 0).code)
-			if e.atom == "get" {
-				g.helpers["option"] = true
-				typ = typeOptional(elem)
-				code = irCallNamed("__gofaGet", o.values...)
-			} else {
-				code = irCallNamed("__gofaTake", o.values...)
-			}
-		case "sortedBy", "filter", "map":
-			g.helpers[e.atom] = true
-			lambda := g.lambda(e.args[0], elem)
-			name := "__gofaFilter"
-			if e.atom == "sortedBy" {
-				name = "__gofaSortedBy"
-				g.imports["sort"] = "__gofaSort"
-				g.imports["cmp"] = "__gofaCmp"
-			}
-			if e.atom == "map" {
-				name = "__gofaMap"
-				typ = typeList(lambda.typ)
-			}
-			code = irCallNamed(name, v.code, lambda.code)
+		case "len", "byteLen":
+			code = irCallNamed("len", v.code)
+			typ = typeBasic("int")
+		case "bytes":
+			code = irCallNamed("[]byte", v.code)
+			typ = typeList(typeBasic("byte"))
+		case "runes":
+			code = irCallNamed("[]rune", v.code)
+			typ = typeList(typeBasic("rune"))
 		default:
-			fail(e.pos, "unknown list method %s", e.atom)
+			fail(e.pos, "unknown method %s", e.atom)
+		}
+	} else {
+		switch {
+		case e.atom == "len":
+			code = irCallNamed("len", v.code)
+			typ = typeBasic("int")
+		case isMap && e.atom == "remove":
+			o := operands{g: g}
+			o.add(v.code)
+			o.add(g.callArgValue(e, 0).code)
+			g.emit(irExprStmt{irCallNamed("delete", o.values...)})
+			return value{}
+		case isMap && e.atom == "clone":
+			g.imports["maps"] = "__gofaMaps"
+			code = irCallNamed("__gofaMaps.Clone", v.code)
+		case !list:
+			fail(e.pos, "unknown method %s", e.atom)
+		default:
+			switch e.atom {
+			case "push":
+				if g.iterating[renderIRExpr(v.code)] {
+					fail(e.pos, "cannot push during mutable iteration")
+				}
+				o := operands{g: g}
+				target := o.destination(v.code)
+				o.add(v.code)
+				o.add(g.callArgValue(e, 0).code)
+				g.emit(irOne("=", target(), irCallNamed("append", o.values[len(o.values)-2:]...)))
+				return value{}
+			case "clone":
+				code = irCallNamed("append", irComposite{typ: typ.String()}, v.code)
+				if call, ok := code.(irCallName); ok {
+					call.ellipsis = true
+					code = call
+				}
+			case "get", "take":
+				g.helpers[e.atom] = true
+				o := operands{g: g}
+				o.add(v.code)
+				o.add(g.callArgValue(e, 0).code)
+				if e.atom == "get" {
+					g.helpers["option"] = true
+					typ = typeOptional(elem)
+					code = irCallNamed("__gofaGet", o.values...)
+				} else {
+					code = irCallNamed("__gofaTake", o.values...)
+				}
+			case "sortedBy", "filter", "map":
+				g.helpers[e.atom] = true
+				lambda := g.lambda(e.args[0], elem)
+				name := "__gofaFilter"
+				if e.atom == "sortedBy" {
+					name = "__gofaSortedBy"
+					g.imports["sort"] = "__gofaSort"
+					g.imports["cmp"] = "__gofaCmp"
+				}
+				if e.atom == "map" {
+					name = "__gofaMap"
+					typ = typeList(lambda.typ)
+				}
+				code = irCallNamed(name, v.code, lambda.code)
+			default:
+				fail(e.pos, "unknown list method %s", e.atom)
+			}
 		}
 	}
 	t := g.temp()

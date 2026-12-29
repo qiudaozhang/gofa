@@ -60,7 +60,7 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 				fail(s.pos, "defer requires a call")
 			}
 			s.value.deferred = true
-			g.call(s.value, true, false)
+			g.call(s.value, true, s.op == "discard")
 		case "break", "continue":
 			if g.loops == 0 {
 				fail(s.pos, "expected loop")
@@ -136,6 +136,32 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 			if g.cleanup {
 				fail(s.pos, "return inside deferred cleanup")
 			}
+			if s.value != nil && s.value.kind == "tuple" {
+				if g.f.throws {
+					fail(s.pos, "tuple result cannot be throws")
+				}
+				target := g.f.result
+				if target.IsZero() {
+					elems := make([]Type, len(s.value.args))
+					for i, a := range s.value.args {
+						elems[i] = a.typ
+					}
+					target = typeTuple(elems)
+					g.f.result = target
+					g.inferred = true
+				}
+				if target.kind != kindTuple || len(target.args) != len(s.value.args) {
+					fail(s.pos, "inconsistent tuple return in %s", g.f.name)
+				}
+				var values []irExpr
+				for i, a := range s.value.args {
+					values = append(values, g.expected(a, target.args[i]).code)
+				}
+				g.mark(s.pos)
+				g.emit(irReturn{values: values})
+				ends = true
+				continue
+			}
 			var v value
 			if s.kind == "arrow" && s.value.args != nil && s.value.kind == "" && s.value.base == nil && g.vars[s.value.atom].IsZero() && g.resolve(s.value).result.IsZero() {
 				g.call(s.value, true, false)
@@ -198,6 +224,10 @@ func (g *lowerer) eval(e *expr) value {
 		return g.field(e)
 	}
 	if e.right == nil {
+		if e.constDecl != nil {
+			name := e.constDecl.goName()
+			return value{irIdent(name), e.constDecl.typ}
+		}
 		typ := g.vars[e.atom]
 		switch {
 		case e.atom == "nil":
@@ -209,6 +239,14 @@ func (g *lowerer) eval(e *expr) value {
 				return g.interpolate(e)
 			}
 			return value{irLit{e.atom}, typeBasic("string")}
+		case strings.HasPrefix(e.atom, "`"):
+			return value{irLit{e.atom}, typeBasic("string")}
+		case isRuneLiteralAtom(e.atom):
+			typ := e.typ
+			if typ.IsZero() {
+				typ = typeBasic("rune")
+			}
+			return value{irLit{e.atom}, typ}
 		case isIntAtom(e.atom):
 			typ := e.typ
 			if typ.IsZero() {

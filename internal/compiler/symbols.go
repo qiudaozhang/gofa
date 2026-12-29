@@ -18,6 +18,7 @@ type compiledPackage struct {
 	mapped     []byte
 	typesPkg   *types.Package
 	funcs      map[string]*function
+	consts     map[string]*constant
 	records    map[string]*record
 	enums      map[string]*enumeration
 	interfaces []string
@@ -38,6 +39,7 @@ type compiledPackage struct {
 // structs, enums and interfaces are indexed separately.
 type packageSymbols struct {
 	funcs           map[string]*function
+	consts          map[string]*constant
 	records         map[string]*record
 	enums           map[string]*enumeration
 	interfaces      map[string][]*function
@@ -51,6 +53,7 @@ type packageSymbols struct {
 func collectSymbols(prog program) (*packageSymbols, error) {
 	s := &packageSymbols{
 		funcs:           map[string]*function{},
+		consts:          map[string]*constant{},
 		records:         map[string]*record{},
 		enums:           map[string]*enumeration{},
 		interfaces:      map[string][]*function{},
@@ -100,6 +103,14 @@ func collectSymbols(prog program) (*packageSymbols, error) {
 	for name := range s.interfaces {
 		packageNames[name] = true
 	}
+	for _, d := range prog.consts {
+		if s.consts[d.name] != nil || packageNames[d.name] {
+			diags.report(d.pos, "duplicate constant %s", d.name)
+			continue
+		}
+		s.consts[d.name] = d
+		packageNames[d.name] = true
+	}
 	generated := map[string]bool{}
 	add := func(f *function) {
 		key := f.key()
@@ -145,6 +156,15 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage,
 	applyType := func(t Type) Type {
 		t = requalifyType(t, exports.qualifiers, aliasFor)
 		return qualify.apply(t)
+	}
+	for name, d := range exports.consts {
+		aliasName := alias + "." + name
+		if s.consts[aliasName] != nil {
+			continue
+		}
+		cp := *d
+		cp.typ = applyType(d.typ)
+		s.consts[aliasName] = &cp
 	}
 	for name, d := range exports.enums {
 		aliasName := alias + "." + name
@@ -231,6 +251,7 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage,
 }
 
 func (s *packageSymbols) lookupFunction(key string) *function { return s.funcs[key] }
+func (s *packageSymbols) lookupConst(name string) *constant   { return s.consts[name] }
 func (s *packageSymbols) lookupRecord(name string) *record    { return s.records[name] }
 func (s *packageSymbols) lookupEnum(name string) *enumeration { return s.enums[name] }
 
