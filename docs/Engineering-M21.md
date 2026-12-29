@@ -188,3 +188,13 @@ Windows CI 的跨平台短测试发现：Windows 上 Go 堆栈会把 `//line` �
 - **许可证**：采用 MIT，新增根 [`LICENSE`](../LICENSE)，VS Code 扩展清单标记 `"license": "MIT"`。
 - **版本呈现**：公开 Beta 预览采用 `0.0.x-beta`，当前首个预览版本为 `0.0.1-beta`；`internal/version`、LSP、扩展清单、本地安装包命名和测试同步更新；本地升级/回退测试改用合成版本 `0.0.2-beta`。
 - **公开渠道/VS Code 发布者**：扩展通过 VS Code Marketplace 发布。发布者不是独立“Gofa 账号”，需要负责人用 Microsoft/Azure DevOps 账号在 Marketplace 管理页创建 Publisher ID，再生成具有 Marketplace 管理权限的个人访问令牌（PAT）用于 `vsce publish`。待负责人提供发布者 ID 后更新 `editors/vscode/package.json`；PAT 仅用于本机或 CI secret，不写入仓库。
+
+
+## 21.10 新手写作指南补齐
+
+2026-12-29 项目负责人反馈：看完现有文档仍不知道 Gofa 具体该怎么写。复查后确认此前 README 偏重目标/能力/架构，语言参考偏速查，入门教程假设读者已熟悉较多语法，缺少一条从零开始、能照着写出程序的明确路径。
+
+- 将 [`docs/Tutorial.md`](Tutorial.md) 重写为 **《Gofa 写作指南：从第一个程序到完整项目》**，按“先跑起来 → 变量/函数/控制流 → 集合/结构体/枚举 → 错误/可选值 → 接口/泛型 → 项目/测试 → 完整小程序 → 易错规则”的顺序组织。
+- 补充注释写法、无分号语句、`println`、`let`/`var`/`const`、`mut`、区间/`for`/`loop`、Map 字面量与 `getEntry`、`match` 位置限制、语句级 `else if`、`break`/`continue` 仅限 `loop`、Gofa 可选值与 Go nil 区别等初学者最常卡住的规则。
+- 所有 `gofa runnable` 示例均由 `internal/compiler/docs_test.go` 在 CI 中编译运行并比对输出；代码块内的“完整小程序”覆盖结构体、枚举、`match`、`List`、`throws`/`try`/`catch` 与 `std/text`。
+- 根 README 与 `docs/README.md` 阅读顺序把写作指南放到最前，语言参考增加“先读指南”链接；语言参考补充注释与 `println` 事实。

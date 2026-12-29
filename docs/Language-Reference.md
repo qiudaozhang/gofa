@@ -1,12 +1,13 @@
 # Gofa 语言参考（当前实现）
 
-[根 README](../README.md) · [入门教程](Tutorial.md) · [语言设计草案](Gofa-Design-v0.1.md) · [标准库索引](Standard-Library.md) · [诊断手册](Diagnostics.md)
+[根 README](../README.md) · [Gofa 写作指南（先读入门）](Tutorial.md) · [语言设计草案](Gofa-Design-v0.1.md) · [标准库索引](Standard-Library.md) · [诊断手册](Diagnostics.md)
 
 本文速查当前编译器实际支持的语法和语义。设计草案中的提案（默认参数、命名实参、可失败 Lambda、嵌套模式、完整调试器等）在实现前不属于语言承诺；冲突时以代码、测试和根 README 为准。
 
 ## 源文件与导入
 
 - 源文件扩展名 `.gofa`，UTF-8 文本；测试文件命名为 `*_test.gofa`。
+- 注释支持 `// 单行` 与 `/* 多行 */`；语句按换行/语法边界分隔，不写分号；`println(...)` 为内置输出函数。
 - 同一目录下的 `.gofa` 文件属于同一包，跨文件共享顶层声明。库包用 `package name` 声明包名；可执行入口为 `fn main()` 或 `fn main() throws`。
 - `pub` 暴露顶层函数、类型、字段和方法；公开函数和方法必须显式声明返回类型。私有函数在非递归且可推导时可省略返回类型。
 - 导入形式：
