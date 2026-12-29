@@ -180,7 +180,7 @@ Gofa 编译器是分层管线，I/O、语义检查、lowering 与 Go 后端相�
 
 - 使用预构建工具链或从源码构建都需要 Go 1.23 或更新版本（Gofa 生成 Go 后调用 Go 工具链构建）；
 - SQLite 示例与全仓测试中的 SQLite 相关构建需要 Go 1.26 或更新版本；
-- 当前组件统一使用 Beta 预览版本 **0.0.1-beta**（`0.0.x-beta` 版本线），仅在有充分把握时提升次版本号；本机已在 macOS arm64、Go 1.27.1 验证，CI 另设 Linux/macOS/Windows 矩阵与最低 Go/SQLite 任务，详见[版本对应](docs/Versioning.md)。
+- 当前组件统一使用 Beta 预览版本 **0.0.1-beta**（`0.0.x-beta` 版本线），仅在有充分把握时提升次版本号；本机已在 macOS arm64、Go 1.27.1 验证，CI 默认测试 Linux 和 Windows，macOS 可手动勾选，详见[版本对应](docs/Versioning.md)。
 
 从源码构建：
 
@@ -352,7 +352,7 @@ GOOS=windows GOARCH=amd64 go test -c -o /tmp/gofa-compiler.test.exe ./internal/c
 ```
 本地安装包生命周期由 `go test ./cmd/gofa` 中的 `TestLocalToolchainPackageInstallUpgradeRollbackUninstall` 使用真实打包脚本验证，不需要额外手工命令。
 
-GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 push、PR 和手动触发时运行最低 Go 1.23、跨平台短测试、Go 1.26+ SQLite 示例与稳定版全量回归，并取消同一引用上过期的运行。
+GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 push、PR 和手动触发时运行最低 Go 1.23、Linux 和 Windows 短测试、Go 1.26+ SQLite 示例与稳定版全量回归，并取消同一引用上过期的运行。需要验证 macOS 时，在 Actions → CI → Run workflow 中勾选 **Include macOS short tests**。
 
 项目采用 [MIT 许可证](LICENSE)。
 

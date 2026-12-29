@@ -27,7 +27,7 @@
 | SQLite 工单示例 | Go 1.26+ | CI 的 `sqlite-example` 任务使用 Go 1.26 执行 `TestIssueboardExample` 与工单示例测试 |
 | 完整回归/编辑器桥接 | 当前稳定版 Go + Node | CI 的 `e2e` 任务及本地全量回归 |
 | 本机已实测 | macOS arm64、Go 1.27.1 | M19 本地全量回归 |
-| 跨平台路径/链接/replace | Linux、macOS、Windows（CI 已通过） | `cross-platform` 矩阵执行 `-short` 测试；Windows 额外运行路径、符号链接与 replace 专项；符号链接不可用的环境会明确跳过该用例 |
+| 跨平台路径/链接/replace | Linux、Windows（默认），macOS（手动勾选 `include_macos`） | `cross-platform` 矩阵执行 `-short` 测试；Windows 额外运行路径、符号链接与 replace 专项；符号链接不可用的环境会明确跳过该用例 |
 
 2026-12-29，提交 `40fe6ce` 的 [GitHub Actions 验证](https://github.com/qiudaozhang/gofa/actions/runs/52422760571)全部通过。Linux、macOS 和 Windows 均通过短测试，Linux 另跑了稳定版 Go 完整回归。最低 Go 版本、SQLite 示例和 Windows 专项的结果见[两轮审核与验证记录](Engineering-M19.md#两轮健壮性审核与跨平台验证)。
 
