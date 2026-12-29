@@ -67,3 +67,32 @@ func TestCrossModuleGofaDiagnosticsDefinitionAndRefresh(t *testing.T) {
 		t.Fatalf("fixed companion module did not clear diagnostics: %s", out.String())
 	}
 }
+
+func TestWorkspaceRenameFromDependency(t *testing.T) {
+	t.Setenv("GOWORK", "")
+	root := t.TempDir()
+	write := func(rel, code string) string {
+		file := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(code), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	write("go.work", "go 1.23\nuse (\n ./app\n ./lib\n)\n")
+	write("app/go.mod", "module example.org/app\n\ngo 1.23\n")
+	write("lib/go.mod", "module example.org/lib\n\ngo 1.23\n")
+	lib := write("lib/lib.gofa", "package lib\npub fn value() -> int => 1\n")
+	app := write("app/main.gofa", "import gofa \"example.org/lib\"\nfn main(){println(lib.value())}\n")
+	s := server{}
+	reply, err := s.symbolRequest("textDocument/rename", lib, params{Position: position{1, 8}, NewName: "answer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := reply.(object)["changes"].(map[string][]object)
+	if len(changes[uriOf(app)]) != 1 || len(changes[uriOf(lib)]) != 1 {
+		t.Fatalf("partial workspace rename: %v", changes)
+	}
+}

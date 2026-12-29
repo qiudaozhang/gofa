@@ -280,6 +280,20 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 	if _, err := os.Stat(testExe(filepath.Join(prefix, "versions", "0.0.0-dev", "bin", "gofa"))); err != nil {
 		t.Fatalf("upgrade did not keep previous version: %v", err)
 	}
+	// A missing rollback binary must leave both state and history retryable.
+	previous := testExe(filepath.Join(prefix, "versions", "0.0.0-dev", "bin", "gofa"))
+	if err := os.Rename(previous, previous+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("python3", script, "rollback", "--prefix", prefix).CombinedOutput(); err == nil {
+		t.Fatalf("rollback accepted missing binary: %s", out)
+	}
+	if got := versionAt(); got != "0.0.1/0.0.1" {
+		t.Fatalf("failed rollback changed active version: %s", got)
+	}
+	if err := os.Rename(previous+".saved", previous); err != nil {
+		t.Fatal(err)
+	}
 	run("rollback", "--prefix", prefix)
 	if got := versionAt(); got != "0.0.0-dev/0.0.0-dev" {
 		t.Fatalf("rolled back version = %s", got)
@@ -299,6 +313,24 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 	}
 	if _, err := os.Stat(prefix); !os.IsNotExist(err) {
 		t.Fatalf("uninstall left prefix: %v", err)
+	}
+
+	unrelated := filepath.Join(prefix, "versions", "other", "keep")
+	writeTestFile(t, unrelated, "user data")
+	writeTestFile(t, installedBin, "existing binary")
+	if out, err := exec.Command("python3", script, "install", pkg1, "--prefix", prefix).CombinedOutput(); err == nil {
+		t.Fatalf("overwrote existing binary: %s", out)
+	}
+	if data, err := os.ReadFile(installedBin); err != nil || string(data) != "existing binary" {
+		t.Fatalf("changed existing binary: %v", err)
+	}
+	if err := os.Remove(installedBin); err != nil {
+		t.Fatal(err)
+	}
+	run("install", pkg1, "--prefix", prefix)
+	run("uninstall", "--prefix", prefix)
+	if data, err := os.ReadFile(unrelated); err != nil || string(data) != "user data" {
+		t.Fatalf("removed unrelated data: %v", err)
 	}
 }
 
@@ -382,5 +414,32 @@ fn main() { println(text.Value()) }
 	}
 	if got := buildAndRun("four"); got != "v2\n" {
 		t.Fatalf("cached rebuild after companion change = %q", got)
+	}
+}
+
+func TestResolveNestedGofaModule(t *testing.T) {
+	mods := []moduleMeta{{Path: "example.org/app", Dir: "app"}, {Path: "example.org/app/lib", Dir: "lib"}}
+	root, module, external, err := resolveGofaModule("example.org/app/lib/util", "app", "example.org/app", mods)
+	if err != nil || !external || root != "lib" || module != "example.org/app/lib" {
+		t.Fatalf("nested module: %q %q %v %v", root, module, external, err)
+	}
+	for _, dep := range []string{"example.org/app/.", "example.org/app/lib/", "example.org/app/lib/../other"} {
+		if _, _, _, err := resolveGofaModule(dep, "app", "example.org/app", mods); err == nil {
+			t.Errorf("accepted %q", dep)
+		}
+	}
+}
+
+func TestRestoreVendorKeepsBackupOnFailure(t *testing.T) {
+	root := t.TempDir()
+	backup := filepath.Join(root, "backup")
+	saved := filepath.Join(backup, "vendor", "original")
+	writeTestFile(t, saved, "keep")
+	// Missing destination parent makes restoration fail on every platform.
+	if err := restoreVendor(filepath.Join(root, "missing", "vendor"), backup, true); err == nil {
+		t.Fatal("expected restore failure")
+	}
+	if data, err := os.ReadFile(saved); err != nil || string(data) != "keep" {
+		t.Fatalf("lost vendor backup: %v", err)
 	}
 }

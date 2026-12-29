@@ -35,6 +35,7 @@ const vscode={
         createFileSystemWatcher(pattern){
             assert.equal(fs.realpathSync(pattern.root),fs.realpathSync(dir));
             assert.ok(pattern.pattern.includes('*.gofa'), pattern.pattern);
+            assert.ok(pattern.pattern.includes('gofa-modules.json'), pattern.pattern);
             return {onDidChange(f){notify=f},onDidCreate(){},onDidDelete(){},dispose(){disposed=true}};
         }
     },
@@ -92,6 +93,13 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     const stale=rename();
     other.version++;
     await assert.rejects(stale,/changed during rename/);
+    const pending=rename();
+    const opened={...other,uri:{scheme:'file',toString:()=>pathToFileURL(path.join(dir,'opened.gofa')).href}};
+    vscode.workspace.textDocuments.push(opened);
+    open(opened);
+    await assert.rejects(pending,/changed during rename/);
+    close(opened);
+    vscode.workspace.textDocuments.pop();
     close(other);
     vscode.workspace.textDocuments.pop();
     close(doc);

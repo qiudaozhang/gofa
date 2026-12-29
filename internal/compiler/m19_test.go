@@ -228,3 +228,65 @@ func Example() {
 }
 `})
 }
+
+func TestLoadRetriesFailedPackage(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "go.mod"), "module example.org/app\n\ngo 1.23\n")
+	file := filepath.Join(root, "main.gofa")
+	put(t, file, "fn main() { println(unknown) }\n")
+	p, err := NewProject(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := p.Load("."); err == nil {
+			t.Fatalf("attempt %d accepted invalid source", i+1)
+		}
+	}
+	put(t, file, "fn main() { println(1) }\n")
+	if err := p.Load("."); err != nil || len(p.Files["gofa.go"]) == 0 {
+		t.Fatalf("retry after correction: %v", err)
+	}
+}
+
+func TestVendorManifestRetry(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, GofaVendorFile)
+	put(t, file, `{"version":1,"modules":[{"path":"example.org/lib","dir":"lib"},{"path":"example.org/bad","dir":".."}]}`)
+	p := &Project{Module: "example.org/app", Root: t.TempDir(), imp: &resolver{vendorDir: dir}}
+	for i := 0; i < 2; i++ {
+		if err := p.ensureGofaModules(); err == nil {
+			t.Fatal("accepted partial module list")
+		}
+	}
+	put(t, file, `{"version":1}`)
+	if err := p.ensureGofaModules(); err != nil || p.matchGofaModule("example.org/lib") != nil {
+		t.Fatalf("stale vendor entry after retry: %v", err)
+	}
+}
+
+func TestNestedModuleOverlay(t *testing.T) {
+	t.Setenv("GOWORK", "off")
+	root := t.TempDir()
+	app, lib := filepath.Join(root, "app"), filepath.Join(root, "lib")
+	put(t, filepath.Join(app, "go.mod"), "module example.org/app\n\ngo 1.23\n\nrequire example.org/app/lib v0.0.0\nreplace example.org/app/lib => ../lib\n")
+	put(t, filepath.Join(lib, "go.mod"), "module example.org/app/lib\n\ngo 1.23\n")
+	file := filepath.Join(app, "main.gofa")
+	put(t, file, `import gofa "example.org/app/lib"
+fn main() { println(lib.answer()) }
+`)
+	target, err := ResolveGofaSourceDir(file, "example.org/app/lib")
+	if err != nil || !samePath(target, lib) {
+		t.Fatalf("nested module: %s, %v", target, err)
+	}
+	source := filepath.Join(target, "lib.gofa")
+	overlay := map[string][]byte{source: []byte("package lib\npub fn answer() -> int => 42\n")}
+	var checker Checker
+	if err := checker.Check(file, overlay); err != nil {
+		t.Fatal(err)
+	}
+	overlay[source] = []byte("package lib\npub fn answer() -> int => missing\n")
+	if err := checker.Check(file, overlay); err == nil {
+		t.Fatal("ignored updated dependency overlay")
+	}
+}

@@ -168,7 +168,7 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 			ends = true
 		case "discard", "expr":
 			if yield != nil && i == len(body)-1 && s.kind == "expr" {
-				v := g.eval(s.value)
+				v := g.expected(s.value, yield.typ)
 				g.emit(irOne("=", yield.code, v.code))
 				return false
 			}
@@ -306,7 +306,7 @@ func (g *lowerer) appendCallArgs(o *operands, e *expr, targetPkg string) {
 		if targetPkg != "" && e.call != nil && i < len(e.call.args) {
 			plan := e.call.args[i]
 			if plan.mode == argValue && plan.typ.HasOptional() {
-				v = g.convertToForeign(v, plan.typ, targetPkg)
+				v = g.convertToForeign(v, e.target.params[i].typ, targetPkg)
 			}
 		}
 		o.add(v.code)
@@ -467,7 +467,7 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 		t := g.temp()
 		g.emit(irOne(":=", irIdent(t), call))
 		if targetPkg != "" && sig.result.HasOptional() {
-			return g.convertFromForeign(value{irIdent(t), sig.result}, sig.result)
+			return g.convertFromForeign(value{irIdent(t), sig.result}, f.result)
 		}
 		if foreign {
 			return g.foreignResult(irIdent(t), sig.result)
@@ -483,6 +483,15 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 		lhs = append([]irExpr{irIdent(r)}, lhs...)
 	}
 	g.emit(irAssign(":=", lhs, []irExpr{call}))
+	// The recovery branch assigns a local Gofa value, so normalize the
+	// success slot before lowering either branch of the error check.
+	if result != nil && !statement {
+		if targetPkg != "" && result.typ.HasOptional() {
+			*result = g.convertFromForeign(*result, f.result)
+		} else if foreign {
+			*result = g.foreignResult(result.code, result.typ)
+		}
+	}
 	var handlerStmts []irStmt
 	if e.handler != "" {
 		restore := g.scope()
@@ -502,13 +511,6 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 	}
 	if statement {
 		g.emit(irOne("=", irIdent("_"), result.code))
-	}
-	if !statement && targetPkg != "" && result.typ.HasOptional() {
-		converted := g.convertFromForeign(*result, result.typ)
-		return converted
-	}
-	if foreign && !statement {
-		return g.foreignResult(result.code, result.typ)
 	}
 	return *result
 }

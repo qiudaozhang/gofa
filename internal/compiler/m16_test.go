@@ -217,3 +217,49 @@ func TestOptionalMatchDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedInterpolationExpressions(t *testing.T) {
+	src := `fn main() {
+    let n = 42
+    println("值=\t${if n > 0 { n } else { 0 }} / ${\"}\"} / ${n}")
+}
+`
+	out, err := exec.Command(compileBinary(t, src)).CombinedOutput()
+	if err != nil || string(out) != "值=\t42 / } / 42\n" {
+		t.Fatalf("got %q, %v", out, err)
+	}
+	for _, invalid := range []string{`fn main() { println("${1") }`, `fn main() { println("${1 2}") }`} {
+		if _, err := Compile("invalid.gofa", strings.NewReader(invalid)); err == nil {
+			t.Fatalf("accepted %s", invalid)
+		}
+	}
+}
+
+func TestContextualIfBranches(t *testing.T) {
+	bin := compileBinary(t, `fn pick(ok: bool) -> int? {
+    return if ok { 42 } else { nil }
+}
+fn main() {
+    let xs: List<int> = if true { [] } else { [1] }
+    let other: int? = if false { nil } else { 7 }
+    println(pick(true) ?? 0, pick(false) ?? 0, other ?? 0, xs.len())
+}
+`)
+	if out, err := exec.Command(bin).CombinedOutput(); err != nil || string(out) != "42 0 7 0\n" {
+		t.Fatalf("got %q, %v", out, err)
+	}
+}
+
+func TestOptionalPatternBindingsAndEnumName(t *testing.T) {
+	bin := compileBinary(t, `enum Some { Ready }
+fn main() {
+    let x: int? = 3
+    println(match x { Some(unused) => 1, nil => 0 })
+    println(match x { ignored => 2 })
+    println(match Some.Ready { Some.Ready => 3 })
+}
+`)
+	if out, err := exec.Command(bin).CombinedOutput(); err != nil || string(out) != "1\n2\n3\n" {
+		t.Fatalf("got %q, %v", out, err)
+	}
+}

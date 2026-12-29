@@ -52,13 +52,11 @@ func (e *expr) stringParts() []stringPart {
 		if !found {
 			break
 		}
-		code, tail, ok := strings.Cut(next, "}")
-		if !ok {
-			fail(e.pos, "unterminated interpolation")
-		}
+		// Let the expression parser consume nested braces and quoted strings.
+		// Its next token must be the interpolation's own closing brace.
 		start := len(text) - len(next)
-		p := parser{source: code}
-		p.s.Init(strings.NewReader(code))
+		p := parser{source: next}
+		p.s.Init(strings.NewReader(next))
 		p.s.Mode &^= scanner.ScanFloats
 		p.s.Mode |= scanner.ScanInts
 		p.s.Filename = e.pos.Filename
@@ -77,11 +75,14 @@ func (e *expr) stringParts() []stringPart {
 		}
 		p.next()
 		x := p.expression(0)
-		if p.tok != scanner.EOF {
+		if p.tok == scanner.EOF {
+			fail(e.pos, "unterminated interpolation")
+		}
+		if p.tok != '}' {
 			fail(e.pos, "invalid interpolation")
 		}
 		parts = append(parts, stringPart{value: x})
-		rest = tail
+		rest = next[p.cursor:]
 	}
 	e.parts = parts
 	return parts

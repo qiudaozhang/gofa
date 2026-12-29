@@ -109,7 +109,7 @@ async function start(context) {
             }
             for (const root of roots) {
                 if (watchers.has(root)) continue;
-                const pattern = new vscode.RelativePattern(root,'**/{*.go,*.gofa,go.mod,go.sum,go.work,go.work.sum,modules.txt}');
+                const pattern = new vscode.RelativePattern(root,'**/{*.go,*.gofa,go.mod,go.sum,go.work,go.work.sum,modules.txt,gofa-modules.json}');
                 const watcher = vscode.workspace.createFileSystemWatcher(pattern);
                 watcher.onDidCreate(uri=>changed(uri,1));
                 watcher.onDidChange(uri=>changed(uri,2));
@@ -190,6 +190,9 @@ async function start(context) {
                 const edits=await call('rename',d,p,{newName});
                 for (const [doc,version] of versions) {
                     if (doc.isClosed || doc.version!==version) throw new Error('Gofa documents changed during rename. Please retry.');
+                }
+                if (w.textDocuments.some(doc => accepts(doc) && !versions.has(doc))) {
+                    throw new Error('Gofa documents changed during rename. Please retry.');
                 }
                 if (!edits) return;
                 const result=new vscode.WorkspaceEdit();

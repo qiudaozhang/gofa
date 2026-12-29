@@ -144,7 +144,7 @@ func moduleRootOfDir(dir string) string {
 	}
 }
 
-func (s *server) index(file string) (map[string]*source, error) {
+func (s *server) index(file string, workspace bool) (map[string]*source, error) {
 	p, err := compiler.NewProjectContext(s.ctx, filepath.Dir(file), false)
 	if err != nil {
 		return nil, err
@@ -153,6 +153,10 @@ func (s *server) index(file string) (map[string]*source, error) {
 	scannedRoots := map[string]bool{}
 	queuedDirs := map[string]bool{}
 	queue := []string{p.Root}
+	if workspace {
+		// Importers may live in a sibling module not reachable from the declaration.
+		queue = p.WorkspaceRoots()
+	}
 	queueDir := func(dir string) {
 		dir = filepath.Clean(dir)
 		if dir == "" || queuedDirs[dir] {
@@ -543,7 +547,8 @@ func (s *server) bindingCompletion(file string, src *source, all map[string]*sou
 }
 
 func (s *server) symbolRequest(method, file string, p params) (any, error) {
-	all, indexErr := s.index(file)
+	workspace := method == "textDocument/rename" || method == "textDocument/prepareRename" || method == "textDocument/references" || method == "workspace/symbol"
+	all, indexErr := s.index(file, workspace)
 	if indexErr != nil && (method == "textDocument/rename" || method == "textDocument/prepareRename" || method == "textDocument/references") {
 		return nil, fmt.Errorf("incomplete symbol index: %w", indexErr)
 	}

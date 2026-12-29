@@ -95,10 +95,13 @@ func (g *lowerer) enumValue(e *expr) value {
 		fail(e.pos, "missing enum resolution")
 	}
 	o := operands{g: g}
+	pkg := enumPackage(d)
 	for i, a := range e.args {
-		o.add(g.expected(a, v.fields[i].typ).code)
+		typ := v.fields[i].typ
+		arg := g.expected(a, typ)
+		o.add(g.convertToForeign(arg, typ, pkg).code)
 	}
-	if pkg := enumPackage(d); pkg != "" {
+	if pkg != "" {
 		return value{irCallNamed(pkg+"."+enumConstructorName(d, v), o.values...), typeNamed(d.name, nil)}
 	}
 	fields := []irField{{key: "tag", value: irLit{strconv.Itoa(v.tag)}}}
@@ -133,11 +136,13 @@ func (g *lowerer) matchOptional(e *expr, input value, elem Type, resultType Type
 				for _, name := range arm.names {
 					if name != "_" {
 						g.emit(irOne(":=", irIdent(name), irSel(irIdent(opt), "item")))
+						g.emit(irOne("=", irIdent("_"), irIdent(name)))
 						g.bind(name, elem, false)
 					}
 				}
 			} else if arm.binding != "" && arm.binding != "_" {
 				g.emit(irOne(":=", irIdent(arm.binding), irIdent(opt)))
+				g.emit(irOne("=", irIdent("_"), irIdent(arm.binding)))
 				g.bind(arm.binding, input.typ, false)
 			}
 			finish := func() {
@@ -244,6 +249,8 @@ func (g *lowerer) matchValue(e *expr, expected Type) value {
 					var field irExpr
 					if importedEnum {
 						field = irCallExpr(irSel(irIdent(subject), enumGetterName(v, i)))
+						typ := v.fields[i].typ
+						field = sub.convertFromForeign(value{field, typ}, typ).code
 					} else {
 						field = irSel(irIdent(subject), v.slot(i))
 					}

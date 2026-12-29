@@ -47,8 +47,8 @@ func (c *compiler) useType(name, detail string, decl, site scanner.Position, pub
 	c.useDetail(name, TypeSymbol, detail, decl, site, public, false, 0, 0)
 }
 
-func (c *compiler) useLocal(name string, decl scanner.Position, start, end int) {
-	c.useDetail(name, LocalSymbol, "", decl, decl, false, false, start, end)
+func (c *compiler) useLocal(name string, decl scanner.Position, start, end int, shorthand bool) {
+	c.useDetail(name, LocalSymbol, "", decl, decl, false, shorthand, start, end)
 }
 
 func (c *compiler) useDetail(name string, kind SymbolKind, detail string, decl, site scanner.Position, public, short bool, scopeStart, scopeEnd int) {

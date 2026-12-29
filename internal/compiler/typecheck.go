@@ -1516,6 +1516,9 @@ func (tc *typeChecker) blockValue(body []statement, scope *typedScope, want Type
 					tc.diags.reportCode(s.value.pos, "E0103", "expression has no value")
 				}
 				result = actual
+				if want.IsOptional() && tc.assignable(actual, want) {
+					result = want
+				}
 				yielded = true
 			}
 			continue
@@ -2942,10 +2945,10 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 				}
 				ft := b.apply(f.typ)
 				foreignPkg := ""
-				if strings.Contains(rec.name, ".") {
+				if strings.Contains(rec.name, ".") && f.typ.HasOptional() {
 					foreignPkg = strings.SplitN(rec.name, ".", 2)[0]
 				}
-				e.selectorPlan = &selectorPlan{kind: selectorRecordField, name: f.goName(), typ: ft, foreignPkg: foreignPkg}
+				e.selectorPlan = &selectorPlan{kind: selectorRecordField, name: f.goName(), typ: ft, declared: f.typ, foreignPkg: foreignPkg}
 				if e.safe {
 					if ft.IsOptional() {
 						return ft

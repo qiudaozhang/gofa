@@ -62,11 +62,11 @@ M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17
 
 | API | 行为与失败语义 | 复制/共享 | Go 对应 |
 |---|---|---|---|
-| `copyFile(srcPath, dstPath) -> i64 throws` | 打开源文件、创建/截断目标文件后复制全部字节，返回字节数；打开或复制失败沿 `throws` 返回原错误（`errors.Is`/`fs.notExist` 仍可识别）；`dstPath` 在失败时可能留下部分内容，非原子替换；关闭错误在清理时忽略 | 不保留输入字节切片；逐块复制，无共享缓冲 | `os.Open` + `os.Create` + `io.Copy` |
+| `copyFile(srcPath, dstPath) -> i64 throws` | 拒绝目录源和指向同一文件的源、目标（包括硬链接）。确认文件身份后才截断普通目标文件，复制全部字节并返回字节数；打开或复制失败沿 `throws` 返回原错误（`errors.Is`/`fs.notExist` 仍可识别）；`dstPath` 在失败时可能留下部分内容，非原子替换；关闭错误在清理时忽略 | 不保留输入字节切片；逐块复制，无共享缓冲 | `os.Open` + `os.OpenFile` + `os.SameFile` + `Truncate` + `io.Copy` |
 | `readStdin() -> List<byte> throws` | 读取标准输入直到 EOF；返回新字节切片；管道分块读取不改变结果 | 独立列表 | `io.ReadAll(os.Stdin)` |
 | `writeStdout(text) -> () throws` | 写到标准输出；写入/短写错误返回 `throws`，不静默丢弃 | 不修改字符串 | `io.WriteString(os.Stdout, text)` |
 | `writeStderr(text) -> () throws` | 写到标准错误；错误语义同 `writeStdout` | 不修改字符串 | `io.WriteString(os.Stderr, text)` |
-| `copyFileContext(ctx, srcPath, dstPath) -> i64 throws` | 同 `copyFile` 的分块复制，并在打开前与每块读写前后检查 `std/context`；取消/超时返回上下文错误（`context.isCanceled`/`errors.is` 可识别）；失败或取消仍可能留下部分目标文件 | 逐块缓冲，无输入共享 | `os.Open` + `os.Create` + 分块 `Read`/`Write` + `context.Context` |
+| `copyFileContext(ctx, srcPath, dstPath) -> i64 throws` | 同 `copyFile` 的分块复制，并在打开前与每块读写前后检查 `std/context`；取消/超时返回上下文错误（`context.isCanceled`/`errors.is` 可识别）；失败或取消仍可能留下部分目标文件 | 逐块缓冲，无输入共享 | `os.Open` + `os.OpenFile` + `os.SameFile` + `Truncate` + 分块 `Read`/`Write` + `context.Context` |
 | `readStdinContext(ctx) -> List<byte> throws` | 读取标准输入直到 EOF，分块检查上下文；阻塞在底层读取时取消只在本次读取返回后生效 | 独立字节列表 | `os.Stdin.Read` + `context.Context` |
 | `writeStdoutContext(ctx, text) -> () throws` | 写入前检查上下文，错误/短写沿 `throws` 返回 | 不修改字符串 | `io.WriteString(os.Stdout, text)` |
 | `writeStderrContext(ctx, text) -> () throws` | 写入前检查上下文，错误/短写沿 `throws` 返回 | 不修改字符串 | `io.WriteString(os.Stderr, text)` |
@@ -164,7 +164,7 @@ M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17
 |---|---|---|---|
 | `Value` | `Null \| Bool(boolean) \| Number(number) \| String(text) \| Array(items) \| Object(members)` | 枚举按值复制；`Array`/`Object` 持有浅共享集合 | 自定义 JSON 树 |
 | `parse(text) -> Value throws` | 解析完整 JSON 文本；错误包含字节位置；空输入/尾随数据/非法转义/超深嵌套失败 | 返回新树（对象/数组为新集合） | 手写解析器（不依赖反射） |
-| `encode(value) -> string throws` | 输出紧凑确定性 JSON；对象键按字典序；非有限数字与无效 UTF-8 失败 | 返回新字符串 | 手写编码器 |
+| `encode(value) -> string throws` | 输出紧凑确定性 JSON；对象键按字典序；非有限数字、无效 UTF-8 或数组和对象嵌套超过 128 层时失败 | 返回新字符串 | 手写编码器 |
 | `get(value, key) -> Value?` | 对象中按键读取，键缺失或非对象返回 `nil` | 返回树中值的浅拷贝 | 组合 `map` 查找 |
 | `field(value, key) -> Value throws` | 对象中按键读取，缺失或非对象返回错误 | 返回树中值的浅拷贝 | 组合 `map` 查找 |
 | `typeName(value) -> string` | 返回 `null`/`bool`/`number`/`string`/`array`/`object` | 新字符串 | 类型名称 |

@@ -471,18 +471,18 @@ pub fn objectValue(value: Value) -> Map<string, Value> throws {
 }
 
 pub fn encode(value: Value) -> string throws {
-    let data = try encodeFragment(value)
+    let data = try encodeFragment(value, 0)
     return string(data)
 }
 
-fn encodeFragment(value: Value) -> List<byte> throws {
+fn encodeFragment(value: Value, depth: int) -> List<byte> throws {
     return match value {
         Value.Null => bytes("null"),
         Value.Bool(flag) => if flag { bytes("true") } else { bytes("false") },
         Value.Number(number) => try encodeNumber(number),
         Value.String(text) => try encodeString(text),
-        Value.Array(items) => try encodeArray(items),
-        Value.Object(members) => try encodeObject(members),
+        Value.Array(items) => try encodeArray(items, depth + 1),
+        Value.Object(members) => try encodeObject(members, depth + 1),
     }
 }
 
@@ -556,13 +556,16 @@ fn encodeString(text: string) -> List<byte> throws {
     return out
 }
 
-fn encodeArray(items: List<Value>) -> List<byte> throws {
+fn encodeArray(items: List<Value>, depth: int) -> List<byte> throws {
+    if depth > 128 {
+        throw error("JSON nesting exceeds 128 levels")
+    }
     var out: List<byte> = [byte(91)]
     for (index, item) in items.enumerated() {
         if index > 0 {
             out.push(byte(44))
         }
-        let fragment = try encodeFragment(item)
+        let fragment = try encodeFragment(item, depth)
         for b in fragment {
             out.push(b)
         }
@@ -575,7 +578,10 @@ fn appendKey(key: string, value: Value, mut keys: List<string>) {
     keys.push(key)
 }
 
-fn encodeObject(members: Map<string, Value>) -> List<byte> throws {
+fn encodeObject(members: Map<string, Value>, depth: int) -> List<byte> throws {
+    if depth > 128 {
+        throw error("JSON nesting exceeds 128 levels")
+    }
     var keys: List<string> = []
     for (key, item) in members {
         appendKey(key, item, mut keys)
@@ -594,7 +600,7 @@ fn encodeObject(members: Map<string, Value>) -> List<byte> throws {
         }
         out.push(byte(58))
         let item = members[key] ?? Value.Null
-        let fragment = try encodeFragment(item)
+        let fragment = try encodeFragment(item, depth)
         for b in fragment {
             out.push(b)
         }

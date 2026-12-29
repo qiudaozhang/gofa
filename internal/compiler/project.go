@@ -165,9 +165,6 @@ func (p *Project) Load(rel string) error {
 	if _, ok := p.main[rel]; ok {
 		return nil
 	}
-	if _, ok := p.fingerprints[rel]; ok {
-		return nil
-	}
 	if p.visitingPkgs == nil {
 		p.visitingPkgs = map[string]bool{}
 	}
@@ -178,24 +175,10 @@ func (p *Project) Load(rel string) error {
 		delete(p.visitingPkgs, p.path(rel))
 	}()
 	dir := filepath.Join(p.Root, filepath.FromSlash(rel))
-	entries, err := os.ReadDir(dir)
+	names, err := p.sourceNames(dir)
 	if err != nil {
 		return err
 	}
-	// Include new, unsaved editor documents in the same deterministic order.
-	var names []string
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".gofa") {
-			names = append(names, entry.Name())
-		}
-	}
-	for path := range p.Overlay {
-		if filepath.Dir(path) == dir && strings.HasSuffix(path, ".gofa") {
-			names = append(names, filepath.Base(path))
-		}
-	}
-	slices.Sort(names)
-	names = slices.Compact(names)
 	if p.tests && p.probe == nil {
 		// Check production independently, including transitive local imports.
 		// Test-only packages have no production entry point to validate.
@@ -388,6 +371,28 @@ func (p *Project) Load(rel string) error {
 	p.addStdlibFiles()
 	return nil
 }
+func (p *Project) sourceNames(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	// Include new, unsaved editor documents in the same deterministic order.
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".gofa") {
+			names = append(names, entry.Name())
+		}
+	}
+	for path := range p.Overlay {
+		if filepath.Dir(path) == dir && strings.HasSuffix(path, ".gofa") {
+			names = append(names, filepath.Base(path))
+		}
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	return names, nil
+}
+
 func (p *Project) Write(dir string) error {
 	// Only populate a fresh private directory. Create all generated files
 	// before linking dependencies so writes can never follow those links.

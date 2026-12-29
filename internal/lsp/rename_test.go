@@ -145,6 +145,7 @@ func TestLocalBindings(t *testing.T) {
 		{"destructure", `fn main(){let m: Map<string,int>={} let (value,ok)=m.getEntry("x") println(value,ok)}`, "value,", 2},
 		{"lambda", `fn main(){let value=2 println([1].map(value => value*value),value)}`, "value =>", 3},
 		{"pattern", `enum E{Some(n:int)} fn main(){println(match E.Some(1){ E.Some(value) if value>0 => "${value}", E.Some(value) => "${value}" })}`, "value>0", 3},
+		{"record pattern", `struct Box{value:int} fn main(){let { value }=Box { value: 42 } println(value)}`, "value }", 2},
 		{"shorthand", `struct Box{value:int} fn main(){let value=1 println(Box { value })}`, "value=1", 2},
 		{"function value", `fn value(n:int)->int=>n fn main(){let f=value println(f(2))}`, "value(", 2},
 		{"loop", `fn main(){for value in 1..<3 {println(value)}}`, "value in", 2},
@@ -173,7 +174,7 @@ func TestLocalBindings(t *testing.T) {
 				}
 				shorthand = shorthand || edit["newText"] == "value: renamed"
 			}
-			if shorthand != (tc.name == "shorthand") {
+			if shorthand != (tc.name == "shorthand" || tc.name == "record pattern") {
 				t.Fatal(edits)
 			}
 		})

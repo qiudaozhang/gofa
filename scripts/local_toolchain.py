@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -41,6 +42,11 @@ def fail(message: str) -> None:
     raise SystemExit(f"error: {message}")
 
 
+def check_version(version: str) -> None:
+    if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", version) or version.endswith("."):
+        fail(f"invalid toolchain version: {version!r}")
+
+
 def read_version(compiler: Path) -> dict:
     proc = subprocess.run([str(compiler), "version", "--json"], capture_output=True, text=True)
     if proc.returncode != 0:
@@ -58,6 +64,8 @@ def command_package(args: argparse.Namespace) -> None:
     info = read_version(compiler)
     version = info["compiler"]
     extension_version = info.get("vscodeExtension", version)
+    check_version(version)
+    check_version(extension_version)
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="gofa-package-") as tmp_s:
@@ -120,6 +128,8 @@ def safe_extract(archive: Path, dest: Path) -> Path:
         fail(f"not a valid package archive: {archive}")
     with zf:
         names = zf.namelist()
+        if len(names) != len(set(names)):
+            fail("duplicate package entry")
         tops = {name.split("/", 1)[0] for name in names}
         if len(tops) != 1:
             fail("package must contain one top-level directory")
@@ -128,14 +138,14 @@ def safe_extract(archive: Path, dest: Path) -> Path:
             fail("unexpected package top-level directory")
         for name in names:
             p = Path(name)
-            if p.is_absolute() or ".." in p.parts or not name.startswith(top + "/") and name != top:
+            if "\\" in name or ":" in name or ".." in p.parts or p.as_posix() != name.removesuffix("/") or not name.startswith(top + "/"):
                 fail(f"unsafe package path: {name}")
             target = dest / p
             if name.endswith("/"):
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(name) as src, target.open("wb") as out:
+            with zf.open(name) as src, target.open("xb") as out:
                 shutil.copyfileobj(src, out)
             if name.endswith("/bin/gofa") or name.endswith("/bin/gofa.exe"):
                 target.chmod(0o755)
@@ -159,11 +169,13 @@ def verify_package_tree(root: Path) -> dict:
         p = Path(rel)
         if p.is_absolute() or ".." in p.parts or rel == "SHA256SUMS":
             fail(f"unsafe checksum path: {rel}")
+        if rel in listed:
+            fail(f"duplicate checksum path: {rel}")
         listed[rel] = digest
     actual = {
         p.relative_to(root).as_posix()
         for p in root.rglob("*")
-        if p.is_file() and p.name != "SHA256SUMS"
+        if p.is_file() and p != sums_path
     }
     if set(listed) != actual:
         missing = sorted(set(listed) - actual)
@@ -178,7 +190,8 @@ def verify_package_tree(root: Path) -> dict:
         fail("package is missing share/gofa/version.json")
     info = json.loads(version_file.read_text())
     version = info.get("compiler")
-    if not version or root.name != f"gofa-toolchain-{version}":
+    check_version(version)
+    if root.name != f"gofa-toolchain-{version}":
         fail("package version metadata does not match package directory")
     bin_name = "gofa.exe" if (root / "bin" / "gofa.exe").is_file() else "gofa"
     if not (root / "bin" / bin_name).is_file():
@@ -186,30 +199,69 @@ def verify_package_tree(root: Path) -> dict:
     return info
 
 
+def check_prefix(prefix: Path, fresh: bool = False) -> None:
+    for name in ("bin", "versions", "state.json", "current.json", "version.json", "bin/gofa", "bin/gofa.exe"):
+        path = prefix / name
+        if path.is_symlink() or (path.exists() and path.resolve() != path):
+            fail(f"linked installation path: {path}")
+        if name in ("bin", "versions"):
+            if path.exists() and not path.is_dir():
+                fail(f"expected directory: {path}")
+        elif path.exists() and (fresh or not path.is_file()):
+            fail(f"refusing to overwrite {path}")
+
+
 def load_state(prefix: Path) -> dict:
+    check_prefix(prefix)
     state_file = prefix / "state.json"
     if not state_file.is_file():
         fail(f"no local installation found at {prefix}")
-    return json.loads(state_file.read_text())
+    state = json.loads(state_file.read_text())
+    if not isinstance(state, dict) or not isinstance(state.get("history"), list):
+        fail("invalid installation state")
+    # Older installations tracked only the active version and rollback history.
+    known = [state.get("current"), *state["history"]]
+    installed = state.setdefault("installed", known)
+    if not isinstance(installed, list):
+        fail("invalid installed versions")
+    for version in installed + known:
+        check_version(version)
+        path = prefix / "versions" / version
+        if version not in installed or path.is_symlink() or path.resolve() != path:
+            fail(f"invalid installed version: {version}")
+    return state
 
 
-def write_state(prefix: Path, state: dict) -> None:
-    (prefix / "state.json").write_text(json.dumps(state, indent=2) + "\n")
-
-
-def activate(prefix: Path, version: str) -> None:
+def activate(prefix: Path, state: dict) -> None:
+    version = state["current"]
     src_dir = prefix / "versions" / version
-    if not src_dir.is_dir():
-        fail(f"installed version {version} is missing")
     bin_name = "gofa.exe" if (src_dir / "bin" / "gofa.exe").is_file() else "gofa"
     (prefix / "bin").mkdir(parents=True, exist_ok=True)
-    tmp_bin = prefix / "bin" / (bin_name + ".tmp")
-    shutil.copy2(src_dir / "bin" / bin_name, tmp_bin)
-    os.chmod(tmp_bin, 0o755)
-    os.replace(tmp_bin, prefix / "bin" / bin_name)
-    shutil.copy2(src_dir / "share" / "gofa" / "version.json", prefix / "version.json")
     current = {"version": version, "packageDir": f"versions/{version}"}
-    (prefix / "current.json").write_text(json.dumps(current, indent=2) + "\n")
+    # Stage every file before switching versions. Publish state last.
+    with tempfile.TemporaryDirectory(prefix=".activate-", dir=prefix) as tmp:
+        stage = Path(tmp)
+        shutil.copy2(src_dir / "bin" / bin_name, stage / bin_name)
+        os.chmod(stage / bin_name, 0o755)
+        shutil.copy2(src_dir / "share" / "gofa" / "version.json", stage / "version.json")
+        for name, data in (("current.json", current), ("state.json", state)):
+            (stage / name).write_text(json.dumps(data, indent=2) + "\n")
+        changed = []
+        try:
+            for name in ("bin/" + bin_name, "version.json", "current.json", "state.json"):
+                dest = prefix / name
+                backup = stage / ("old-" + dest.name)
+                if dest.exists():
+                    shutil.copy2(dest, backup)
+                os.replace(stage / dest.name, dest)
+                changed.append((dest, backup))
+        except OSError:
+            for dest, backup in reversed(changed):
+                if backup.exists():
+                    os.replace(backup, dest)
+                else:
+                    dest.unlink()
+            raise
 
 
 def install_archive(archive: Path, prefix: Path, upgrade: bool) -> dict:
@@ -220,7 +272,8 @@ def install_archive(archive: Path, prefix: Path, upgrade: bool) -> dict:
     else:
         if state_file.exists():
             fail(f"{prefix} already has an installation; use upgrade")
-        state = {"current": "", "history": []}
+        check_prefix(prefix, fresh=True)
+        state = {"current": "", "history": [], "installed": []}
     prefix.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=".install-", dir=prefix))
     try:
@@ -230,16 +283,12 @@ def install_archive(archive: Path, prefix: Path, upgrade: bool) -> dict:
         if upgrade and version == state.get("current"):
             fail(f"version {version} is already installed")
         version_dir = prefix / "versions" / version
-        if version_dir.exists():
+        if version_dir.is_symlink() or version_dir.exists():
             if not upgrade:
                 fail(f"version directory already exists: {version}")
             fail(f"version {version} is already present; rollback or uninstall first")
         (prefix / "versions").mkdir(parents=True, exist_ok=True)
-        staged = prefix / "versions" / (f".{version}-staging-{os.getpid()}")
-        if staged.exists():
-            shutil.rmtree(staged)
-        shutil.move(str(root), str(staged))
-        os.replace(staged, version_dir)
+        os.replace(root, version_dir)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if upgrade and state.get("current"):
@@ -247,9 +296,12 @@ def install_archive(archive: Path, prefix: Path, upgrade: bool) -> dict:
         if state["current"] not in history:
             history.append(state["current"])
     state["current"] = version
-    state.setdefault("history", [])
-    write_state(prefix, state)
-    activate(prefix, version)
+    state["installed"].append(version)
+    try:
+        activate(prefix, state)
+    except OSError:
+        shutil.rmtree(version_dir)
+        raise
     return state
 
 
@@ -279,8 +331,7 @@ def command_rollback(args: argparse.Namespace) -> None:
     if not (prefix / "versions" / target).is_dir():
         fail(f"previous version {target} is missing")
     state["current"] = target
-    write_state(prefix, state)
-    activate(prefix, target)
+    activate(prefix, state)
     print(f"rolled back to {target} in {prefix}")
 
 
@@ -288,12 +339,15 @@ def command_uninstall(args: argparse.Namespace) -> None:
     prefix = Path(args.prefix).resolve()
     state = load_state(prefix)
     version = state.get("current", "")
-    shutil.rmtree(prefix / "versions", ignore_errors=True)
+    for installed in state["installed"]:
+        path = prefix / "versions" / installed
+        if path.exists():
+            shutil.rmtree(path)
     for name in ("state.json", "current.json", "version.json", "bin/gofa", "bin/gofa.exe"):
         p = prefix / name
         if p.is_file() or p.is_symlink():
             p.unlink()
-    for d in (prefix / "bin", prefix):
+    for d in (prefix / "bin", prefix / "versions", prefix):
         try:
             d.rmdir()
         except OSError:
@@ -329,7 +383,10 @@ def main() -> None:
     un.set_defaults(func=command_uninstall)
 
     args = parser.parse_args()
-    args.func(args)
+    try:
+        args.func(args)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        fail(str(exc))
 
 
 if __name__ == "__main__":

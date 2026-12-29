@@ -52,10 +52,10 @@ func validateProgram(prog program, c *compiler) error {
 }
 
 func (v *validator) declare(scope *localScope, name string, pos scanner.Position) {
-	v.declareFrom(scope, name, pos, scope.start)
+	v.declareFrom(scope, name, pos, scope.start, false)
 }
 
-func (v *validator) declareFrom(scope *localScope, name string, pos scanner.Position, from int) {
+func (v *validator) declareFrom(scope *localScope, name string, pos scanner.Position, from int, shorthand bool) {
 	if name == "" || name == "_" {
 		return
 	}
@@ -67,7 +67,7 @@ func (v *validator) declareFrom(scope *localScope, name string, pos scanner.Posi
 		from = scope.start
 	}
 	scope.names[name] = pos
-	v.c.useLocal(name, pos, from, scope.end)
+	v.c.useLocal(name, pos, from, scope.end, shorthand)
 }
 
 func (v *validator) function(f *function) {
@@ -106,7 +106,8 @@ func (v *validator) block(body []statement, scope *localScope) {
 			}
 			v.expr(s.value, scope)
 			for i, name := range s.names {
-				v.declareFrom(scope, name, s.bindingPos[i], s.valueEnd)
+				short := s.fields != nil && s.fieldPos[i] == s.bindingPos[i]
+				v.declareFrom(scope, name, s.bindingPos[i], s.valueEnd, short)
 			}
 		case "receive":
 			v.expr(s.value, scope)

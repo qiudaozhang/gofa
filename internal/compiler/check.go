@@ -61,6 +61,7 @@ func projectManifest(p *Project) string {
 		b.WriteString("vendor=")
 		b.WriteString(p.imp.vendorDir)
 		b.WriteByte(0)
+		appendManifestFile(&b, GofaVendorFile, filepath.Join(p.imp.vendorDir, GofaVendorFile))
 		appendManifestFile(&b, "modules.txt", filepath.Join(p.imp.vendorDir, "modules.txt"))
 	}
 	return b.String()

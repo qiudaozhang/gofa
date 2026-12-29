@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"text/scanner"
@@ -101,16 +100,49 @@ func readGofaVendorManifest(vendorDir string) (*GofaVendorManifest, error) {
 	return &manifest, nil
 }
 
-func (p *Project) ensureGofaModules() error {
+// WorkspaceRoots includes the current module and the other modules in
+// the active go.work. Preserve the editor's spelling of a shared symlinked
+// parent so source sites and unsaved documents use the same paths.
+func (p *Project) WorkspaceRoots() []string {
+	roots := []string{p.Root}
+	if p.imp == nil || p.imp.workspace == nil {
+		return roots
+	}
+	base := canonicalPath(p.Root)
+	for _, use := range p.imp.workspace.Uses {
+		if use.Abs == base {
+			continue
+		}
+		dir := use.Abs
+		if base != p.Root {
+			if rel, err := filepath.Rel(base, dir); err == nil {
+				if candidate := filepath.Join(p.Root, rel); samePath(candidate, dir) {
+					dir = candidate
+				}
+			}
+		}
+		roots = append(roots, dir)
+	}
+	return roots
+}
+
+func (p *Project) ensureGofaModules() (err error) {
 	if p.gofaModulesLoaded {
 		return nil
 	}
-	p.gofaModulesLoaded = true
+	// A failed query must not publish a partial module list on retry.
+	defer func() {
+		if err != nil {
+			p.gofaModules = nil
+		} else {
+			p.gofaModulesLoaded = true
+		}
+	}()
 	add := func(m moduleInfo) {
 		for i := range p.gofaModules {
 			if p.gofaModules[i].Path == m.Path {
 				// Workspace/main modules take precedence over vendored copies.
-				if m.Main || m.Workspace || p.gofaModules[i].Dir == "" {
+				if m.Workspace || (m.Main && !p.gofaModules[i].Workspace) || p.gofaModules[i].Dir == "" {
 					p.gofaModules[i] = m
 				}
 				return
@@ -119,19 +151,18 @@ func (p *Project) ensureGofaModules() error {
 		p.gofaModules = append(p.gofaModules, m)
 	}
 	add(moduleInfo{Path: p.Module, Dir: p.Root, Main: true})
-	if p.imp != nil && p.imp.workspace != nil {
-		for _, use := range p.imp.workspace.Uses {
-			mod := readModulePath(use.Abs)
-			if mod == "" {
-				continue
-			}
-			add(moduleInfo{Path: mod, Dir: use.Abs, Main: samePath(use.Abs, p.Root), Workspace: true})
+	for _, dir := range p.WorkspaceRoots()[1:] {
+		if mod := readModulePath(dir); mod != "" {
+			add(moduleInfo{Path: mod, Dir: dir, Workspace: true})
 		}
 	}
 	if p.imp != nil && p.imp.vendorDir != "" {
 		manifest, err := readGofaVendorManifest(p.imp.vendorDir)
 		if err == nil {
 			for _, m := range manifest.Modules {
+				if _, ok := cleanLocalImportPath(m.Path); !ok {
+					return fmt.Errorf("invalid Gofa vendor module %q", m.Path)
+				}
 				if !filepath.IsLocal(filepath.FromSlash(m.Dir)) {
 					return fmt.Errorf("invalid Gofa vendor directory %q", m.Dir)
 				}
@@ -212,71 +243,28 @@ func (p *Project) resolveGofaImport(dep, importerRoot, importerModule string) (g
 	if err := p.ensureGofaModules(); err != nil {
 		return gofaTarget{}, err
 	}
-	if dep == "" || strings.ContainsAny(dep, "\x00\r\n\t ") {
+	if _, ok := cleanLocalImportPath(dep); !ok || strings.ContainsAny(dep, "\x00\r\n\t ") {
 		return gofaTarget{}, fmt.Errorf("invalid local import %q", dep)
 	}
-	// Full import path in the importer's own module, including the module root.
-	if dep == importerModule || strings.HasPrefix(dep, importerModule+"/") {
-		rel := strings.TrimPrefix(dep, importerModule)
-		rel = strings.TrimPrefix(rel, "/")
-		if rel == "" {
-			rel = "."
-		}
-		if rel != "." {
-			clean, ok := cleanLocalImportPath(rel)
-			if !ok {
-				return gofaTarget{}, fmt.Errorf("invalid local import %q", dep)
-			}
-			if reservedInternalPath(clean) {
-				return gofaTarget{}, fmt.Errorf("reserved internal import %q", clean)
-			}
-			rel = clean
-		}
-		return gofaTarget{root: importerRoot, module: importerModule, rel: rel, importPath: dep, main: samePath(importerRoot, p.Root) && importerModule == p.Module}, nil
-	}
-	// A dependency module import path: prefer a module match when it is an
-	// unambiguous full import path, or when no matching local directory exists.
+	// Prefer the longest module prefix, including modules nested under
+	// the importer's own path. Preserve short local imports on ambiguity.
+	root, module, rel := importerRoot, importerModule, dep
 	if m := p.matchGofaModule(dep); m != nil {
-		first := strings.SplitN(dep, "/", 2)[0]
-		looksLikeModule := strings.Contains(first, ".") || dep == m.Path || !localImportDirExists(importerRoot, dep)
-		if looksLikeModule {
-			rel := strings.TrimPrefix(dep, m.Path)
-			rel = strings.TrimPrefix(rel, "/")
-			if rel == "" {
-				rel = "."
+		first, _, _ := strings.Cut(dep, "/")
+		if m.Path == importerModule || strings.Contains(first, ".") || dep == m.Path || !localImportDirExists(importerRoot, dep) {
+			if m.Path != importerModule {
+				root, module = m.Dir, m.Path
 			}
-			if rel != "." {
-				clean, ok := cleanLocalImportPath(rel)
-				if !ok {
-					return gofaTarget{}, fmt.Errorf("invalid local import %q", dep)
-				}
-				if reservedInternalPath(clean) {
-					return gofaTarget{}, fmt.Errorf("reserved internal import %q", clean)
-				}
-				rel = clean
+			rel = "."
+			if dep != module {
+				rel = strings.TrimPrefix(dep, module+"/")
 			}
-			if m.Dir == "" {
-				return gofaTarget{}, fmt.Errorf("E0301: Gofa module %s is not available in vendor; run 'gofa vendor'", m.Path)
-			}
-			return gofaTarget{root: m.Dir, module: m.Path, rel: rel, importPath: dep, main: samePath(m.Dir, p.Root) && m.Path == p.Module}, nil
 		}
 	}
-	// Existing local import syntax relative to the importer's module root.
-	clean, ok := cleanLocalImportPath(dep)
-	if !ok {
-		if first := strings.SplitN(dep, "/", 2)[0]; strings.Contains(first, ".") {
-			hint := "run 'go mod tidy' or add the module to go.mod"
-			if p.imp != nil && p.imp.vendorDir != "" {
-				hint = "run 'gofa vendor' to include Gofa source modules"
-			}
-			return gofaTarget{}, fmt.Errorf("E0301: cannot resolve Gofa import %q: module not found; %s", dep, hint)
-		}
-		return gofaTarget{}, fmt.Errorf("invalid local import %q", dep)
+	if reservedInternalPath(rel) {
+		return gofaTarget{}, fmt.Errorf("reserved internal import %q", rel)
 	}
-	if reservedInternalPath(clean) {
-		return gofaTarget{}, fmt.Errorf("reserved internal import %q", clean)
-	}
-	return gofaTarget{root: importerRoot, module: importerModule, rel: clean, importPath: importPathFor(importerModule, clean), main: samePath(importerRoot, p.Root) && importerModule == p.Module}, nil
+	return gofaTarget{root: root, module: module, rel: rel, importPath: importPathFor(module, rel), main: samePath(root, p.Root) && module == p.Module}, nil
 }
 
 func importPathFor(module, rel string) string {
@@ -313,28 +301,24 @@ func (p *Project) loadExternalGofa(target gofaTarget) (string, error) {
 		delete(p.visitingPkgs, genImportPath)
 	}()
 	dir := filepath.Join(target.root, filepath.FromSlash(target.rel))
-	entries, err := os.ReadDir(dir)
+	names, err := p.sourceNames(dir)
 	if err != nil {
 		return "", err
 	}
-	var names []string
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".gofa") && !strings.HasSuffix(entry.Name(), "_test.gofa") {
-			names = append(names, entry.Name())
-		}
-	}
-	slices.Sort(names)
-	if len(names) == 0 {
-		return "", fmt.Errorf("%s: no Gofa files", dir)
-	}
 	all := program{interfaces: map[string][]*function{}, interfacePos: map[string]scanner.Position{}, publicInterfaces: map[string]bool{}}
 	h := sha256.New()
-	fmt.Fprintf(h, "gofa-external-cache-v1\x00%s\x00%s\x00%s\x00", target.importPath, target.module, target.rel)
+	fmt.Fprintf(h, "gofa-external-cache-v2\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00", p.cacheSeed, genImportPath, dir, target.importPath, target.module, target.rel)
 	var deps []string
 	files := 0
 	for _, name := range names {
+		if strings.HasSuffix(name, "_test.gofa") {
+			continue
+		}
 		file := filepath.Join(dir, name)
-		data, err := os.ReadFile(file)
+		data, ok := p.Overlay[file]
+		if !ok {
+			data, err = os.ReadFile(file)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -446,7 +430,9 @@ func (p *Project) loadExternalGofa(target gofaTarget) (string, error) {
 	}
 	compiled, err := compileUnitProbe(dir, all, genImportPath, p.imp, nil)
 	if err != nil {
-		p.imp.remember(key, &cacheEntry{err: err})
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			p.imp.remember(key, &cacheEntry{err: err})
+		}
 		return "", err
 	}
 	p.Files[path.Join(genRel, "gofa.go")] = compiled.source

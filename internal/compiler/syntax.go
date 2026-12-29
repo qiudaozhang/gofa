@@ -115,20 +115,6 @@ func (p *parser) match(pos scanner.Position) *expr {
 		case p.word == "nil":
 			p.next()
 			a.nilPattern = true
-		case p.word == "Some":
-			p.next()
-			if p.take("(") {
-				a.somePattern = true
-				a.bindingPos = append(a.bindingPos, p.pos)
-				if p.take("_") {
-					a.names = append(a.names, "_")
-				} else {
-					a.names = append(a.names, p.ident())
-				}
-				p.need(")")
-			} else {
-				a.binding = "Some"
-			}
 		case p.tok == scanner.Int || p.tok == scanner.Float || p.tok == scanner.String || p.word == "true" || p.word == "false":
 			for {
 				if p.tok != scanner.Int && p.tok != scanner.Float && p.tok != scanner.String && p.word != "true" && p.word != "false" {
@@ -143,7 +129,16 @@ func (p *parser) match(pos scanner.Position) *expr {
 		default:
 			a.ownerPos = a.pos
 			name := p.ident()
-			if p.take(".") {
+			if name == "Some" && p.take("(") {
+				a.somePattern = true
+				a.bindingPos = append(a.bindingPos, p.pos)
+				if p.take("_") {
+					a.names = append(a.names, "_")
+				} else {
+					a.names = append(a.names, p.ident())
+				}
+				p.need(")")
+			} else if p.take(".") {
 				secondPos := p.pos
 				second := p.ident()
 				if p.take(".") {

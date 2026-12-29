@@ -647,6 +647,8 @@ pub fn makeHolder(ok: bool) -> Holder {
 pub fn list() -> List<string?> => ["a", nil]
 
 pub fn nested() -> List<List<int?>> => [[1, nil], []]
+pub fn echo(items: List<List<int?>>) -> List<List<int?>> => items
+pub fn echoMap(items: Map<string, string?>) -> Map<string, string?> => items
 `)
 	put(t, filepath.Join(root, "main.gofa"), `import gofa "lib"
 
@@ -660,6 +662,8 @@ fn main() throws {
     let h1 = lib.makeHolder(true)
     let h2 = lib.makeHolder(false)
     println(h1.value ?? "none", h2.value ?? "none")
+    let { value: unpacked } = h1
+    println(unpacked ?? "none")
     let mid: lib.Holder? = h1
     println(mid?.value ?? "none")
     var writable = lib.Holder { value: nil }
@@ -667,7 +671,11 @@ fn main() throws {
     println(writable.value ?? "none")
     let xs = lib.list()
     println(xs.len(), xs[0] ?? "-", xs[1] ?? "-")
-    let ys = lib.nested()
+    let ys = lib.echo(lib.nested())
+    let m = lib.echoMap({"key": "present", "empty": nil})
+    for (key, item) in m {
+        if key == "key" { println(item ?? "absent") }
+    }
     println(ys.len(), ys[0][0] ?? 0 - 1, ys[0][1] ?? 0 - 2, ys[1].len())
 }
 `)
@@ -681,8 +689,10 @@ func Example() {
  // none yes
  // set none
  // set
+ // set
  // changed
  // 2 a -
+ // present
  // 2 1 -2 0
 }
 `})
@@ -732,4 +742,76 @@ fn main() {
 			t.Fatalf("unexpected diagnostic: %+v", d)
 		}
 	}
+}
+
+func TestCopyRejectsSameFile(t *testing.T) {
+	bin := compileStandaloneBinary(t, `import std "io"
+import std "context"
+fn main() throws {
+    let first = try io.copyFile("src", "dst") catch err { -1 }
+    let second = try io.copyFileContext(context.background(), "src", "dst") catch err { -1 }
+    let third = try io.copyFile(".", "dst") catch err { -1 }
+    let fourth = try io.copyFileContext(context.background(), ".", "dst") catch err { -1 }
+    println(first, second, third, fourth)
+}
+`)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	put(t, src, "original")
+	if err := os.Link(src, filepath.Join(dir, "dst")); err != nil {
+		t.Skip(err)
+	}
+	out, stderr, code := runProgram(t, bin, dir, nil, nil, "")
+	data, err := os.ReadFile(src)
+	if code != 0 || out != "-1 -1 -1 -1\n" || stderr != "" || err != nil || string(data) != "original" {
+		t.Fatalf("copy results %q %q %d, source %q %v", out, stderr, code, data, err)
+	}
+}
+
+func TestJSONEncodingDepth(t *testing.T) {
+	bin := compileStandaloneBinary(t, `import std "json"
+fn main() throws {
+    var value = json.Value.Null
+    for i in 0..<128 { value = json.Value.Array([value]) }
+    println((try json.encode(value)).len())
+    let text = try json.encode(json.Value.Object({"deep": value})) catch err { "rejected" }
+    println(text)
+}
+`)
+	out, stderr, code := runProgram(t, bin, t.TempDir(), nil, nil, "")
+	if code != 0 || out != "260\nrejected\n" || stderr != "" {
+		t.Fatalf("encode: %q %q %d", out, stderr, code)
+	}
+}
+
+func TestForeignOptionalEnumAndCatch(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "go.mod"), "module example.org/option\n\ngo 1.23\n")
+	put(t, filepath.Join(root, "lib/lib.gofa"), `package lib
+pub enum Event { Item(text: string?) }
+pub fn load(ok: bool) -> string? throws {
+    if ok { return "loaded" }
+    throw error("missing")
+}
+`)
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "lib"
+fn show(event: lib.Event) -> string {
+    return match event { lib.Event.Item(text) => text ?? "nil" }
+}
+fn main() {
+    println(show(lib.Event.Item("hello")), show(lib.Event.Item(nil)))
+    let a = try lib.load(true) catch err { "fallback" }
+    let b = try lib.load(false) catch err { "fallback" }
+    let c = try lib.load(false) catch err { nil }
+    println(a ?? "-", b ?? "-", c ?? "-")
+}
+`)
+	runGenerated(t, runProject(t, root, false), map[string]string{"main_test.go": `package main
+func Example() {
+ main()
+ // Output:
+ // hello nil
+ // loaded fallback -
+}
+`})
 }

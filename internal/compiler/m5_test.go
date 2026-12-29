@@ -31,6 +31,10 @@ import gofa "lib" as util
 fn main() throws {
     let a = util.Box<int> { value: 42 }
     let b = util.makeBox("hello")
+    let n: int? = 7
+    let box = util.Box<int?> { value: n }
+    let copy = try util.identity<int?>(n)
+    println(box.value ?? 0, box.get() ?? 0, copy ?? 0)
     println(a.get(), b.get(), try util.identity<int>(4))
     println(util.first([1,2]) ?? 0, util.first<string>([]) ?? "empty")
 }
@@ -40,6 +44,7 @@ fn main() throws {
 func Example() {
  main()
  // Output:
+ // 7 7 7
  // 42 hello 4
  // 1 empty
 }

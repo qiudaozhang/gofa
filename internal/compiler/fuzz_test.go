@@ -41,6 +41,7 @@ func TestParserDepthBudget(t *testing.T) {
 		"fn main() { println(" + strings.Repeat("(", n) + "1" + strings.Repeat(")", n) + ") }",
 		"fn main() { " + strings.Repeat("loop {", n) + strings.Repeat("}", n) + " }",
 		"fn main() { let x: " + strings.Repeat("List<", n) + "int" + strings.Repeat(">", n) + " = [] }",
+		"fn main() { let x = " + strings.Repeat("if true { 1 } else ", n) + "{ 0 } println(x) }",
 		"fn main() { println(x" + strings.Repeat(".x", n) + ") }",
 		"fn main() { println(1" + strings.Repeat("+1", n) + ") }",
 	} {

@@ -102,6 +102,7 @@ type selectorPlan struct {
 	kind       selectorKind
 	name       string
 	typ        Type
+	declared   Type // field type before generic substitution
 	foreignPkg string
 }
 
@@ -747,7 +748,7 @@ func (p *parser) ifExpr(pos scanner.Position) *expr {
 	var elseBody []statement
 	if p.word == "if" {
 		nestedPos := p.pos
-		nested := p.ifExpr(nestedPos)
+		nested := p.expression(0)
 		elseBody = []statement{{kind: "expr", pos: nestedPos, value: nested}}
 	} else {
 		elseBody, _ = p.blockRange()
@@ -890,7 +891,7 @@ func (p *parser) expression(min int) *expr {
 			}
 		}
 		if p.word == "{" && len(name) > 0 && name[0] >= 'A' && name[0] <= 'Z' &&
-			e.base != nil && e.base.base == nil && e.base.args == nil && e.base.kind == "" && !e.safe {
+			e.base != nil && e.base.base == nil && e.base.args == nil && e.base.kind == "" && !e.safe && p.recordFieldsAhead() {
 			e.atom = e.base.atom + "." + name
 			e.base = nil
 			p.take("{")
@@ -925,6 +926,25 @@ func (p *parser) expression(min int) *expr {
 		e = &expr{atom: "??", pos: pos, left: e, right: p.expression(0)}
 	}
 	return e
+}
+
+// A qualified name before a block can also be the subject of a match
+// (e.g. match Status.Ready { Status.Ready => ... }). Only consume a record
+// literal when the opening brace is followed by a field or an empty body.
+func (p *parser) recordFieldsAhead() bool {
+	var look scanner.Scanner
+	look.Init(strings.NewReader(p.source[p.cursor:]))
+	look.Error = func(*scanner.Scanner, string) {} // the main scanner reports errors
+	switch look.Scan() {
+	case '}':
+		return true
+	case scanner.Ident:
+		switch look.Scan() {
+		case ':', ',', '}':
+			return true
+		}
+	}
+	return false
 }
 
 func (p *parser) recordLiteral(e *expr) {

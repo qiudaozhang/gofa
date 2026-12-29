@@ -4,6 +4,8 @@ import "maps"
 
 // Emit only the generic helpers actually used by the program.
 var helpers = []struct{ name, src string }{
+	{"emptyList", `func __gofaEmptyList[T any](_ T) []T { return []T{} }`},
+	{"emptyMap", `func __gofaEmptyMap[K comparable,V any](_ K,_ V) map[K]V { return map[K]V{} }`},
 	{"sortedBy", `func __gofaSortedBy[T any,K __gofaCmp.Ordered](items []T, key func(T) K) []T {
  type pair struct { item T; key K }
  pairs := make([]pair,len(items))
@@ -138,7 +140,7 @@ func (g *lowerer) assign(s statement) {
 		o := operands{g: g}
 		target := o.destination(irSel(base.code, plan.name))
 		rhs := g.expected(s.value, plan.typ)
-		rhs = g.convertToForeign(rhs, plan.typ, plan.foreignPkg)
+		rhs = g.convertToForeign(rhs, plan.declared, plan.foreignPkg)
 		g.emit(irOne(s.op, target(), rhs.code))
 		return
 	}

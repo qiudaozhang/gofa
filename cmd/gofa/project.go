@@ -279,9 +279,17 @@ func unifiedDiff(name, before, after string) string {
 	return bld.String()
 }
 
-func pathExists(p string) bool {
-	_, err := os.Lstat(p)
-	return err == nil
+// Keep the backup intact if restoring it fails.
+func restoreVendor(vendorDir, backupDir string, hadVendor bool) error {
+	if err := os.RemoveAll(vendorDir); err != nil {
+		return err
+	}
+	if hadVendor {
+		if err := os.Rename(filepath.Join(backupDir, "vendor"), vendorDir); err != nil {
+			return err
+		}
+	}
+	return os.Remove(backupDir)
 }
 
 func copyTreeFiltered(src, dst string) error {
@@ -474,11 +482,8 @@ func localGofaDirExists(root, dep string) bool {
 }
 
 func resolveGofaModule(dep, importerRoot, importerModule string, mods []moduleMeta) (root, module string, external bool, err error) {
-	if dep == "" || strings.ContainsAny(dep, "\x00\r\n\t ") {
+	if _, ok := cleanLocalPath(dep); !ok || strings.ContainsAny(dep, "\x00\r\n\t ") {
 		return "", "", false, fmt.Errorf("invalid Gofa import %q", dep)
-	}
-	if dep == importerModule || strings.HasPrefix(dep, importerModule+"/") {
-		return importerRoot, importerModule, false, nil
 	}
 	var best *moduleMeta
 	for i := range mods {
@@ -489,7 +494,7 @@ func resolveGofaModule(dep, importerRoot, importerModule string, mods []moduleMe
 			}
 		}
 	}
-	if best != nil {
+	if best != nil && best.Path != importerModule {
 		first := strings.SplitN(dep, "/", 2)[0]
 		if strings.Contains(first, ".") || dep == best.Path || !localGofaDirExists(importerRoot, dep) {
 			if best.Dir == "" {
@@ -497,9 +502,6 @@ func resolveGofaModule(dep, importerRoot, importerModule string, mods []moduleMe
 			}
 			return best.Dir, best.Path, true, nil
 		}
-	}
-	if _, ok := cleanLocalPath(dep); !ok {
-		return "", "", false, fmt.Errorf("cannot resolve Gofa import %q; declare its module in go.mod or workspace", dep)
 	}
 	return importerRoot, importerModule, false, nil
 }
@@ -712,7 +714,7 @@ func prepareDependencies(root string, vendor bool) (scanned *scannedProject, tem
 	return scanned, tempDir, nil
 }
 
-func runDependencyCommand(action string, args []string) error {
+func runDependencyCommand(action string, args []string) (result error) {
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	dryRun := flags.Bool("dry-run", false, "show manifest changes without applying them")
 	if err := flags.Parse(args); err != nil {
@@ -747,32 +749,36 @@ func runDependencyCommand(action string, args []string) error {
 
 	vendorDir := filepath.Join(root, "vendor")
 	backupDir := ""
+	hadVendor := false
 	if action == "vendor" {
 		backupDir, err = os.MkdirTemp(root, ".gofa-vendor-backup-")
 		if err != nil {
 			return err
 		}
-		if pathExists(vendorDir) {
-			if err := os.Rename(vendorDir, filepath.Join(backupDir, "vendor")); err != nil {
-				os.RemoveAll(backupDir)
-				return err
-			}
+		if err := os.Rename(vendorDir, filepath.Join(backupDir, "vendor")); err == nil {
+			hadVendor = true
+		} else if !os.IsNotExist(err) {
+			os.Remove(backupDir)
+			return err
 		}
 		before["vendor/modules.txt"] = readFileString(filepath.Join(backupDir, "vendor", "modules.txt"))
 		before["vendor/gofa-modules.json"] = readFileString(filepath.Join(backupDir, "vendor", "gofa-modules.json"))
 	}
-	restore := func() {
-		_ = restoreFiles(beforeSnaps)
-		if action == "vendor" && backupDir != "" {
-			_ = os.RemoveAll(vendorDir)
-			if pathExists(filepath.Join(backupDir, "vendor")) {
-				_ = os.Rename(filepath.Join(backupDir, "vendor"), vendorDir)
-			}
-		}
-	}
+	committed := false
 	defer func() {
+		if committed {
+			if backupDir != "" {
+				result = os.RemoveAll(backupDir)
+			}
+			return
+		}
+		if err := restoreFiles(beforeSnaps); err != nil {
+			result = errors.Join(result, fmt.Errorf("restore module files: %w", err))
+		}
 		if backupDir != "" {
-			_ = os.RemoveAll(backupDir)
+			if err := restoreVendor(vendorDir, backupDir, hadVendor); err != nil {
+				result = errors.Join(result, fmt.Errorf("restore vendor (backup at %s): %w", backupDir, err))
+			}
 		}
 	}()
 
@@ -781,7 +787,6 @@ func runDependencyCommand(action string, args []string) error {
 		defer os.RemoveAll(tempDir)
 	}
 	if err != nil {
-		restore()
 		return err
 	}
 	if action == "vendor" {
@@ -789,16 +794,13 @@ func runDependencyCommand(action string, args []string) error {
 		srcDir := filepath.Join(vendorDir, compiler.GofaVendorSrc)
 		for _, m := range externalGofaModules(scanned) {
 			if m.Dir == "" {
-				restore()
 				return fmt.Errorf("module %s has no source directory to vendor", m.Path)
 			}
 			dst := filepath.Join(srcDir, filepath.FromSlash(m.Path))
 			if err := os.RemoveAll(dst); err != nil {
-				restore()
 				return err
 			}
 			if err := copyTreeFiltered(m.Dir, dst); err != nil {
-				restore()
 				return err
 			}
 			manifest.Modules = append(manifest.Modules, compiler.GofaVendorModule{
@@ -806,16 +808,13 @@ func runDependencyCommand(action string, args []string) error {
 			})
 		}
 		if err := os.MkdirAll(vendorDir, 0755); err != nil {
-			restore()
 			return err
 		}
 		data, err := json.MarshalIndent(manifest, "", "  ")
 		if err != nil {
-			restore()
 			return err
 		}
 		if err := os.WriteFile(filepath.Join(vendorDir, compiler.GofaVendorFile), append(data, '\n'), 0600); err != nil {
-			restore()
 			return err
 		}
 	}
@@ -827,9 +826,7 @@ func runDependencyCommand(action string, args []string) error {
 	if diff != "" {
 		fmt.Print(diff)
 	}
-	if *dryRun {
-		restore()
-	}
+	committed = !*dryRun
 	return nil
 }
 

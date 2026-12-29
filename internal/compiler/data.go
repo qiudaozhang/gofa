@@ -151,7 +151,7 @@ func (g *lowerer) special(e *expr, typ Type) value {
 			ft := plan.binding.apply(f.typ)
 			v := g.expected(e.args[i], ft)
 			if foreignPkg != "" && ft.HasOptional() {
-				v = g.convertToForeign(v, ft, foreignPkg)
+				v = g.convertToForeign(v, f.typ, foreignPkg)
 			}
 			o.add(v.code)
 		}
@@ -204,7 +204,7 @@ func (g *lowerer) field(e *expr) value {
 		if !e.safe {
 			val := value{irSel(v.code, plan.name), plan.typ}
 			if plan.foreignPkg != "" && plan.typ.HasOptional() {
-				return g.convertFromForeign(val, plan.typ)
+				return g.convertFromForeign(val, plan.declared)
 			}
 			return val
 		}
@@ -217,7 +217,7 @@ func (g *lowerer) field(e *expr) value {
 			g.emit(irVar{name: t, typ: result.String()})
 			body := g.collect(func() {
 				raw := value{irSel(irSel(v.code, "item"), plan.name), plan.typ}
-				converted := g.convertFromForeign(raw, plan.typ)
+				converted := g.convertFromForeign(raw, plan.declared)
 				final := converted
 				if !plan.typ.IsOptional() {
 					final = value{irComposite{typ: result.String(), fields: []irField{
@@ -299,8 +299,13 @@ func (g *lowerer) destructureRecord(s statement) {
 			continue
 		}
 		f := plan.fields[i]
-		g.emit(irOne(":=", irIdent(name), irSel(irIdent(temp), f.goName())))
-		g.bind(name, plan.binding.apply(f.typ), s.mutable)
+		typ := plan.binding.apply(f.typ)
+		item := value{irSel(irIdent(temp), f.goName()), typ}
+		if strings.Contains(plan.rec.name, ".") && f.typ.HasOptional() {
+			item = g.convertFromForeign(item, f.typ)
+		}
+		g.emit(irOne(":=", irIdent(name), item.code))
+		g.bind(name, typ, s.mutable)
 		used = true
 	}
 	if !used {
