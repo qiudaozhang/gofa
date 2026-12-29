@@ -9,7 +9,12 @@ pub fn scan(rows: *dbsql.Rows) -> List<Map<string, any>> throws {
 }
 
 pub fn scanWith(rows: *dbsql.Rows, normalize: fn(any) -> any) -> List<Map<string, any>> throws {
+    return try scanContextWith(context.Background(), rows, normalize)
+}
+
+pub fn scanContextWith(ctx: context.Context, rows: *dbsql.Rows, normalize: fn(any) -> any) -> List<Map<string, any>> throws {
     defer discard rows.Close()
+    try ctx.Err()
     let names = try rows.Columns()
     var seen: Map<string, bool> = {}
     var values: List<any> = []
@@ -29,6 +34,7 @@ pub fn scanWith(rows: *dbsql.Rows, normalize: fn(any) -> any) -> List<Map<string
     }
     var result: List<Map<string, any>> = []
     loop {
+        try ctx.Err()
         if !rows.Next() {
             break
         }
@@ -40,15 +46,16 @@ pub fn scanWith(rows: *dbsql.Rows, normalize: fn(any) -> any) -> List<Map<string
         result.push(record)
     }
     try rows.Err()
+    try ctx.Err()
     return result
 }
 
 pub fn query(ctx: context.Context, db: *dbsql.DB, statement: string, args: List<any>) -> List<Map<string, any>> throws {
-    return try scan(try db.QueryContext(ctx, statement, ...args))
+    return try scanContextWith(ctx, try db.QueryContext(ctx, statement, ...args), value => value)
 }
 
 pub fn txQuery(ctx: context.Context, tx: *dbsql.Tx, statement: string, args: List<any>) -> List<Map<string, any>> throws {
-    return try scan(try tx.QueryContext(ctx, statement, ...args))
+    return try scanContextWith(ctx, try tx.QueryContext(ctx, statement, ...args), value => value)
 }
 
 pub fn begin(ctx: context.Context, db: *dbsql.DB) -> *dbsql.Tx throws {
@@ -61,4 +68,18 @@ pub fn exec(ctx: context.Context, db: *dbsql.DB, statement: string, args: List<a
 
 pub fn txExec(ctx: context.Context, tx: *dbsql.Tx, statement: string, args: List<any>) -> dbsql.Result throws {
     return try tx.ExecContext(ctx, statement, ...args)
+}
+
+// A failed Commit can mean the server committed but the reply was lost.
+// Never replay a write based only on a driver error.
+pub enum CommitOutcome {
+    Committed
+    Unknown(cause: error)
+}
+
+pub fn commit(tx: *dbsql.Tx) -> CommitOutcome {
+    try tx.Commit() catch err {
+        return CommitOutcome.Unknown(err)
+    }
+    return CommitOutcome.Committed
 }

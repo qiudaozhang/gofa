@@ -340,3 +340,21 @@ fn save(ctx: context.Context, db: *dbsql.DB, id: int, cents: i64) throws {
 ```
 
 事务内用 `txQuery` 和 `txExec`，事务外用 `query` 和 `exec`。提交失败继续向上传递错误。成功提交后的 Rollback 返回值可忽略。
+
+### 取消查询与处理提交错误
+
+`sql.query` 和 `sql.txQuery` 把调用方的 Go context 传给驱动，并在扫描前、逐行读取时和返回结果前检查取消。自定义转换可使用 `sql.scanContextWith(ctx, rows, normalize)`。创建 Rows 时也应向 `QueryContext` 传入同一 context。取消后丢弃部分结果，关闭 Rows。阻塞中的驱动调用依赖驱动支持取消，转换函数也不会被强制中止。
+
+需要区分提交成功和结果不明时，可以用 `sql.commit(tx)` 替换上例的 `try tx.Commit()`。每个事务只选一种提交方式。
+
+```gofa
+let outcome = sql.commit(tx)
+let confirmed = match outcome {
+    sql.CommitOutcome.Committed => true,
+    sql.CommitOutcome.Unknown(cause) => false,
+}
+```
+
+任何提交错误都保守地归入 Unknown，保留原始错误供诊断。这不代表数据库一定收到了提交。延迟回滚无法撤销已经成功的提交。遇到连接中断时不要自动重放写入。可将业务结果和幂等键随写入原子提交，再让相同请求用原键查证或重试。没有幂等保证时应先对账。
+
+客户端取消后，服务端可能仍持有锁。对可能长时间运行的语句，还应按数据库能力设置执行时限和锁等待上限。具体驱动的验证记录见[第五轮试用](Beta-Trials.md)。
