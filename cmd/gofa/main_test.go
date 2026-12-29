@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -179,5 +180,104 @@ func TestCLIFormat(t *testing.T) {
 	}
 	if err := execute([]string{"fmt", "--check", path}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBuildReplace(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GOFA_CACHE_DIR", filepath.Join(root, "cache"))
+	src := filepath.Join(root, "main.gofa")
+	out := testExe(filepath.Join(root, "app"))
+	writeTestFile(t, src, "fn main() { println(1) }")
+	args := []string{"build", "--replace", "-o", out, src}
+	if execute([]string{"build", "--replace", src}) == nil {
+		t.Fatal("implicit target accepted")
+	}
+	writeTestFile(t, out, "user data")
+	if execute(args) == nil {
+		t.Fatal("non-binary target accepted")
+	}
+	if data, err := os.ReadFile(out); err != nil || string(data) != "user data" {
+		t.Fatal("changed unrelated file")
+	}
+	if err := os.Remove(out); err != nil {
+		t.Fatal(err)
+	}
+	if err := execute(args); err != nil {
+		t.Fatal(err)
+	}
+	link := testExe(filepath.Join(root, "link"))
+	if err := os.Symlink(out, link); err == nil {
+		if execute([]string{"build", "--replace", "-o", link, src}) == nil {
+			t.Fatal("symlink accepted")
+		}
+	}
+	if execute([]string{"build", "-o", out, src}) == nil {
+		t.Fatal("default build replaced output")
+	}
+	check := func(want string) {
+		t.Helper()
+		if got, err := exec.Command(out).CombinedOutput(); err != nil || string(got) != want+"\n" {
+			t.Fatalf("want %s, got %q: %v", want, got, err)
+		}
+	}
+	for _, value := range []string{"2", "1", "3"} {
+		writeTestFile(t, src, "fn main() { println("+value+") }")
+		build := args
+		if value == "3" {
+			build = []string{"build", "--no-cache", "--replace", "-o", out, src}
+		}
+		if err := execute(build); err != nil {
+			t.Fatal(err)
+		}
+		check(value)
+	}
+	writeTestFile(t, src, "fn main() { missing() }")
+	if execute(args) == nil {
+		t.Fatal("invalid source accepted")
+	}
+	check("3")
+}
+
+func TestRunProgramArguments(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GOFA_CACHE_DIR", filepath.Join(root, "cache"))
+	bin := buildCLI(t)
+	writeTestFile(t, filepath.Join(root, "main.gofa"), `import std "os"
+fn main() {
+    let args = os.args()
+    println(args.len(), args[1], args[2], args[3].byteLen())
+}`)
+	for _, flag := range []string{"--first", "--no-cache"} {
+		got, err := runCLI(t, bin, root, nil, "run", "main.gofa", "--", flag, "a b", "")
+		if err != nil || got != "4 "+flag+" a b 0\n" {
+			t.Fatalf("run arguments: %q %v", got, err)
+		}
+	}
+	if _, err := runCLI(t, bin, root, nil, "run", "main.gofa", "extra"); err == nil {
+		t.Fatal("accepted extra input without separator")
+	}
+}
+
+func TestSummaryExample(t *testing.T) {
+	bin := buildCLI(t)
+	input := filepath.Join(t.TempDir(), "test events.jsonl")
+	run := func() (string, error) {
+		return runCLI(t, bin, ".", nil, "run", "../../examples/testsummary.gofa", "--", input)
+	}
+	if _, err := run(); err == nil {
+		t.Fatal("missing file accepted")
+	}
+	writeTestFile(t, input, `{"Action":"pass","Test":"A"}
+{"Action":"pass","Package":"pkg"}
+{"Action":"fail","Test":"B"}
+{"Action":"skip","Test":"C"}
+`)
+	if out, err := run(); err != nil || out != "pass=1 fail=1 skip=1\n" {
+		t.Fatalf("test summary: %q %v", out, err)
+	}
+	writeTestFile(t, input, "\n{bad}\n")
+	if out, err := run(); err == nil || !strings.Contains(out, "test events.jsonl:2:") {
+		t.Fatalf("bad input: %q %v", out, err)
 	}
 }

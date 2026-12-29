@@ -1,6 +1,7 @@
 package main
 
 import (
+	"debug/buildinfo"
 	"errors"
 	"flag"
 	"fmt"
@@ -53,13 +54,14 @@ func execute(args []string) error {
 		return lsp.Serve(os.Stdin, os.Stdout)
 	}
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
-	var race, check, tests, noCache, lines bool
+	var race, check, tests, noCache, lines, replace bool
 	var output string
 	if action == "build" || action == "run" {
 		flags.BoolVar(&noCache, "no-cache", false, "bypass the Gofa binary cache")
 	}
 	switch action {
 	case "build":
+		flags.BoolVar(&replace, "replace", false, "replace an existing Go binary at -o after a successful build")
 		flags.StringVar(&output, "o", "", "output path")
 	case "test":
 		flags.BoolVar(&race, "race", false, "detect data races")
@@ -76,7 +78,13 @@ func execute(args []string) error {
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if flags.NArg() > 1 {
+	if replace && output == "" {
+		return errors.New("--replace requires an explicit -o path")
+	}
+	var programArgs []string
+	if action == "run" && flags.NArg() > 1 && flags.Arg(1) == "--" {
+		programArgs = flags.Args()[2:]
+	} else if flags.NArg() > 1 {
 		return usage
 	}
 	input := flags.Arg(0)
@@ -250,7 +258,8 @@ func execute(args []string) error {
 		_, err = os.Stdout.Write(code)
 		return err
 	}
-	var binary string
+	var binary, destination string
+	var original os.FileInfo
 	if action == "run" {
 		outDir, err := os.MkdirTemp("", "gofa-run-")
 		if err != nil {
@@ -268,17 +277,40 @@ func execute(args []string) error {
 			return err
 		}
 		binary = executablePath(binary)
-		if _, err = os.Lstat(binary); err == nil {
-			return fmt.Errorf("output %s already exists", output)
+		if original, err = os.Lstat(binary); err == nil {
+			if !replace {
+				return fmt.Errorf("output %s already exists; use --replace with an explicit -o path to rebuild a Go binary", output)
+			}
+			if !original.Mode().IsRegular() {
+				return fmt.Errorf("refusing to replace non-regular output %s", output)
+			}
+			if _, err := buildinfo.ReadFile(binary); err != nil {
+				return fmt.Errorf("refusing to replace %s: expected a Go binary", output)
+			}
+			// Keep the old program runnable until compilation or cache copy succeeds.
+			stage, err := os.MkdirTemp(filepath.Dir(binary), ".gofa-build-*")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(stage)
+			destination = binary
+			binary = filepath.Join(stage, filepath.Base(binary))
 		} else if !os.IsNotExist(err) {
 			return err
 		}
 	}
-	runBinary := func() error {
+	finishBuild := func() error {
+		if destination != "" {
+			current, err := os.Lstat(destination)
+			if err != nil || !os.SameFile(original, current) || original.Size() != current.Size() || original.ModTime() != current.ModTime() {
+				return fmt.Errorf("output %s changed during build", output)
+			}
+			return os.Rename(binary, destination)
+		}
 		if action == "build" {
 			return nil
 		}
-		cmd := exec.Command(binary)
+		cmd := exec.Command(binary, programArgs...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		err := cmd.Run()
 		if exit, ok := err.(*exec.ExitError); ok {
@@ -293,7 +325,7 @@ func execute(args []string) error {
 				if _, statErr := os.Stat(cachePath); statErr == nil {
 					if copyErr := copyFileAtomic(cachePath, binary); copyErr == nil {
 						binaryCacheHits.Add(1)
-						return runBinary()
+						return finishBuild()
 					}
 				}
 			}
@@ -302,13 +334,13 @@ func execute(args []string) error {
 				return err
 			}
 			_ = storeBinaryCache(cachePath, binary)
-			return runBinary()
+			return finishBuild()
 		}
 	}
-	if err = runGo(tmp, "build", "-o", binary, target); err != nil || action == "build" {
+	if err = runGo(tmp, "build", "-o", binary, target); err != nil {
 		return err
 	}
-	return runBinary()
+	return finishBuild()
 }
 func executablePath(path string) string {
 	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {

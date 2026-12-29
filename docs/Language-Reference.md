@@ -157,7 +157,7 @@ fn main() {
 | `gofa check [--tests] <路径>` | 只检查不执行；目录包与 `./...` |
 | `gofa fmt [--check] <路径>` | 格式化或只检查差异 |
 | `gofa emit [--lines] <路径>` | 输出目标包生成 Go；`--lines` 附带 `//line` 源映射；多包项目对每个子包目录/文件分别执行 |
-| `gofa run <路径>` / `gofa build [-o out] <路径>` | 构建并运行/构建二进制；默认拒绝覆盖已有输出 |
+| `gofa run <路径> [-- 参数...]` / `gofa build [--replace] [-o out] <路径>` | 路径后的 `--` 分隔程序参数。构建默认拒绝覆盖，`--replace` 需显式指定 `-o`，只替换已有 Go 二进制 |
 | `gofa test [-race] <路径...>` | 编译运行 `_test.gofa` |
 | `gofa tidy [--dry-run]` / `gofa vendor [--dry-run]` | 维护 Go 依赖与 vendor（含 Gofa 源码模块） |
 | `gofa version [--json]` / `gofa cache clean` | 组件版本与缓存管理 |

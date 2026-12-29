@@ -255,3 +255,14 @@ fn main() {
 		t.Fatalf("%v %q", err, out)
 	}
 }
+
+func TestGoPointerCoalesceMigration(t *testing.T) {
+	_, err := Compile("mux.gofa", strings.NewReader(`import "net/http"
+fn main() throws {
+    let mux = http.NewServeMux() ?? throw error("missing")
+    println(mux)
+}`))
+	if err == nil || !strings.Contains(err.Error(), "*http.ServeMux") || !strings.Contains(err.Error(), "== nil") {
+		t.Fatalf("expected Go pointer migration advice: %v", err)
+	}
+}

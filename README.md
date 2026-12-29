@@ -95,6 +95,7 @@ fn main() throws {
 | [hello.gofa](examples/hello.gofa) | 入口、错误传播、显式 discard |
 | [port.gofa](examples/port.gofa) | 公开签名、错误恢复、`wrap` |
 | [tasks.gofa](examples/tasks.gofa) | 使用 `std/text` 与 `std/fs` 的任务清单（[tasks-baseline.gofa](examples/tasks-baseline.gofa) 为直接调用 Go 的回归基线） |
+| [testsummary](examples/testsummary.gofa) | 汇总 Go 测试事件，演示文件参数、JSON Lines 和错误行号，见[试用记录](docs/Beta-Trials.md) |
 | [inventory](examples/inventory/main.gofa) | 清单与批量数据 CLI：解析校验、排序汇总、原子替换输出与失败不覆盖原文件 |
 | [orderreport.gofa](examples/orderreport.gofa) | 读取 JSON 配置、导入订单 JSON Lines 并生成统计报告（`std/json`、`std/time`、`std/context`、`std/fs`、`std/env`、`std/os`） |
 | [expressions](examples/expressions/main.gofa) | 泛型、接口约束、枚举与 `match`、方法 |
@@ -206,8 +207,8 @@ go build -o bin/gofa ./cmd/gofa
 | `gofa check [--tests] <路径...>` | 解析并检查源码/包，不执行程序。目录模式下 `--tests` 先检查生产代码，再加入 `_test.gofa` |
 | `gofa fmt [--check] <路径...>` | 逐文件原子替换并保留权限。`--check` 只检查差异，支持 `-` 标准输入 |
 | `gofa emit [--lines] <路径>` | 输出单个包的格式化 Go 源码；`--lines` 附带 `//line` 源映射用于运行时排查 |
-| `gofa build [--no-cache] [-o 输出] <路径>` | 生成 Go 模块并构建二进制；默认拒绝覆盖已有输出 |
-| `gofa run [--no-cache] <路径>` | 构建并运行，保留调用者工作目录 |
+| `gofa build [--no-cache] [--replace] [-o 输出] <路径>` | 默认拒绝覆盖已有输出。显式指定 `--replace -o 路径` 时，构建成功后替换已有 Go 二进制 |
+| `gofa run [--no-cache] <路径> [-- 程序参数...]` | 构建并运行，保留调用者工作目录。路径后用 `--` 分隔程序参数 |
 | `gofa test [--race] <路径...>` | 编译并运行 `_test.gofa` 中的 `test`/`assert`，在原始源码目录执行 |
 | `gofa init [--module 路径] [目录]` | 在空目录创建 `go.mod`、格式化 `main.gofa` 与 `main_test.gofa`，拒绝覆盖非空目录 |
 | `gofa version [--json]` | 输出编译器/标准库/LSP/VS Code 版本及最低 Go 版本要求 |

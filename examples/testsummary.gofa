@@ -1,0 +1,45 @@
+import std "fs"
+import std "json"
+import std "os"
+import std "text"
+
+fn testAction(line: string) -> string throws {
+    let event = try json.parse(line)
+    let action = try json.stringValue(try json.field(event, "Action"))
+    if let name = json.get(event, "Test") {
+        let testName = try json.stringValue(name)
+        if testName != "" {
+            return action
+        }
+    }
+    return ""
+}
+
+fn main() throws {
+    let args = os.args()
+    if args.len() != 2 {
+        throw error("usage: testsummary <go-test.jsonl>")
+    }
+    let data = try fs.readText(args[1])
+    var passed = 0
+    var failed = 0
+    var skipped = 0
+    for (index, raw) in text.splitLines(data).enumerated() {
+        let line = text.trimSpace(raw)
+        if line != "" {
+            let action = try testAction(line) catch err {
+                throw wrap(err, "${args[1]}:${index + 1}")
+            }
+            if action == "pass" {
+                passed += 1
+            }
+            if action == "fail" {
+                failed += 1
+            }
+            if action == "skip" {
+                skipped += 1
+            }
+        }
+    }
+    println("pass=${passed} fail=${failed} skip=${skipped}")
+}

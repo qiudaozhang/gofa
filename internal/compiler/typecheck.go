@@ -631,14 +631,14 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		if tc.cleanup > 0 {
 			tc.diags.reportCode(s.pos, "gofa.semantic-error", "break inside deferred cleanup")
 		} else if tc.loopDepth == 0 {
-			tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected loop")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected loop { ... }: break is not supported in a for loop")
 		}
 		return flowBreak
 	case "continue":
 		if tc.cleanup > 0 {
 			tc.diags.reportCode(s.pos, "gofa.semantic-error", "continue inside deferred cleanup")
 		} else if tc.loopDepth == 0 {
-			tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected loop")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected loop { ... }: continue is not supported in a for loop; use an if guard instead")
 		}
 		return flowContinue
 	}
@@ -2077,7 +2077,11 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 		}
 		elem, ok := lt.OptionalElem()
 		if !ok {
-			tc.diags.reportCode(e.pos, "gofa.semantic-error", "?? requires optional value")
+			if tc.isGoNilable(lt) {
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "?? requires optional value; %s uses Go nil semantics, check == nil explicitly", lt)
+			} else {
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "?? requires optional value")
+			}
 			tc.expr(e.right, scope, Type{})
 			return Type{}
 		}
