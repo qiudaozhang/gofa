@@ -1,5 +1,6 @@
 package json
 
+import "encoding/json" as codec
 import "math"
 import "strconv"
 import "strings"
@@ -648,4 +649,13 @@ fn encodeObject(members: Map<string, Value>, depth: int) -> List<byte> throws {
     }
     out.push(byte(125))
     return out
+}
+
+pub fn marshal(value: any) -> string throws {
+    let data = try codec.Marshal(value)
+    return string(data)
+}
+
+pub fn unmarshal<T>(text: string, mut target: T) -> () throws {
+    try codec.Unmarshal(bytes(text), mut target)
 }

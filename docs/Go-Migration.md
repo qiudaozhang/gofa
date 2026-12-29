@@ -138,7 +138,7 @@ next queued
 ## 常见差异与边界
 
 - 没有隐式错误忽略；必须 `try`、`catch`、`discard` 或 `throw`。
-- 不支持默认参数、命名实参、可失败 Lambda、嵌套模式、结构体 JSON 反射及动态值的隐式类型转换；对应场景继续调用 Go 或写显式辅助函数。
+- 不支持默认参数、命名实参、可失败 Lambda、嵌套模式及动态值的隐式类型转换；对应场景继续调用 Go 或写显式辅助函数。
 - 方法声明必须写在结构体或接口块内；转发、指针/值接收者等细节由编译器生成并交给 Go 校验。
 - 无完整 DAP 调试器；运行时 panic 堆栈会定位到 `.gofa` 源文件与行号，可用 `gofa emit --lines` 查看对应生成 Go，见[诊断手册](Diagnostics.md#运行时故障定位)。
 - 构建缓存、工作区/vendor 布局和跨模块 Gofa 导入规则见 [M19 记录](Engineering-M19.md)；标准库 API 与失败语义见[标准库索引](Standard-Library.md)。

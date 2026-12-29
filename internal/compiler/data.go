@@ -22,11 +22,22 @@ func (f field) goName() string {
 	r, n := utf8.DecodeRuneInString(f.name)
 	return string(unicode.ToUpper(r)) + f.name[n:]
 }
+func (f field) tag() string {
+	if f.jsonName == "" {
+		return ""
+	}
+	return "json:" + strconv.Quote(f.jsonName)
+}
+
 func (c *compiler) emitData(src *strings.Builder, prog program) {
 	for _, r := range prog.records {
 		fmt.Fprintf(src, "type %s struct {\n", r.name+typeDeclaration(r.generic))
 		for _, f := range r.fields {
-			fmt.Fprintln(src, f.goName(), f.typ.String())
+			fmt.Fprint(src, f.goName(), " ", f.typ.String())
+			if tag := f.tag(); tag != "" {
+				fmt.Fprintf(src, " `%s`", tag)
+			}
+			fmt.Fprintln(src)
 		}
 		fmt.Fprintln(src, "}")
 	}

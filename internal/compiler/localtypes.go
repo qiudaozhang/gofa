@@ -130,14 +130,16 @@ func (c *compiler) buildLocalRecord(name string) error {
 		named.SetTypeParams(tparams)
 	}
 	fields := make([]*types.Var, 0, len(rec.fields))
+	tags := make([]string, 0, len(rec.fields))
 	for _, f := range rec.fields {
 		ft, err := c.goTypeSubst(f.typ, subst)
 		if err != nil {
 			return err
 		}
 		fields = append(fields, types.NewField(token.NoPos, c.localPkg, f.goName(), ft, false))
+		tags = append(tags, f.tag())
 	}
-	named.SetUnderlying(types.NewStruct(fields, nil))
+	named.SetUnderlying(types.NewStruct(fields, tags))
 	var keys []string
 	for key := range c.syms.funcs {
 		keys = append(keys, key)

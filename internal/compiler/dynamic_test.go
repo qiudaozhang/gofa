@@ -81,3 +81,81 @@ fn main() throws {
 		t.Fatalf("%v: %s", err, out)
 	}
 }
+
+func TestDynamicNumbersAndSQLRows(t *testing.T) {
+	bin := compileStandaloneBinary(t, `import std "dynamic"
+import std "row"
+import "math"
+import "context"
+
+fn main() throws {
+    println(dynamic.toInt64(" 9223372036854775807 ") ?? 0, dynamic.toInt64("-9223372036854775808") ?? 0)
+    let bad: List<any> = ["9223372036854775808", "7.2", 1.5, f32(16777216), u64(18446744073709551615), 9007199254740992.0, math.NaN(), math.Inf(1)]
+    for raw in bad {
+        if let n = dynamic.toInt64(raw) { throw error("unexpected integer ${n}") }
+    }
+    println(dynamic.toInt(i16(-7)) ?? 0, dynamic.toInt64(u32(42)) ?? 0, dynamic.toInt64(f32(3)) ?? 0)
+    println(dynamic.toFloat64("NaN") ?? -1.0, dynamic.toFloat64("Inf") ?? -1.0, dynamic.toFloat64(i64(9007199254740993)) ?? -1.0)
+    if dynamic.toBool("1") != nil || dynamic.toBool(2) != nil || dynamic.toInt64("3.5") != nil {
+        throw error("unexpected coercion")
+    }
+    let missing = context.Background().Value("none")
+    let record: Map<string, any> = {"amount": bytes("9007199254740993.10"), "note": missing, "active": i64(1), "qty": bytes("12"), "bad": "12x"}
+    println(try row.stringValue(record, "amount"), try row.boolValue(record, "active"), try row.intValue(record, "qty"))
+    let note = try row.column(record, "note")
+    println(note == nil)
+    for key in ["note", "unknown", "bad"] {
+        let n = try row.int64Value(record, key) catch err {
+            println(err);
+            0
+        }
+        if n != 0 { throw error("unexpected SQL value") }
+    }
+}`)
+	out, err := exec.Command(bin).CombinedOutput()
+	want := "9223372036854775807 -9223372036854775808\n-7 42 3\n-1 -1 -1\n9007199254740993.10 true 12\ntrue\nSQL column 'note' is NULL\nmissing SQL column 'unknown'\nexpected integer in SQL column 'bad'\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestJSONStructMapping(t *testing.T) {
+	src := `import std "json"
+struct Line {
+    pub id: i64 @json("product_id")
+    pub secret: string @json("-")
+}
+struct Order {
+    pub items: List<Line> @json("items")
+}
+fn main() throws {
+    var order = Order { items: [] }
+    try json.unmarshal("{\"items\":[{\"product_id\":9007199254740993,\"secret\":\"hidden\"}]}", mut order)
+    println(order.items[0].id, order.items[0].secret == "")
+    println(try json.marshal(order))
+    try json.unmarshal("{\"items\":1}", mut order) catch err { println("invalid") }
+}`
+	formatted, err := Format("order.gofa", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := compileStandaloneBinary(t, string(formatted))
+	out, err := exec.Command(bin).CombinedOutput()
+	if err != nil || string(out) != "9007199254740993 true\n{\"items\":[{\"product_id\":9007199254740993}]}\ninvalid\n" {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestJSONFieldDiagnostics(t *testing.T) {
+	for fields, want := range map[string]string{
+		`id: int @json("id")`:                              "requires a pub field",
+		`pub id: int @json("")`:                            "non-empty",
+		`pub id: int @json("a,b")`:                         "invalid JSON field name",
+		`pub id: int @json("x") pub count: int @json("x")`: "duplicate JSON field",
+		`pub id: int? @json("id")`:                         "optional field",
+	} {
+		if _, err := Compile("bad.gofa", strings.NewReader("struct Example { "+fields+" } fn main() {}")); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want %q, got %v", fields, want, err)
+		}
+	}
+}

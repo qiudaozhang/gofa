@@ -1,0 +1,129 @@
+package dynamic
+
+import "encoding/json" as codec
+import "math"
+import "strconv"
+import "strings"
+
+pub fn text(raw: any) -> string? {
+    if let value = typeAs<string>(raw) {
+        return value
+    }
+    if let data = typeAs<List<byte>>(raw) {
+        return string(data)
+    }
+    if let number = typeAs<codec.Number>(raw) {
+        return number.String()
+    }
+    return nil
+}
+
+pub fn toInt64(raw: any) -> i64? {
+    if let value = typeAs<i64>(raw) {
+        return value
+    }
+    if let value = typeAs<int>(raw) {
+        return i64(value)
+    }
+    if let value = typeAs<i8>(raw) {
+        return i64(value)
+    }
+    if let value = typeAs<i16>(raw) {
+        return i64(value)
+    }
+    if let value = typeAs<i32>(raw) {
+        return i64(value)
+    }
+    if let value = typeAs<u8>(raw) {
+        return i64(value)
+    }
+    if let value = typeAs<u16>(raw) {
+        return i64(value)
+    }
+    if let value = typeAs<u32>(raw) {
+        return i64(value)
+    }
+    if let value = typeAs<uint>(raw) {
+        if u64(value) > u64(9223372036854775807) {
+            return nil
+        }
+        return i64(value)
+    }
+    if let value = typeAs<u64>(raw) {
+        if value > u64(9223372036854775807) {
+            return nil
+        }
+        return i64(value)
+    }
+    if let value = typeAs<f32>(raw) {
+        if value < -16777215.0 || value > 16777215.0 || math.Trunc(f64(value)) != f64(value) {
+            return nil
+        }
+        return i64(value)
+    }
+    if let value = typeAs<f64>(raw) {
+        if math.Trunc(value) != value || value < -9007199254740991.0 || value > 9007199254740991.0 {
+            return nil
+        }
+        return i64(value)
+    }
+    if let input = text(raw) {
+        let value = try strconv.ParseInt(strings.TrimSpace(input), 10, 64) catch err {
+            return nil
+        }
+        return value
+    }
+    return nil
+}
+
+pub fn toInt(raw: any) -> int? {
+    if let number = toInt64(raw) {
+        if i64(int(number)) == number {
+            return int(number)
+        }
+    }
+    return nil
+}
+
+fn finite(value: f64) -> f64? {
+    if math.IsNaN(value) || math.IsInf(value, 0) {
+        return nil
+    }
+    return value
+}
+
+pub fn toFloat64(raw: any) -> f64? {
+    if let value = typeAs<f64>(raw) {
+        return finite(value)
+    }
+    if let value = typeAs<f32>(raw) {
+        return finite(f64(value))
+    }
+    if let input = text(raw) {
+        let value = try strconv.ParseFloat(strings.TrimSpace(input), 64) catch err {
+            return nil
+        }
+        return finite(value)
+    }
+    if let number = toInt64(raw) {
+        if number >= -9007199254740991 && number <= 9007199254740991 {
+            return f64(number)
+        }
+    }
+    return nil
+}
+
+pub fn toBool(raw: any) -> bool? {
+    if let value = typeAs<bool>(raw) {
+        return value
+    }
+    if typeAs<string>(raw) != nil {
+        return nil
+    }
+    if let number = toInt64(raw) {
+        if number == 0 || number == 1 {
+            return number == 1
+        }
+    }
+    return nil
+}

@@ -228,7 +228,64 @@ null
 - 标准库声明只支持补全与签名 hover；定义跳转仍可返回空结果，重命名会被拒绝，因为标准库源码不位于用户工作区。
 - `std/io.copyFile` 与 `std/io.copyFileContext`、`std/fs.write*Context` 是流式/分块覆盖写而非原子替换；写入中断、失败或取消可能留下部分目标文件，已取消的写入在开始前检查上下文的路径不会创建/截断目标。
 - `std/io.readStdinContext` 与可取消文件读取在每一块前后检查上下文；阻塞在底层系统调用时不会强制中断，取消在本次读取返回后生效。
-- `std/json` 使用 `float64` 表示数字，`intValue` 仅接受精确整数范围；没有结构体反射/标签映射，也没有流式增量编码；`parse` 对重复对象键保留最后一个值。
+- `std/json` 使用 `float64` 表示数字，`intValue` 仅接受精确整数范围；开发版另提供结构体编解码，尚无流式增量编码；`parse` 对重复对象键保留最后一个值。
 - `std/time` 的时间算术 `addSeconds` 以毫秒精度经 Unix 毫秒移位，`addDays` 使用日历日；没有时区数据库/本地化格式 API。
 - `std/context` 的 `Context` 不暴露 Go `context.Context` 的 `Value`/自定义 deadline 构造；需要直接使用 Go context 时继续通过 Go 互操作 API 透传。
 - 跨包可选值支持普通函数/方法调用、公开结构体可选字段和 `List`/`Map` 容器转换，但尚未覆盖以可选值作为公开接口方法签名或枚举载荷的跨包转换。
+
+## 开发版 · 动态数字与 SQL 列
+
+以下 API 随仓库开发版提供，已发布的 `0.0.2-beta` 不包含它们。精确类型断言请用 `typeAs<T>`。从数据库驱动、JSON 解码器读取多种表示时，显式选择转换函数。
+
+| `std/dynamic` | 输入与边界 |
+|---|---|
+| `text(raw: any) -> string?` | 字符串、字节切片或 Go `json.Number`。保留数字原文，包括小数末尾的零。 |
+| `toInt64(raw) -> i64?` | 支持标准整数、无小数部分的有限浮点数、十进制文本、字节切片和 `json.Number`。文本去首尾空白。拒绝溢出，浮点整数绝对值上限为 f32 的 2²⁴−1 或 f64 的 2⁵³−1。 |
+| `toInt(raw) -> int?` | 先按上述规则读取，再检查本机 int 宽度。 |
+| `toFloat64(raw) -> f64?` | 接受有限浮点、绝对值不超过 2⁵³−1 的整数和 Go ParseFloat 可解析的文本。文本转浮点会舍入，拒绝非有限结果。 |
+| `toBool(raw) -> bool?` | 接受布尔值、整数值 0/1 及相应数据库字节文本。普通字符串不作为布尔值。 |
+
+转换失败或空接口均返回缺值。自定义 Go 命名类型需要先显式处理。金额与长标识符需要保持精度时，保留十进制文本或直接读取 i64，避免经过浮点数。
+
+`std/row` 面向驱动或桥接层已扫描的 `Map<string, any>`。所有读取都可能抛错。缺列说明查询列名与程序不匹配，`column(record, key) -> any?` 仅在 SQL NULL 时返回缺值。必填列使用 `intValue`、`int64Value`、`floatValue`、`stringValue` 或 `boolValue`。这些函数遇到 NULL 或转换失败会报告列名，不把异常当成 0、空串或 false。建立连接、扫描行和事务管理沿用 Go 驱动。
+
+```gofa runnable
+import std "row"
+import std "dynamic"
+
+fn main() throws {
+    let record: Map<string, any> = {"id": i64(42), "amount": bytes("123.40")}
+    println(try row.int64Value(record, "id"), try row.stringValue(record, "amount"))
+    println(dynamic.toInt("3.5") ?? -1)
+}
+```
+
+```text runnable-output
+42 123.40
+-1
+```
+
+## 开发版 · 结构体 JSON 映射
+
+`json.marshal(value: any) -> string throws` 和 `json.unmarshal<T>(text: string, mut target: T) -> () throws` 复用 Go 的 encoding/json。字段使用 `pub`，可用 `@json("字段名")` 指定外部名称或 `@json("-")` 跳过。无标注时沿用生成的 Go 字段名。反序列化会忽略未知字段，缺失字段保留旧值，类型错误可能部分修改目标。需要失败时保留原值时先解码到新对象，再提交结果。
+
+```gofa runnable
+import std "json"
+
+struct Item {
+    pub id: i64 @json("product_id")
+    pub note: string @json("-")
+}
+
+fn main() throws {
+    var item = Item { id: 0, note: "local" }
+    try json.unmarshal(`{"product_id":9007199254740993}`, mut item)
+    println(try json.marshal(item))
+}
+```
+
+```text runnable-output
+{"product_id":9007199254740993}
+```
+
+需要检查必填键或区分缺键与 null 时，使用 `json.parse`、`json.field`、`json.typeName`。结构体映射不负责业务校验，Gofa 可选值也没有自动的 JSON null 映射。

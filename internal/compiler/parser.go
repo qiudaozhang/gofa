@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"go/token"
 	"io"
+	"strconv"
 	"strings"
 	"text/scanner"
+	"unicode"
 )
 
 type importSpec struct {
@@ -53,11 +55,12 @@ type record struct {
 	fields  []field
 }
 type field struct {
-	name    string
-	typ     Type
-	initial *expr
-	public  bool
-	pos     scanner.Position
+	jsonName string
+	name     string
+	typ      Type
+	initial  *expr
+	public   bool
+	pos      scanner.Position
 }
 type param struct {
 	name    string
@@ -312,6 +315,7 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 		}
 		if p.take("struct") {
 			recPos := p.pos
+			jsonKeys := map[string]bool{}
 			rec := &record{public: public, pos: recPos, name: p.ident(), generic: p.typeParams()}
 			p.need("{")
 			for !p.take("}") {
@@ -330,6 +334,17 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 				field := field{name: p.ident(), public: pub, pos: fieldPos}
 				p.need(":")
 				field.typ = p.typeName()
+				field.jsonName = p.jsonFieldName(field)
+				if pub && field.jsonName != "-" {
+					key := field.jsonName
+					if key == "" {
+						key = field.goName()
+					}
+					if jsonKeys[key] {
+						fail(fieldPos, "duplicate JSON field name %q", key)
+					}
+					jsonKeys[key] = true
+				}
 				if p.take("=") {
 					field.initial = p.expression(0)
 				}
@@ -641,6 +656,34 @@ func scanInterpolationBrace(source string, open, nesting int) (int, error) {
 	}
 	return 0, errors.New("unterminated interpolation")
 }
+
+func (p *parser) jsonFieldName(f field) string {
+	if !p.take("@") {
+		return ""
+	}
+	p.need("json")
+	p.need("(")
+	key, err := strconv.Unquote(p.word)
+	if err != nil || key == "" || !strings.HasPrefix(p.word, "\"") {
+		fail(p.pos, "expected a non-empty JSON field name")
+	}
+	for _, ch := range key {
+		if !unicode.IsLetter(ch) && !unicode.IsDigit(ch) && !strings.ContainsRune("_-.", ch) {
+			fail(p.pos, "invalid JSON field name %q", key)
+		}
+	}
+	if !f.public {
+		fail(f.pos, "@json requires a pub field")
+	}
+	if key != "-" && f.typ.IsOptional() {
+		fail(f.pos, "@json cannot map an optional field; use json.Value for explicit null handling")
+	}
+
+	p.next()
+	p.need(")")
+	return key
+}
+
 func (p *parser) take(w string) bool {
 	if p.word != w {
 		return false

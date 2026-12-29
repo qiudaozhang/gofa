@@ -276,7 +276,7 @@ cd examples/issueboard
 
 ## Go 互操作与工具链能力
 
-开发版可用 [`typeAs<T>(value)`](docs/Go-Migration.md) 从 Go 的 `any` 提取值，或用 [`json.at` 和 `json.size`](docs/Standard-Library.md#stdjson) 读取嵌套响应。见[真实服务迁移与校验结果](docs/Beta-Trials.md)。这些功能尚未包含在 `0.0.2-beta` 安装包中。
+开发版可用 [`typeAs<T>(value)`](docs/Go-Migration.md) 从 Go 的 `any` 提取值，或用 [`json.at` 和 `json.size`](docs/Standard-Library.md#stdjson) 读取嵌套响应。见[真实服务迁移与校验结果](docs/Beta-Trials.md)。[开发版标准库](docs/Standard-Library.md) 还提供 `std/dynamic` 数字转换、`std/row` SQL 列读取和 `@json` 结构体映射。这些功能尚未包含在 `0.0.2-beta` 安装包中。
 
 - **模块与导入**：`import "github.com/..."` 引用外部 Go 包；`import gofa "相对路径"` 引用项目内 Gofa 包，`import gofa "模块路径/子包"` 直接导入同一模块图/工作区/vendor 中的 Gofa 源码；支持 `as` 别名和 `_` 空白导入。自动发现当前模块所属的 `go.work`，支持 `GOWORK=off`/显式工作区路径、工作区 `replace`、模块级与工作区级 `vendor`；`gofa tidy`/`gofa vendor` 识别仅在 `.gofa` 中使用的依赖，vendor 模式额外保存 `__gofa_src` 与 `gofa-modules.json`。LSP 监测模块清单、`go.work`、`vendor/modules.txt` 及伴随 Gofa 模块源码，支持跨模块定义跳转；VS Code 扩展自动刷新监听范围内的 `.go`、`.gofa` 源码和清单变化。未接入监听的客户端可保存 Gofa 文件刷新诊断。二进制缓存跟踪实际参与构建的工作区、replace 和 vendor 源码。
 - **Go 泛型**：支持 Go 泛型函数/类型的显式类型实参、实参推导和返回值使用；本地 Gofa 类型、泛型实例和可选类型可作为 Go 泛型类型实参；以 Go 接口为约束的 Gofa 类型参数可传给 Go 接口参数。
@@ -331,7 +331,7 @@ cd examples/issueboard
 - 多方法 Go 接口由单个函数/Lambda 自动适配、可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导；
 - 函数级增量分析、`gofa test` 结果缓存、完整 DAP 调试适配器（M20 最低交付的运行时堆栈映射与生成 Go 定位已完成，按 [M20 决议](docs/Engineering-M20.md) 暂缓完整 DAP）；
 - `gofa vendor` 的工作区级支持（当前独立模块可用，工作区继续使用 `go.work`/`go work vendor`）；任意 CGO 交叉编译环境，以及 workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 布局；单文件编译命令只处理标准库/Go 导入，含 `import gofa` 的项目请使用目录包命令；
-- 标准库按包锁定版本或独立升级、嵌套标准包、标准库声明的源码定义跳转与重命名；`std/json` 使用递归 `Value` 树，不提供结构体反射/标签映射；`std/context` 的可取消文件/流 I/O 在块边界检查取消，不强制中断阻塞的系统调用；跨包可选值尚未覆盖公开接口方法签名或枚举载荷；标准库流接口当前以文件路径和标准流为主，尚未公开通用 Go `io.Reader`/`io.Writer` 适配；
+- 标准库按包锁定版本或独立升级、嵌套标准包、标准库声明的源码定义跳转与重命名；开发版 `std/json` 支持结构体字段名映射，尚不自动映射 Gofa 可选值；`std/context` 的可取消文件/流 I/O 在块边界检查取消，不强制中断阻塞的系统调用；跨包可选值尚未覆盖公开接口方法签名或枚举载荷；标准库流接口当前以文件路径和标准流为主，尚未公开通用 Go `io.Reader`/`io.Writer` 适配；
 - 语言设计草案中尚未落地的新语法提案；
 - 可选类型跨 Go 边界以 `__gofaOption[T]` 具名包装传递，第三方 Go 库无法直接理解其语义；
 - 独立类型与控制流阶段可收集多个诊断，但语法阶段和部分生成阶段仍报告首个错误；
