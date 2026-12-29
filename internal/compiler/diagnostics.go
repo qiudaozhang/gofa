@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"text/scanner"
+	"unicode"
 )
 
 // Diagnostic carries a source position, a stable error code and a message.
@@ -201,6 +202,49 @@ func Explain(err error) string {
 	return strings.Join(parts, "\n")
 }
 
+// Extent returns the number of runes covered by the token starting at a
+// 1-based scanner column. It keeps CLI underlines and LSP diagnostic ranges on
+// the full token instead of a single character. Unknown punctuation and
+// out-of-range columns fall back to one rune.
+func Extent(line string, column int) int {
+	runes := []rune(line)
+	start := column - 1
+	if start < 0 || start >= len(runes) {
+		return 1
+	}
+	r := runes[start]
+	switch {
+	case unicode.IsLetter(r) || r == '_' || unicode.IsDigit(r):
+		i := start + 1
+		for i < len(runes) && (unicode.IsLetter(runes[i]) || runes[i] == '_' || unicode.IsDigit(runes[i])) {
+			i++
+		}
+		return i - start
+	case r == '"':
+		i := start + 1
+		for i < len(runes) {
+			if runes[i] == '\\' {
+				i += 2
+				continue
+			}
+			if runes[i] == '"' {
+				return i - start + 1
+			}
+			i++
+		}
+		return len(runes) - start
+	case r == '`':
+		for i := start + 1; i < len(runes); i++ {
+			if runes[i] == '`' {
+				return i - start + 1
+			}
+		}
+		return len(runes) - start
+	default:
+		return 1
+	}
+}
+
 func explainProblem(p Problem) string {
 	if p.File == "" {
 		if p.Code != "" && !strings.HasPrefix(p.Message, p.Code+": ") {
@@ -225,7 +269,12 @@ func explainProblem(p Problem) string {
 		}
 	}
 	msg := strings.TrimPrefix(p.Message, p.Code+": ")
-	return fmt.Sprintf("%s:%d:%d: %s: %s\n  %s\n  %s^", p.File, p.Line, p.Column, p.Code, msg, line, string(indent))
+	width := Extent(line, p.Column)
+	out := fmt.Sprintf("%s:%d:%d: %s: %s\n  %s\n  %s%s", p.File, p.Line, p.Column, p.Code, msg, line, string(indent), strings.Repeat("^", width))
+	if p.Code == "E0201" {
+		out += "\n  提示：在调用前添加 try（当前函数需声明 throws），或使用 discard 明确忽略结果与错误。"
+	}
+	return out
 }
 
 func formatProblem(p Problem) string {

@@ -53,7 +53,7 @@ func execute(args []string) error {
 		return lsp.Serve(os.Stdin, os.Stdout)
 	}
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
-	var race, check, tests, noCache bool
+	var race, check, tests, noCache, lines bool
 	var output string
 	if action == "build" || action == "run" {
 		flags.BoolVar(&noCache, "no-cache", false, "bypass the Gofa binary cache")
@@ -67,7 +67,9 @@ func execute(args []string) error {
 		flags.BoolVar(&check, "check", false, "report formatting differences")
 	case "check":
 		flags.BoolVar(&tests, "tests", false, "include test declarations without running them")
-	case "emit", "run":
+	case "emit":
+		flags.BoolVar(&lines, "lines", false, "include //line directives mapping generated Go to Gofa source")
+	case "run":
 	default:
 		return usage
 	}
@@ -132,7 +134,10 @@ func execute(args []string) error {
 			return err
 		}
 		code = p.Files["main.go"]
-		if err = p.Write(tmp); err != nil {
+		if action == "emit" && lines {
+			code = p.MappedFiles["main.go"]
+		}
+		if err = p.WriteMapped(tmp); err != nil {
 			return err
 		}
 	} else {
@@ -213,7 +218,7 @@ func execute(args []string) error {
 		if action == "check" {
 			return nil
 		}
-		if err = p.Write(tmp); err != nil {
+		if err = p.WriteMapped(tmp); err != nil {
 			return err
 		}
 		name = filepath.Base(filepath.Join(p.Root, p.Target))
@@ -221,6 +226,9 @@ func execute(args []string) error {
 			target = "./" + p.Target
 		}
 		code = p.Files[path.Join(p.Target, "gofa.go")]
+		if action == "emit" && lines {
+			code = p.MappedFiles[path.Join(p.Target, "gofa.go")]
+		}
 		if action == "test" {
 			a := []string{"test", "-count=1", "-v"}
 			if race {

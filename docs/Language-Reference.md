@@ -1,0 +1,160 @@
+# Gofa 语言参考（当前实现）
+
+[根 README](../README.md) · [入门教程](Tutorial.md) · [语言设计草案](Gofa-Design-v0.1.md) · [标准库索引](Standard-Library.md) · [诊断手册](Diagnostics.md)
+
+本文速查当前编译器实际支持的语法和语义。设计草案中的提案（默认参数、命名实参、可失败 Lambda、嵌套模式、完整调试器等）在实现前不属于语言承诺；冲突时以代码、测试和根 README 为准。
+
+## 源文件与导入
+
+- 源文件扩展名 `.gofa`，UTF-8 文本；测试文件命名为 `*_test.gofa`。
+- 同一目录下的 `.gofa` 文件属于同一包，跨文件共享顶层声明。库包用 `package name` 声明包名；可执行入口为 `fn main()` 或 `fn main() throws`。
+- `pub` 暴露顶层函数、类型、字段和方法；公开函数和方法必须显式声明返回类型。私有函数在非递归且可推导时可省略返回类型。
+- 导入形式：
+  - `import "fmt"`、`import "github.com/x/y"`：导入 Go 包，支持 `as` 别名与 `_` 空白导入。
+  - `import gofa "lib"`：项目内相对 Gofa 包；`import gofa "example.org/lib/util"`：Go 模块图中的 Gofa 源码包，支持 `as` 与 `_`。
+  - `import std "text"`：内嵌标准库（保留前缀 `std`，支持 `as`）。
+- 模块根由最近的 `go.mod` 决定，工作区使用 `go.work`。`gofa tidy`/`gofa vendor` 维护仅被 `.gofa` 使用的 Go 依赖。
+
+## 声明
+
+| 形式 | 说明 |
+|---|---|
+| `fn name(a: T, mut b: U) -> R throws { ... }` | 函数；`throws` 表示可能失败；`-> ()` 或省略表示无返回值；表达式体可写 `=> expr` |
+| `fn name<T: Constraint>(x: T) -> T` | 泛型函数或方法；约束可以是接口，也可以是 Go 接口约束 |
+| `struct Name { field: T ... }` | 记录；字段默认私有，`pub field: T` 公开；可含方法 |
+| `enum Name { A B(x: T) C(x: T, y: U) }` | 枚举；变体可带载荷；可与 `match` 穷尽检查配合 |
+| `interface Name { fn method(a: T) -> R }` | 接口；结构体以显式方法实现 |
+| `struct Box<T> { value: T }` | 泛型记录；`Box<T>` 可作类型 |
+
+结构体方法通过 `self` 访问接收者；`mut fn` 允许修改值接收者的字段。接口方法可以在任意结构中显式实现，匹配按签名检查；错误尾项与 `throws` 相互映射。
+
+## 类型
+
+- 基本类型：`int`、`i64`、定宽整数与浮点（`int8`…`uint64`、`float32`、`float64`，及短别名 `i8`/`u8`/`f32`/`f64` 等）、`bool`、`string`、`byte`、`rune`。
+- 显式数值转换：`int(x)`、`i8(x)`、`u16(x)`、`f64(x)` 等；变量缩窄遵循 Go 截断/转换语义，常量越界在编译期拒绝。
+- 复合类型：`List<T>`、`Map<K, V>`、`T?`（可选）、函数类型 `fn(T, U) -> R`、通道 `Send<T>`/`Recv<T>`/`channel<T>()`。
+- 函数值、顶层函数与 Lambda 可传给单方法 Go 接口；Go 接口约束可作为类型参数约束。
+- 值语义：结构体按值复制；列表和 Map 复制描述符（浅共享）；`let` 不可重新赋值，`var` 可修改，`mut` 形参显示引用修改意图。
+
+## 表达式与运算符
+
+- 算术/比较/逻辑：`+ - * / % == != < <= > >= && || !`；`&&`/`||` 短路；字符串 `+` 与 `${expr}` 插值。
+- 基本类型：布尔运算强制求值顺序；函数实参、二元运算、记录字面量、集合字面量按源码从左到右求值一次。
+- 区间：`a..<b`（不含上界）与 `a..=b`（含上界）。
+- 可选访问：`value?.field`、`index ?? fallback`（右侧惰性求值）、`match opt { nil => ... Some(x) => ... }`、`if let x = opt { ... }`。
+- `if cond { ... } else { ... }` 可作有值表达式，两个分支须产生兼容类型；`else if` 可连续使用。
+- `match subject { pattern => expr, ... }`：支持枚举变体、字面量、`|` 备选、守卫 `if`、`_` 通配、`nil`/`Some(x)`、`Some(x) if cond`；要求穷尽（否则 `E0401`）。
+- Lambda：`x => x * 2`、`(a, b) => a + b`、`() => expr` 与带块 Lambda。
+- 列表/Map 字面量：`[1, 2, 3]`、`Map<int, string> { 1: "a" }`；空字面量需要类型上下文。
+
+## 语句与控制流
+
+- `let name = expr`、`let name: T = expr`、`var name = expr`；支持元组解构与结构体按字段名解构：
+  `let { x, y: py, ignored: _ } = point`。
+- `if` / `if let`，`for` 区间与集合迭代，`for (index, value) in values.enumerated()`，`for` 通道迭代，`while` 未实现，使用 `loop { ... }` 无限循环配合 `return`/`break`。
+- `break`、`continue`、`return`；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）。
+- `go call()` 启动不返回结果的非 `throws` 调用；`select` 支持通道发送/接收与 `default`。
+- 测试声明：`test "名称" { ... }`，`assert condition` 仅在测试中可用。
+
+## 错误与可选值
+
+```gofa runnable
+fn parse(text: string) -> int throws {
+    if text == "bad" {
+        throw error("bad input")
+    }
+    return 42
+}
+
+fn main() {
+    let first = try parse("ok") catch err {
+        println("fallback")
+        0
+    }
+    let second = try parse("bad") catch err {
+        println("caught: ${err}")
+        0
+    }
+    println("${first},${second}")
+}
+```
+
+```text runnable-output
+caught: bad input
+42,0
+```
+
+- `throws` 在签名末尾；`throw value` 仅允许在 `throws` 函数中或经 `try ... catch` 恢复。
+- 调用可能失败的函数时必须处理错误：`try call()`（向上传播或由外层 `try ... catch` 捕获）、`try call() catch err { ... }`、`discard call()`（明确丢弃结果与错误），或交给 `defer` 中显式处理。
+- `wrap(err, "message")` 保留 Go `%w` 原因链；`raw call()` 保留 Go 多返回值中的有效数据与末位 `error`，配合 `if let`/解构使用。
+- `T?` 与 `nil` 表示缺失值；`T?` 不允许嵌套压平；`T?` 与 `T` 不能隐式互转，浮点/指针零值保持有效值。
+
+## 泛型与接口
+
+```gofa runnable
+pub interface Named {
+    fn display() -> string
+}
+
+struct User {
+    name: string
+    pub fn display() -> string => self.name
+}
+
+fn labels<T: Named>(items: List<T>) -> List<string> {
+    return items.map(item => item.display())
+}
+
+fn first<T>(items: List<T>) -> T? {
+    if items.len() == 0 { return nil }
+    return items[0]
+}
+
+fn main() {
+    println(labels([User { name: "Ada" }]))
+    println(first([7, 8]) ?? 0)
+}
+```
+
+```text runnable-output
+[Ada]
+7
+```
+
+- 类型实参可显式写 `first<int>([])`，多数情况下从实参推导。
+- 本地结构体、枚举、接口、泛型实例与可选类型可作为 Go 泛型实参；Go 接口约束可由本地类型传递，多方法接口通过显式结构体方法实现。
+
+## 集合方法
+
+- `List<T>`：`len()`、`push(x)`、`get(i) -> T?`、`filter(fn)`、`map(fn)`、`sortedBy(fn)`、`take(n)`、`clone()`；下标越界 panic，`get` 返回可选值。
+- `Map<K, V>`：下标读取返回 `V?`；`getEntry` 区分缺失与有效空值；`len()`；键必须可比较。
+- `for` 迭代 Map 的顺序不保证；需要稳定顺序请先排序；集合回调对空集合不调用。
+- 详细标准库 API（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`、`time`、`env`、`os`、`json`、`context`）见[标准库索引](Standard-Library.md)。
+
+## Go 互操作
+
+- 直接调用 Go 包函数、方法、字段、常量、变量和泛型；`as` 别名避免冲突。
+- `mut` 参数对应 Go 指针/引用修改；Go 返回的指针和回调签名确定的引用参数保留底层引用。
+- `raw` 用于保留多返回值与 error；`?? throw error(...)` 用于把可选值转换为显式错误。
+- 公开的 Gofa 结构体、枚举、方法和函数生成对应 Go 导出 API；跨包可选值通过 `GofaUnwrap`/`GofaMakeOption` 在边界转换。
+- 多方法 Go 接口需要显式结构体方法；单方法接口可由函数/Lambda 适配；复杂 Go 泛型约束由 `go/types` 最终校验。
+
+## 项目、测试与工具
+
+| 命令 | 作用 |
+|---|---|
+| `gofa init [--module path] [目录]` | 创建 `go.mod`、`main.gofa`、`main_test.gofa` |
+| `gofa check [--tests] <路径>` | 只检查不执行；目录包与 `./...` |
+| `gofa fmt [--check] <路径>` | 格式化或只检查差异 |
+| `gofa emit [--lines] <路径>` | 输出生成 Go；`--lines` 附带 `//line` 源映射 |
+| `gofa run <路径>` / `gofa build [-o out] <路径>` | 构建并运行/构建二进制；默认拒绝覆盖已有输出 |
+| `gofa test [-race] <路径...>` | 编译运行 `_test.gofa` |
+| `gofa tidy [--dry-run]` / `gofa vendor [--dry-run]` | 维护 Go 依赖与 vendor（含 Gofa 源码模块） |
+| `gofa version [--json]` / `gofa cache clean` | 组件版本与缓存管理 |
+| `gofa lsp` | 标准输入输出语言服务器 |
+
+诊断位置、快速修复、取消恢复与运行时堆栈映射见[诊断手册](Diagnostics.md)；编辑器集成见 [VS Code 说明](../editors/vscode/README.md)。
+
+## 已实现与尚未实现
+
+已实现范围以根 README 和 M1–M20 工程记录为准。当前仍不支持或有意延期：默认参数、命名实参、可失败 Lambda、嵌套模式、完整 DAP 调试适配器、函数级增量编译、`gofa test` 结果缓存、标准库独立版本与结构体 JSON 反射、复杂 Go 联合/交叉约束的本地化诊断。

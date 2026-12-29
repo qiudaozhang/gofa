@@ -92,7 +92,7 @@ func (p *Project) prepareStdlibSpec(spec *importSpec) error {
 	if err != nil {
 		return &Diagnostic{Pos: spec.pathPos, Code: "E0102", Message: err.Error()}
 	}
-	p.Files[rel+"/gofa.go"] = compiled.source
+	p.setGenerated(rel+"/gofa.go", compiled)
 	spec.path = strconv.Quote(importPath)
 	spec.stdlib = false
 	spec.local = true
@@ -118,6 +118,7 @@ func CompileStandalone(file string, r io.Reader) (p *Project, err error) {
 	p.Target = "."
 	p.main = map[string]bool{".": true}
 	p.Files = map[string][]byte{}
+	p.MappedFiles = map[string][]byte{}
 	p.visiting = map[string]bool{}
 	p.fingerprints = map[string]string{}
 	unit, err := parseUnit(file, bytes.NewReader(data))
@@ -149,7 +150,7 @@ func CompileStandalone(file string, r io.Reader) (p *Project, err error) {
 		if err != nil {
 			return nil, &Diagnostic{Pos: spec.pathPos, Code: "E0102", Message: err.Error()}
 		}
-		p.Files[rel+"/gofa.go"] = compiled.source
+		p.setGenerated(rel+"/gofa.go", compiled)
 		spec.path = strconv.Quote(importPath)
 		spec.stdlib = false
 		spec.local = true
@@ -158,7 +159,7 @@ func CompileStandalone(file string, r io.Reader) (p *Project, err error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Files["main.go"] = compiled.source
+	p.setGenerated("main.go", compiled)
 	p.addStdlibFiles()
 	return p, nil
 }

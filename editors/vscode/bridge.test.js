@@ -47,8 +47,10 @@ const vscode={
         changes=[];
         replace(uri,range,text){this.changes.push({uri,range,text})}
     },
-    RelativePattern:class{constructor(root,pattern){this.root=root;this.pattern=pattern}},Range:class{},Diagnostic:class{constructor(_,message){this.message=message}},
-    DiagnosticSeverity:{Error:0},TextEdit:{replace:(_,s)=>s},CompletionItem:class{constructor(label){this.label=label}}
+    RelativePattern:class{constructor(root,pattern){this.root=root;this.pattern=pattern}},Range:class{constructor(sl,sc,el,ec){this.start={line:sl,character:sc};this.end={line:el,character:ec}}},
+    Diagnostic:class{constructor(range,message){this.range=range;this.message=message}},
+    DiagnosticSeverity:{Error:0},TextEdit:{replace:(_,s)=>s},CompletionItem:class{constructor(label){this.label=label}},
+    CodeAction:class{constructor(title,kind){this.title=title;this.kind=kind}},CodeActionKind:{QuickFix:1}
 };
 const mod={exports:{}},subscriptions=[];
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
@@ -62,6 +64,17 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     text='fn main() {\nprintln(7)\n}\n';
     doc.version++;change({document:doc});
     assert.ok((await complete()).some(x=>x.label==='main'));
+    assert.equal(diagnostics.length,0);
+    text='fn risky() throws {}\nfn main() throws {\nrisky()\n}\n';
+    doc.version++;change({document:doc});
+    await complete();
+    assert.match(diagnostics[0].message,/unhandled error/);
+    const actions=await providers.registerCodeActionProvider.provideCodeActions(doc,{start:{line:2,character:0},end:{line:2,character:5}},{diagnostics});
+    assert.ok(actions.length>=1 && actions[0].title.includes('try'));
+    assert.equal(actions[0].edit.changes[0].text,'try ');
+    text='fn main() {\nprintln(7)\n}\n';
+    doc.version++;change({document:doc});
+    await complete();
     assert.equal(diagnostics.length,0);
     const result=await providers.registerDocumentFormattingEditProvider.provideDocumentFormattingEdits(doc);
     assert.equal(result[0],'fn main() {\n    println(7)\n}\n');

@@ -1,6 +1,8 @@
 package lsp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	pathpkg "path"
 
@@ -144,6 +146,24 @@ func moduleRootOfDir(dir string) string {
 	}
 }
 
+// scanCached reuses the lexical index for unchanged files. It is content
+// based: an editor overlay or a modified file is rescanned on the next request,
+// while the rest of the workspace stays indexed.
+func (s *server) scanCached(path, root, text string) *source {
+	sum := sha256.Sum256([]byte(text))
+	hash := hex.EncodeToString(sum[:])
+	if s.indexCache == nil {
+		s.indexCache = map[string]indexedSource{}
+	}
+	if entry, ok := s.indexCache[path]; ok && entry.root == root && entry.hash == hash && entry.src != nil {
+		return entry.src
+	}
+	s.indexScans++
+	src := scan(path, text, root)
+	s.indexCache[path] = indexedSource{root: root, hash: hash, src: src}
+	return src
+}
+
 func (s *server) index(file string, workspace bool) (map[string]*source, error) {
 	p, err := compiler.NewProjectContext(s.ctx, filepath.Dir(file), false)
 	if err != nil {
@@ -200,9 +220,9 @@ func (s *server) index(file string, workspace bool) (map[string]*source, error) 
 			}
 			var src *source
 			if doc, ok := s.docs[path]; ok {
-				src = scan(path, doc.Text, root)
+				src = s.scanCached(path, root, doc.Text)
 			} else if b, err := os.ReadFile(path); err == nil {
-				src = scan(path, string(b), root)
+				src = s.scanCached(path, root, string(b))
 			} else {
 				return err
 			}
@@ -220,7 +240,7 @@ func (s *server) index(file string, workspace bool) (map[string]*source, error) 
 				continue
 			}
 			if rel, e := filepath.Rel(root, path); e == nil && filepath.IsLocal(rel) && strings.HasSuffix(path, ".gofa") {
-				sources[path] = scan(path, doc.Text, root)
+				sources[path] = s.scanCached(path, root, doc.Text)
 				for _, dep := range sources[path].dependencies {
 					newDeps = append(newDeps, dep)
 				}

@@ -15,6 +15,7 @@ type compiledPackage struct {
 	path       string
 	name       string
 	source     []byte
+	mapped     []byte
 	typesPkg   *types.Package
 	funcs      map[string]*function
 	records    map[string]*record

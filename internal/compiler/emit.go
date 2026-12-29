@@ -79,6 +79,40 @@ func (f *function) goName() string {
 
 // convertGoError maps positions from //line directives back into structured
 // Gofa diagnostics. Errors without a mapped .gofa position are left intact.
+
+// mappedSource keeps the //line directives used while checking the generated
+// Go so runtime stack traces and go/parser errors point at Gofa sources. The
+// directives are written at column 1 and must not be reformatted (gofmt
+// indents comments inside function bodies, which disables the directive).
+// Relative user paths are made absolute so a built binary can be run from any
+// directory; embedded standard library paths remain virtual.
+func mappedSource(raw string) []byte {
+	raw = strings.TrimSuffix(raw, "\n")
+	lines := strings.Split(raw, "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "//line ") {
+			continue
+		}
+		rest := strings.TrimPrefix(line, "//line ")
+		last := strings.LastIndexByte(rest, ':')
+		if last <= 0 {
+			continue
+		}
+		prev := strings.LastIndexByte(rest[:last], ':')
+		if prev <= 0 {
+			continue
+		}
+		name := rest[:prev]
+		if name != "" && !filepath.IsAbs(name) && !strings.HasPrefix(filepath.ToSlash(name), "std/") {
+			if abs, err := filepath.Abs(name); err == nil {
+				name = abs
+			}
+		}
+		lines[i] = "//line " + name + rest[prev:]
+	}
+	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
 func convertGoError(err error) error {
 	var pos token.Position
 	var msg string
@@ -339,6 +373,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	if err != nil {
 		return nil, err
 	}
+	mapped := mappedSource(src.String())
 	publicFuncs := map[string]*function{}
 	for _, f := range prog.funcs {
 		if f.public {
@@ -382,6 +417,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		path:             pathName,
 		name:             prog.name,
 		source:           formatted,
+		mapped:           mapped,
 		qualifiers:       qualifiers,
 		typesPkg:         checked,
 		funcs:            publicFuncs,

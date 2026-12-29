@@ -1,0 +1,138 @@
+# Gofa 诊断与故障排查手册
+
+[根 README](../README.md) · [入门教程](Tutorial.md) · [语言参考](Language-Reference.md) · [架构说明](Architecture.md)
+
+Gofa 尽量在生成 Go 之前报告源码位置，并对可恢复阶段收集多个诊断。语法错误、部分生成阶段仍可能只报告第一个错误；CLI 与 LSP 共享同一份诊断位置和错误码。
+
+## 诊断格式与位置
+
+CLI 输出：
+
+```text
+main.gofa:12:13: E0201: unhandled error from load; use try, try ... catch or discard
+      let tasks = load(path)
+                  ^^^^
+  提示：在调用前添加 try（当前函数需声明 throws），或使用 discard 明确忽略结果与错误。
+```
+
+- `文件:行:列: 错误码: 信息` 使用用户 `.gofa` 源位置；生成 Go 后的 `go/parser`/`go/types` 错误会经 `//line` 映射回 Gofa 源。
+- 下划线/诊断范围覆盖出错 token；LSP 使用 UTF-16 坐标和文档版本。
+- 可恢复阶段（声明、类型检查、控制流）可一次返回多个诊断；具体错误码是粗分类，请以定位与消息为准。
+
+| 错误码 | 典型含义 | 示例/处理 |
+|---|---|---|
+| `E0100` | 其他语法/语义分类 | 查看消息与行列；先修复语法结构 |
+| `E0102` | 未知名称/导入/变体 | 检查拼写、导入别名、作用域；`unknown value`、`unknown variant` |
+| `E0103` | 类型不匹配、控制流或调用规则错误 | `cannot use string as int`、`missing return`、`unreachable statement`、`try requires throws`、非穷尽以外的规则 |
+| `E0104` | 重复声明 | 同名函数/类型/字段/参数 |
+| `E0201` | 调用 `throws` 函数但未处理错误 | 使用 `try`、`try ... catch`、`discard`（或修正签名） |
+| `E0301` | 模块、Go 工作区/vendor/外部导入无法解析 | 检查 `go.mod`/`go.work`/`replace`/vendor，运行 `gofa tidy`/`gofa vendor` |
+| `E0401` | `match` 未穷尽 | 补上缺失枚举变体/枚举模式，或显式 `_` |
+
+## 常见诊断与修复
+
+### E0201：未处理的错误
+
+```gofa
+fn risky() throws {}
+
+fn main() throws {
+    risky()
+}
+```
+
+诊断指向 `risky` 并提示三种修复：
+
+- 当前函数允许失败时添加 `try risky()`，或使用 LSP 快速修复「添加 try 传播错误」。
+- 当前函数不允许失败时使用 `try risky() catch err { ... }` 就地恢复。
+- 确实需要忽略时写 `discard risky()`，或使用快速修复「使用 discard 显式忽略结果与错误」。
+
+### E0301：无法解析导入/模块
+
+- 本地 Gofa 包：确认目录存在且声明了 `package`，`import gofa "相对路径"` 相对当前模块根。
+- 跨模块 Gofa 包：确认 `go.mod` 中有 require 或 `replace`，或 `go.work` 的 `use` 包含该模块；需要离线分发时运行 `gofa vendor` 并保留 `vendor/__gofa_src` 与 `vendor/gofa-modules.json`。
+- 仅被 `.gofa` 使用的 Go 依赖可能被原生 `go mod tidy` 删除，请改用 `gofa tidy`/`gofa vendor`。
+
+### E0103：类型与控制流
+
+- `cannot use X as Y`：检查变量声明、函数/方法签名和泛型实参；显式数值转换使用 `int(x)`、`f64(x)` 等。
+- `missing return`：所有控制流分支都需返回值；`throws` 函数也需显式返回或结尾不产生值。
+- `try requires throws`：让当前函数声明 `throws`，或在 `try` 后添加 `catch`。
+- `unreachable statement`：删除 `return`/`throw`/`break` 后不可达的语句。
+- 多方法 Go 接口需要显式结构体方法；单方法接口可由函数/Lambda 适配。
+
+### E0401：非穷尽匹配
+
+```gofa
+enum Color { Red Green Blue }
+
+fn name(color: Color) -> string => match color {
+    Color.Red => "red",
+    Color.Green => "green",
+}
+```
+
+诊断给出 `missing Color.Blue`；补全分支或显式 `_ => ...`。新增枚举变体会让所有未更新的 `match` 自动报出遗漏。
+
+## 编辑器诊断与快速修复
+
+- LSP `textDocument/publishDiagnostics` 携带文档 `version`；客户端忽略版本不匹配的过期结果。诊断范围覆盖完整 token（UTF-16），而不是单个字符。
+- `textDocument/codeAction` 为 `E0201` 提供 `quickfix`：插入 `try ` 或 `discard `。快速修复只返回当前诊断可安全推导的文本编辑；无法确认的修复不会猜测性返回。
+- VS Code 扩展已注册快速修复与诊断版本校验；桥接测试覆盖编辑后诊断清除与快速修复应用。
+- 工作区文件变化通过 `workspace/didChangeWatchedFiles` 刷新检查并清空索引缓存；词法符号索引按文件内容缓存，只重新扫描修改过的文档或磁盘文件。
+
+## 取消、恢复与未保存内容
+
+LSP 在单个串行工作队列中处理请求，读取线程可对进行中的请求发送 `$/cancelRequest`。慢 Go 查询通过上下文取消，客户端收到 `-32800`（request cancelled）；取消请求后队列中的后续编辑仍会被处理：
+
+- 编辑器 overlay（未保存文本）保留在服务端文档表中，取消/恢复后的 hover、补全、诊断继续读取 overlay，不以磁盘旧内容为准。
+- 过期版本的 `didChange` 被忽略；诊断发布前检查当前文档版本与取消状态，旧结果不会覆盖新结果。
+- 协议测试覆盖：取消进行中的 Go 元数据查询 → 立即修改未保存文档 → 收到新版本诊断 → 悬浮读取仅存在于 overlay 的绑定 → 过期版本编辑不发布诊断。
+
+## 运行时故障定位
+
+Gofa 为构建/测试生成带 `//line` 的 Go 源码，因此运行时 panic 堆栈直接指向 `.gofa` 源文件和行号，例如：
+
+```text
+panic: runtime error: index out of range [5] with length 3
+
+goroutine 1 [running]:
+main.boom(...)
+	/path/to/project/main.gofa:3
+main.main()
+	/path/to/project/main.gofa:6 +0x20
+```
+
+对应源码：
+
+```gofa
+fn boom(index: int) -> int {
+    let values: List<int> = [1, 2, 3]
+    return values[index]      // 第 3 行
+}
+fn main() {
+    println(boom(5))          // 第 6 行
+}
+```
+
+定位与复现步骤：
+
+1. `gofa run .` 或 `gofa test .` 复现失败，读取堆栈中的 `.gofa:行号`。
+2. 需要查看编译器实际生成的 Go 时运行 `gofa emit --lines [包/文件]`；输出中的 `//line <路径>:<行>:<列>` 标出后续 Go 语句对应位置，可与「生成 Go」逐行对照。
+3. `gofa emit` 默认仍输出不含 `//line`、无本地路径的可移植 Go 供阅读；只有 `--lines` 和实际构建使用带映射版本。
+4. 带映射的二进制与 `gofa build` 磁盘缓存绑定生成内容（含源码路径），修改源码或路径后会重新构建。
+5. 保存最小 Gofa 源码与完整堆栈后，可用 `gofa check`、`gofa emit --lines` 与生成 Go 的等价程序固定回归。
+
+当前没有 DAP 调试适配器；完整断点、单步与变量查看的投入由项目负责人按 [M20 工程记录](Engineering-M20.md) 中的选项与实测决定。
+
+## 数据安全与失败恢复
+
+- `gofa tidy`/`gofa vendor` 在修改清单前展示差异，`--dry-run` 不改盘；失败时恢复清单与旧 vendor 树，若备份恢复失败会在错误中保留备份路径。
+- 修改清单/编译器不会覆盖项目外文件；生成本地构建模块使用私有临时目录并在结束后清理。
+- 需要回退依赖时保留原 `go.mod`/`go.sum`/vendor 备份或版本控制记录。
+
+## 相关记录
+
+- [M13 共享语义信息](Engineering-M13.md)：名称解析、绑定与重命名拒绝策略。
+- [M19 项目、依赖与可安装工具链](Engineering-M19.md)：模块/工作区/vendor 故障排查与本地安装包。
+- [M20 诊断、编辑器、调试与学习路径](Engineering-M20.md)：诊断范围、快速修复、取消恢复、运行时映射与文档验收。

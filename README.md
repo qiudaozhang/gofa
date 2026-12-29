@@ -4,7 +4,7 @@
 
 Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清晰 Go 互操作**的实验性静态语言。Gofa 源码经过独立解析、语义检查、lowering/IR 与 Go 后端渲染后生成可读的 Go 代码，由 Go 工具链构建、测试和运行。
 
-当前实现覆盖 M1 至 M19：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、统一组件版本对应（当前 `0.0.0-dev` 开发占位，不预设发布号）与 CI 矩阵和带校验值的本地安装包。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
+当前实现覆盖 M1 至 M20：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、统一组件版本对应（当前 `0.0.0-dev` 开发占位，不预设发布号）与 CI 矩阵和带校验值的本地安装包；M20 增加完整 token 诊断范围与 `E0201` 快速修复、增量符号索引、请求取消/恢复与过期诊断保护、运行时堆栈到 `.gofa` 源码与 `gofa emit --lines` 生成 Go 的定位，以及教程/语言参考/迁移对照/诊断手册和 CI 执行的可运行文档示例。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
 
 开发计划见 [Gofa 发展路线图](docs/Roadmap.md)。其中列出 M11 之后的开发顺序、待选设计和 1.0 验收条件。
 
@@ -48,7 +48,8 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 - CLI 提供 `check`、`fmt`、`emit`、`build`、`run`、`test`、`lsp`、`init`、`version`、`tidy`、`vendor`、`cache`。
 - 编译器、内嵌标准库、LSP 与 VS Code 扩展的统一版本对应由 `internal/version` 提供，当前使用 `0.0.0-dev` 开发占位号；版本号长期停留在 `0.0.x`，只有经真实使用验证且负责人有把握时才提升第二位（次版本号）；`gofa version --json` 输出对应关系，`scripts/local_toolchain.py` 生成本地安装包并验证安装、升级、回退和卸载。详见[版本对应与本地安装](docs/Versioning.md)。
 - 生成后仍执行 `go/types` 最终校验，主要示例保留 golden Go 快照。
-- LSP 支持增量包缓存（包含失败诊断）、类型感知补全、hover 推导类型、诊断、符号导航、重命名与格式化。
+- LSP 支持增量包缓存（包含失败诊断）、按文件内容增量符号索引、类型感知补全、hover 推导类型、完整 token 范围的诊断、`E0201` 快速修复、取消恢复与过期诊断保护、符号导航、重命名与格式化。
+- 运行时堆栈通过生成 Go 的 `//line` 映射定位到 Gofa 源码；`gofa emit --lines` 输出带源映射的生成 Go，默认 `emit` 仍保持无本地路径的可移植输出。
 - `build`/`run` 使用磁盘二进制缓存，LSP 复用包级编译结果与 Go 导出信息。
 - 仓库自带 HTTP API、SQLite 工单服务、表达式/并发示例、竞态测试和 VS Code 扩展 bridge 测试。
 
@@ -57,7 +58,7 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 Gofa 目前是**实验性语言和编译器项目**，以下场景不适合把 Gofa 作为唯一方案：
 
 - **要求长期稳定语法/工具链承诺的生产核心系统**：语言仍在演进，版本间可能存在语法或边界能力调整，尚不具备成熟语言生态的稳定性承诺。
-- **需要完整 Go 调试体验的项目**：目前没有 DAP/调试适配器；需要断点、变量查看或单步调试时，应调试生成的 Go 代码或等待后续能力。
+- **需要完整 Go 调试体验的项目**：目前没有 DAP/调试适配器；运行时 panic 堆栈会定位到 `.gofa` 源文件与行号，并可用 `gofa emit --lines` 查看对应的生成 Go，但断点、变量查看或单步调试仍需调试生成的 Go 或等待负责人决定是否投入完整 DAP。
 - **依赖完整 Go 泛型与回调边界的项目**：复杂 Go 联合/交叉约束仍主要交由 `go/types` 校验；多方法 Go 接口不能由单个函数/Lambda 适配；可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导仍有边界。
 - **把 Gofa 当成纯 Go 模块直接交给 Go 工具链管理**：Go 工具链不识别 `.gofa` 导入，直接运行 `go mod tidy` 或 `go mod vendor` 可能看不到仅在 Gofa 源码中使用的依赖；请使用 `gofa tidy`/`gofa vendor`（后者当前仅支持独立模块，工作区沿用 `go.work`/`go work vendor`）。任意 CGO 交叉编译环境也未全面验证。
 - **要求所有 Gofa 公共类型都成为通用 Go 公共 API 的库作者**：本地类型和可选类型主要用于 Gofa 与 Go 泛型互操作；可选标量在 Go 边界表示为不透明具名包装 `__gofaOption[T]`，不承诺任意第三方 Go 库理解其业务含义。
@@ -195,7 +196,7 @@ go build -o bin/gofa ./cmd/gofa
 |---|---|
 | `gofa check [--tests] <路径...>` | 解析并检查源码/包，不执行程序。目录模式下 `--tests` 先检查生产代码，再加入 `_test.gofa` |
 | `gofa fmt [--check] <路径...>` | 逐文件原子替换并保留权限。`--check` 只检查差异，支持 `-` 标准输入 |
-| `gofa emit <路径>` | 输出单个包的格式化 Go 源码 |
+| `gofa emit [--lines] <路径>` | 输出单个包的格式化 Go 源码；`--lines` 附带 `//line` 源映射用于运行时排查 |
 | `gofa build [--no-cache] [-o 输出] <路径>` | 生成 Go 模块并构建二进制；默认拒绝覆盖已有输出 |
 | `gofa run [--no-cache] <路径>` | 构建并运行，保留调用者工作目录 |
 | `gofa test [--race] <路径...>` | 编译并运行 `_test.gofa` 中的 `test`/`assert`，在原始源码目录执行 |
@@ -277,6 +278,10 @@ cd examples/issueboard
 
 - [文档中心](docs/README.md)：文档结构、阅读顺序与维护约定
 - [架构说明](docs/Architecture.md)：编译器分层、包模型、IR、缓存、LSP 与扩展点
+- [入门教程](docs/Tutorial.md)：安装、第一个程序、错误/可选值、结构体/枚举、标准库、项目与测试
+- [语言参考](docs/Language-Reference.md)：当前已实现语法、类型、控制流、互操作与工具速查
+- [Go 迁移对照](docs/Go-Migration.md)：Go 与 Gofa 写法对照、互操作与迁移步骤
+- [诊断与故障排查手册](docs/Diagnostics.md)：错误码、快速修复、取消恢复、运行时堆栈与生成 Go 定位
 - [语言设计草案](docs/Gofa-Design-v0.1.md)：目标语言规范、语法示例与设计取舍
 - 工程里程碑记录：
   - [M5 工程化验收](docs/Engineering-M5.md)
@@ -294,13 +299,14 @@ cd examples/issueboard
   - [M17 标准库最小闭环](docs/Engineering-M17.md)
   - [M18 日常应用与 Go 互操作](docs/Engineering-M18.md)
   - [M19 项目、依赖与可安装工具链](docs/Engineering-M19.md)
+  - [M20 诊断、编辑器、调试与学习路径](docs/Engineering-M20.md)
   - [标准库预览](docs/Standard-Library.md)
   - [版本对应与本地安装包](docs/Versioning.md)
 - [VS Code 扩展](editors/vscode/README.md)
 
 ## 实现状态与当前边界
 
-已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、失败诊断缓存、构建二进制缓存、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`）。
+已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、按文件增量符号索引、失败诊断缓存、构建二进制缓存、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展与快速修复、诊断范围/取消恢复、运行时堆栈 Gofa 源定位与 `emit --lines`、可运行文档示例、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`）。
 
 仍未完成或需要谨慎使用：
 
@@ -308,7 +314,7 @@ cd examples/issueboard
 
 - 复杂 Go 泛型联合/交叉约束的本地化诊断；
 - 多方法 Go 接口由单个函数/Lambda 自动适配、可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导；
-- 函数级增量分析、`gofa test` 结果缓存、DAP 调试适配器；
+- 函数级增量分析、`gofa test` 结果缓存、完整 DAP 调试适配器（M20 最低交付的运行时堆栈映射与生成 Go 定位已完成，完整 DAP 投入待负责人按 [M20 记录](docs/Engineering-M20.md) 决定）；
 - `gofa vendor` 的工作区级支持（当前独立模块可用，工作区继续使用 `go.work`/`go work vendor`）；任意 CGO 交叉编译环境，以及 workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 布局；单文件编译命令只处理标准库/Go 导入，含 `import gofa` 的项目请使用目录包命令；
 - 标准库按包锁定版本或独立升级、嵌套标准包、标准库声明的源码定义跳转与重命名；`std/json` 使用递归 `Value` 树，不提供结构体反射/标签映射；`std/context` 的可取消文件/流 I/O 在块边界检查取消，不强制中断阻塞的系统调用；跨包可选值尚未覆盖公开接口方法签名或枚举载荷；标准库流接口当前以文件路径和标准流为主，尚未公开通用 Go `io.Reader`/`io.Writer` 适配；
 - 语言设计草案中尚未落地的新语法提案；
@@ -337,4 +343,4 @@ GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 pu
 
 2026-12-29 的[两轮健壮性审核](docs/Engineering-M19.md#两轮健壮性审核与跨平台验证)覆盖了失败恢复、跨包可选值、文件复制和工作区重命名等问题。修复提交 `40fe6ce` 的 [6 项 CI 任务全部通过](https://github.com/qiudaozhang/gofa/actions/runs/52422760571)。
 
-新增语言或编译器行为时，应同时补充运行时/诊断测试、必要的 golden 快照、对应工程记录文档，并保持全量回归通过。
+新增语言或编译器行为时，应同时补充运行时/诊断测试、必要的 golden 快照、对应工程记录文档，并保持全量回归通过。文档中标记为 `gofa runnable` 的完整示例由 `internal/compiler/docs_test.go` 在常规 `go test ./...` 中自动编译运行，输出与紧随的 `text runnable-output` 块比对。

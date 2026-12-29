@@ -1,0 +1,84 @@
+# M20 诊断、编辑器、调试与学习路径
+
+[路线图](Roadmap.md) · [架构](Architecture.md) · [上一阶段](Engineering-M19.md) · [诊断手册](Diagnostics.md) · [入门教程](Tutorial.md)
+
+## 20.1 诊断位置与修复建议
+
+- **完整 token 范围**　[`internal/compiler/diagnostics.go`](../internal/compiler/diagnostics.go) 新增 `Extent`：从诊断起始列扫描标识符、数字、带引号字符串或单个运算符，CLI 下划线覆盖整个 token，LSP 诊断范围使用 UTF-16 长度并覆盖完整 token（多字节字符和插值文本保持正确）。`Explain` 对 `E0201` 追加 `try`/`discard` 提示。
+- **LSP 快速修复**　[`internal/lsp/server.go`](../internal/lsp/server.go) 声明 `codeActionProvider` 并实现 `textDocument/codeAction`：对 `E0201` 返回 `quickfix`，在诊断起点插入 `try ` 或 `discard `，附带原诊断信息与精确 `WorkspaceEdit`；未知或不安全推导的修复不返回。VS Code 扩展注册 `CodeActionProvider` 并转换为 `WorkspaceEdit`；桥接测试验证应用快速修复。
+- **诊断文档**　新增[诊断与故障排查手册](Diagnostics.md)，列出 `E0100`/`E0102`/`E0103`/`E0104`/`E0201`/`E0301`/`E0401` 的典型原因、修复示例，以及运行时堆栈和生成 Go 的定位流程。
+- **增量符号索引**　[`internal/lsp/symbols.go`](../internal/lsp/symbols.go) 的 `scanCached` 以路径、模块根和内容 SHA-256 缓存词法扫描结果；未修改文件（含未保存 overlay）在后续请求中复用，只重新扫描被修改的文档或磁盘文件。`workspace/didChangeWatchedFiles` 清空缓存。测试 `TestIndexRescansOnlyChangedFile` 断言首次扫描 3 个文件、未改动请求 0 次重扫、修改 overlay 与磁盘文件各只重扫 1 个文件。
+
+## 20.2 取消、恢复与五步协议测试
+
+- **取消与过期诊断保护**　`diagnose` 在检查循环和发布前检查上下文取消；发布前确认文档版本未变化，过期 `didChange`（版本号不大于当前版本）被忽略，避免取消后的旧结果覆盖新诊断。
+- **协议测试工具**　新增 [`internal/lsp/session_test.go`](../internal/lsp/session_test.go)，通过真实 `Serve` 管道驱动 JSON-RPC 帧、通知、请求与 `$/cancelRequest`，并按顺序记录 `publishDiagnostics`。
+- **中断与恢复**　`TestInterruptedRequestKeepsOverlayAndNewerDiagnostics` 用假 `go` 命令阻塞一次未缓存的 Go 元数据查询（悬浮第二个未打开文件上的 `strings.TrimSpace`），在请求进行中发送 `$/cancelRequest` 并立即通过 `didChange` 修改未保存的 `main.gofa`：
+  1. 进行中的请求返回 `-32800`；
+  2. 新版本得到 `missingValue` 诊断，取消不影响后续编辑处理；
+  3. 修复后版本得到空诊断；悬浮仅存在于未保存 overlay 中的局部变量返回 `int`，证明 overlay 保留；
+  4. 较早版本的 `didChange` 不再发布诊断，且版本 4 之后没有更旧版本诊断被发布。
+- **五步录制协议测试**　`TestFiveStepProjectProtocol` 在真实协议上串起：新建两包与外部 Go 模块项目 → 跨包重命名（应用 `WorkspaceEdit` 到两个未保存文档）→ 修改外部依赖并发送 watched-files 通知得到 `E0103` → 在 overlay 引入第二个类型错误并收到 `E0103` → 修复依赖与 overlay、保存后 `go run` 得到期望输出 `9`。
+
+## 20.3 运行时堆栈与生成 Go 定位
+
+- **映射生成 Go**　[`internal/compiler/emit.go`](../internal/compiler/emit.go) 在保留既有干净可移植 `source` 的同时生成 `mapped`：保留类型检查阶段使用的 `//line` 指令，并把相对用户源路径规范为绝对路径（嵌入式标准库保持虚拟 `std/...` 路径）。指令必须位于第 1 列，因此 mapped 源码不经过会缩进注释的 `gofmt`；默认 `gofa emit` 和 golden 快照仍输出原本的干净 Go。
+- **构建/运行/测试使用映射**　`Project.WriteMapped` 写入 mapped Go 供 `gofa run`/`build`/`test` 编译；`Project.Write` 保持原行为。`gofa emit --lines` 输出带 `//line` 的同一版本源码；默认 `emit` 仍不含本地路径。
+- **验证**　`TestRuntimePanicMapsToGofaSource` 在生成 Go 中制造索引越界 panic，断言堆栈包含 `<temp>/main.gofa:3` 与 `:6`、不出现 `gofa.go`；`TestRuntimeStackLocatesGofaSourceAndEmitLines` 通过真实 CLI 验证 `gofa run`、`gofa build` 后从另一目录运行、二进制缓存复用以及 `emit --lines` 的源映射。`TestMappedSourceLineDirectives` 检查 clean 输出不泄露路径、mapped 输出包含 `//line`。
+- **边界**　`//line` 映射属于调试信息；二进制缓存键包含 mapped 模块内容，因此源码路径变化会使缓存失效。目前没有完整 DAP；panic/运行时错误可定位源码，普通 Go 调试器断点体验仍作用于生成 Go。
+
+## 20.4 学习文档与可运行文档示例
+
+新增：
+
+- [入门教程](Tutorial.md)：安装、第一个程序、变量/函数/类型、错误处理、可选值、结构体/枚举/模式匹配、集合与标准库、项目测试、编辑器与后续阅读。
+- [语言参考](Language-Reference.md)：当前实现的导入、声明、类型、表达式、控制流、错误/可选值、泛型/接口、集合方法、Go 互操作、命令工具及未实现清单。
+- [Go 迁移对照](Go-Migration.md)：Go/Gofa 语法与语义映射表、错误处理与可选值对照、结构体/枚举/匹配示例、Go 互操作与迁移步骤。
+- [诊断与故障排查手册](Diagnostics.md)：诊断格式、错误码表、常见错误修复、LSP 快速修复、取消/恢复行为、运行时堆栈与 `emit --lines` 使用、数据安全说明。
+- 标准库索引继续由[标准库预览](Standard-Library.md)承担，已从教程、语言参考和诊断文档交叉链接。
+
+`internal/compiler/docs_test.go` 的 `TestDocumentedRunnableExamples` 扫描 `docs/*.md` 中所有 ` ```gofa runnable ` 代码块，使用真实编译器与 Go 工具链编译运行，并与紧随的 ` ```text runnable-output ` 块逐字节比较；当前覆盖教程、语言参考和 Go 迁移对照共 10 个完整示例。文档维护约定已写入 [docs/README.md](README.md)。CI 的常规 `go test ./...`（含最低 Go 1.23 短测试、跨平台短测试与稳定版全量回归）都会执行该测试。
+
+## 20.5 完整 DAP 调试的投入选择（待负责人决定）
+
+M20 已交付最低调试路径：运行时 panic 堆栈定位 `.gofa` 源码，`gofa emit --lines` 找到对应生成 Go 并可复现问题。路线图要求由项目负责人在 1.0 前决定是否投入完整 DAP；以下为选择材料，尚未实施 B。
+
+| 方案 | 最小体验与当前结果 | 成本与风险 | 建议 |
+|---|---|---|---|
+| **A · 维持最低调试路径**（当前已实现） | `gofa run`/`test` 的 panic 堆栈直接显示 `.gofa:行号`；`emit --lines` 对照生成 Go；M20 测试与文档已验证。无断点/单步/变量查看，用户可在生成 Go 上使用 Go 调试器。 | 已支付：mapped 源与源映射、文档、测试。后续维护成本低；Go 生成变化只需保持 `//line`。 | **推荐 1.0 前先维持 A**，用 M21 真实工作负载收集是否因缺少断点/变量查看而无法定位问题的证据，再决定是否投入 B。 |
+| **B · 完整 DAP 适配器** | 目标：在 `.gofa` 源码设置断点、单步、变量查看、调用栈；需要把 Gofa 源位置映射到生成 Go 行（已有 `//line` 基础），并通过 `go build -gcflags=-N -l` 或 `dlv` 一类后端驱动。当前无实现、无实测延迟/兼容性数据。 | 需要新增 DAP 协议服务器、调试构建开关、源码-生成行双向映射、变量/表达式显示规则、VS Code 调试配置、跨平台后端依赖（可能引入 `dlv` 或 `go` 调试符号约束）以及大量集成测试；生成 lowering 的临时变量会暴露给用户。 | 若 M21 真实项目必须依赖断点调试才能完成任务，再以隔离原型测量启动延迟、断点命中与变量映射后再决定投入。 |
+
+**放弃/延期说明**：本阶段不自行引入 DAP 依赖或改变 VS Code 扩展的调试承诺，因为这是会影响扩展分发、平台支持与性能预算的产品选择，按路线图由负责人决定。**复审条件**：M21 工作负载中出现仅靠堆栈与生成 Go 无法定位的缺陷（例如需要观察循环中值变化或并发交错），或外部试用明确把断点调试列为阻塞项。
+
+## 验证
+
+在最终代码上执行：
+
+- `go build -o bin/gofa ./cmd/gofa`
+- `go vet ./...`
+- `go test -race -count=1 ./...`
+- `./bin/gofa check ./...`
+- `./bin/gofa check --tests ./...`
+- `./bin/gofa fmt --check ./...`
+- `examples/api`、`examples/issueboard`、`examples/orders` 的 `../../bin/gofa test -race ./...`
+- `node editors/vscode/bridge.test.js "$PWD/bin/gofa"`
+- `GOOS=windows GOARCH=amd64 go test -c`（`internal/compiler`、`internal/lsp`、`cmd/gofa`）与 `GOOS=windows GOARCH=amd64 go build -o /tmp/gofa.exe ./cmd/gofa`
+
+新增测试位于 [`internal/compiler/m20_test.go`](../internal/compiler/m20_test.go)、[`internal/compiler/docs_test.go`](../internal/compiler/docs_test.go)、[`internal/lsp/m20_test.go`](../internal/lsp/m20_test.go)、[`internal/lsp/session_test.go`](../internal/lsp/session_test.go) 与 [`cmd/gofa/m20_test.go`](../cmd/gofa/m20_test.go)。
+
+### 验证结果
+
+2026-12-29 在 macOS arm64、Go 1.27.1 上执行：
+
+| 命令 | 结果 |
+|---|---|
+| `go build -o bin/gofa ./cmd/gofa` | 通过 |
+| `go vet ./...` | 通过 |
+| `go test -count=1 ./...` | 通过（`cmd/gofa`、`internal/compiler`、`internal/lsp`、`internal/version`） |
+| `go test -race -count=1 ./...` | 通过（含取消/恢复协议测试、五步协议测试与 CLI 堆栈测试的竞态检测） |
+| `./bin/gofa check ./...`、`./bin/gofa check --tests ./...`、`./bin/gofa fmt --check ./...` | 通过 |
+| `examples/api`、`examples/orders`、`examples/issueboard` 的 `../../bin/gofa test -race ./...` | 全部通过 |
+| `node editors/vscode/bridge.test.js "$PWD/bin/gofa"` | 通过（新增快速修复应用断言） |
+| `GOOS=windows GOARCH=amd64 go test -c`（compiler/lsp/cmd）与 `go build ./cmd/gofa` | 交叉编译通过 |
+
+文档示例测试 `TestDocumentedRunnableExamples` 在本次 `go test` 中逐个编译并运行了 10 个 `gofa runnable` 示例，全部输出与 `text runnable-output` 一致。

@@ -64,6 +64,7 @@ function connect(exe, publish, output) {
 }
 
 const range = r => new vscode.Range(r.start.line,r.start.character,r.end.line,r.end.character);
+const wireRange = r => ({start:{line:r.start.line,character:r.start.character},end:{line:r.end.line,character:r.end.character}});
 const location = l => new vscode.Location(vscode.Uri.parse(l.uri),range(l.range));
 const document = d => ({uri:d.uri.toString(), version:d.version});
 const selector = {language:'gofa',scheme:'file'};
@@ -206,6 +207,19 @@ async function start(context) {
             const version=d.version;
             const changes=await call('formatting',d);
             return version===d.version?changes.map(e=>vscode.TextEdit.replace(range(e.range),e.newText)):[];
+        }}),
+        l.registerCodeActionProvider(selector,{async provideCodeActions(d,r,context,token){
+            const diagnostics=(context.diagnostics||[]).filter(item=>item.source==='gofa').map(item=>({code:item.code,message:item.message,range:wireRange(item.range)}));
+            const actions=await call('codeAction',d,r.start,{range:wireRange(r),context:{diagnostics}},token);
+            return (actions||[]).map(item=>{
+                const action=new vscode.CodeAction(item.title,vscode.CodeActionKind.QuickFix);
+                if (item.edit?.changes) {
+                    action.edit=new vscode.WorkspaceEdit();
+                    for (const [u,edits] of Object.entries(item.edit.changes))
+                        for (const e of edits) action.edit.replace(vscode.Uri.parse(u),range(e.range),e.newText);
+                }
+                return action;
+            });
         }})
     );
 }

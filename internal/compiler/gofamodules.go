@@ -422,7 +422,7 @@ func (p *Project) loadExternalGofa(target gofaTarget) (string, error) {
 			return "", entry.err
 		}
 		if entry.pkg != nil {
-			p.Files[path.Join(genRel, "gofa.go")] = entry.pkg.source
+			p.setGenerated(path.Join(genRel, "gofa.go"), entry.pkg)
 			p.imp.register(entry.pkg)
 			p.addStdlibFiles()
 			return genImportPath, nil
@@ -435,7 +435,7 @@ func (p *Project) loadExternalGofa(target gofaTarget) (string, error) {
 		}
 		return "", err
 	}
-	p.Files[path.Join(genRel, "gofa.go")] = compiled.source
+	p.setGenerated(path.Join(genRel, "gofa.go"), compiled)
 	p.imp.register(compiled)
 	p.imp.remember(key, &cacheEntry{pkg: compiled})
 	p.addStdlibFiles()

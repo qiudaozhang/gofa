@@ -41,7 +41,16 @@ type params struct {
 	Position       position
 	ContentChanges []struct{ Text string }
 	NewName, Query string
-	Context        struct{ IncludeDeclaration bool }
+	Range          span
+	Context        struct {
+		IncludeDeclaration bool
+		Diagnostics        []diagnosticInfo
+	}
+}
+type diagnosticInfo struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Range   span   `json:"range"`
 }
 type request struct {
 	ID     json.RawMessage
@@ -54,6 +63,14 @@ type server struct {
 	docs     map[string]document
 	checker  compiler.Checker
 	shutdown bool
+	// Incremental lexical index: unchanged files reuse their scan result.
+	indexCache map[string]indexedSource
+	indexScans int
+}
+type indexedSource struct {
+	root string
+	hash string
+	src  *source
 }
 
 const maxHeaderBytes = 16 << 10
@@ -261,6 +278,9 @@ func (s *server) publish(doc document, issues []object) {
 	s.send(object{"method": "textDocument/publishDiagnostics", "params": object{"uri": doc.URI, "version": doc.Version, "diagnostics": issues}})
 }
 func (s *server) diagnose() {
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return
+	}
 	overlay := map[string][]byte{}
 	for file, d := range s.docs {
 		overlay[file] = []byte(d.Text)
@@ -268,6 +288,9 @@ func (s *server) diagnose() {
 	reports := map[string][]object{}
 	seen := map[string]bool{}
 	for file := range s.docs {
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return
+		}
 		err := s.checker.Check(file, overlay)
 		if err == nil {
 			continue
@@ -289,11 +312,26 @@ func (s *server) diagnose() {
 			lines := strings.Split(s.docs[target].Text, "\n")
 			l := min(len(lines)-1, max(0, p.Line-1))
 			chars := []rune(lines[l])
-			col := units(string(chars[:min(len(chars), max(0, p.Column-1))]))
-			reports[target] = append(reports[target], object{"source": "gofa", "code": p.Code, "severity": 1, "message": p.Message, "range": span{position{l, col}, position{l, col + 1}}})
+			lineText := ""
+			if l >= 0 && l < len(lines) {
+				lineText = lines[l]
+			}
+			colRunes := min(len(chars), max(0, p.Column-1))
+			col := units(string(chars[:colRunes]))
+			width := compiler.Extent(lineText, p.Column)
+			endRune := min(len(chars), colRunes+width)
+			end := col + units(string(chars[colRunes:endRune]))
+			if end <= col {
+				end = col + 1
+			}
+			reports[target] = append(reports[target], object{"source": "gofa", "code": p.Code, "severity": 1, "message": p.Message, "range": span{position{l, col}, position{l, end}}})
 		}
 	}
 	for file, d := range s.docs {
+		// Drop results computed for a document that changed while checking.
+		if current, ok := s.docs[file]; !ok || current.Version != d.Version {
+			continue
+		}
 		issues := reports[file]
 		if issues == nil {
 			issues = []object{}
@@ -311,6 +349,7 @@ func (s *server) handle(method string, p params) (any, error) {
 			"textDocumentSync": object{"openClose": true, "change": 1, "save": true},
 			"positionEncoding": "utf-16", "documentFormattingProvider": true,
 			"completionProvider": object{"triggerCharacters": []string{"."}},
+			"codeActionProvider": true,
 			"definitionProvider": true, "hoverProvider": true, "referencesProvider": true,
 			"renameProvider": object{"prepareProvider": true}, "documentSymbolProvider": true, "workspaceSymbolProvider": true,
 		}}, nil
@@ -327,6 +366,7 @@ func (s *server) handle(method string, p params) (any, error) {
 		return compiler.GoWatchRoots(s.ctx, files), nil
 	case "workspace/didChangeWatchedFiles":
 		s.checker.Reset()
+		s.indexCache = nil
 		s.diagnose()
 		return nil, nil
 	}
@@ -372,6 +412,33 @@ func (s *server) handle(method string, p params) (any, error) {
 			return nil, err
 		}
 		return []object{{"range": span{position{}, at(doc.Text, len(doc.Text))}, "newText": string(b)}}, nil
+	case "textDocument/codeAction":
+		return s.codeActions(file, p), nil
 	}
 	return s.symbolRequest(method, file, p)
+}
+
+// codeActions offers safe quick fixes for diagnostics supplied by the client.
+// Unknown codes or fixes that need more source context are intentionally not
+// offered rather than returning speculative edits.
+func (s *server) codeActions(file string, p params) []object {
+	actions := []object{}
+	for _, d := range p.Context.Diagnostics {
+		if d.Code != "E0201" || !strings.Contains(d.Message, "unhandled error") {
+			continue
+		}
+		for _, fix := range []struct{ title, text string }{
+			{"添加 try 传播错误", "try "},
+			{"使用 discard 显式忽略结果与错误", "discard "},
+		} {
+			actions = append(actions, object{
+				"title": fix.title, "kind": "quickfix",
+				"diagnostics": []object{{"source": "gofa", "code": d.Code, "message": d.Message, "range": d.Range}},
+				"edit": object{"changes": object{uriOf(file): []object{
+					{"range": span{d.Range.Start, d.Range.Start}, "newText": fix.text},
+				}}},
+			})
+		}
+	}
+	return actions
 }

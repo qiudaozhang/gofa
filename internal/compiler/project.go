@@ -61,6 +61,21 @@ func (r *resolver) exported(path string) *compiledPackage { return r.compiled[pa
 
 // addStdlibFiles copies every compiled standard package (including transitive
 // imports between standard packages) into the generated project.
+func (p *Project) setGenerated(file string, compiled *compiledPackage) {
+	if p.Files == nil {
+		p.Files = map[string][]byte{}
+	}
+	if p.MappedFiles == nil {
+		p.MappedFiles = map[string][]byte{}
+	}
+	p.Files[file] = compiled.source
+	mapped := compiled.mapped
+	if len(mapped) == 0 {
+		mapped = compiled.source
+	}
+	p.MappedFiles[file] = mapped
+}
+
 func (p *Project) addStdlibFiles() {
 	prefix := p.path(stdlibDir) + "/"
 	for importPath, compiled := range p.imp.compiled {
@@ -68,7 +83,7 @@ func (p *Project) addStdlibFiles() {
 			continue
 		}
 		rel := strings.TrimPrefix(importPath, p.Module+"/")
-		p.Files[rel+"/gofa.go"] = compiled.source
+		p.setGenerated(rel+"/gofa.go", compiled)
 	}
 }
 
@@ -76,6 +91,7 @@ type Project struct {
 	Overlay              map[string][]byte
 	Root, Module, Target string
 	Files                map[string][]byte
+	MappedFiles          map[string][]byte
 	main                 map[string]bool
 	visiting             map[string]bool
 	visitingPkgs         map[string]bool
@@ -140,7 +156,7 @@ func NewProjectContext(ctx context.Context, dir string, tests bool) (*Project, e
 		return nil, err
 	}
 	imp.stdlibBase = module
-	return &Project{Root: root, Module: module, Target: target, tests: tests, Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{}, visitingPkgs: map[string]bool{}, fingerprints: map[string]string{}, imp: imp}, nil
+	return &Project{Root: root, Module: module, Target: target, tests: tests, Files: map[string][]byte{}, MappedFiles: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{}, visitingPkgs: map[string]bool{}, fingerprints: map[string]string{}, imp: imp}, nil
 }
 func (p *Project) path(rel string) string {
 	if rel == "." {
@@ -191,7 +207,7 @@ func (p *Project) Load(rel string) error {
 				r.compiled = map[string]*compiledPackage{}
 				p.production = &Project{
 					Root: p.Root, Module: p.Module, Target: p.Target, Overlay: p.Overlay,
-					Files: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{},
+					Files: map[string][]byte{}, MappedFiles: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{},
 					visitingPkgs: map[string]bool{}, fingerprints: map[string]string{}, imp: &r, cacheSeed: p.cacheSeed,
 				}
 			}
@@ -331,9 +347,10 @@ func (p *Project) Load(rel string) error {
 				return entry.err
 			}
 			if entry.pkg != nil {
-				p.Files[path.Join(rel, "gofa.go")] = entry.pkg.source
+				p.setGenerated(path.Join(rel, "gofa.go"), entry.pkg)
 				if len(entry.testSource) > 0 {
 					p.Files[path.Join(rel, "gofa_test.go")] = entry.testSource
+					p.MappedFiles[path.Join(rel, "gofa_test.go")] = entry.testSource
 				}
 				p.imp.register(entry.pkg)
 				p.main[rel] = entry.main
@@ -352,7 +369,7 @@ func (p *Project) Load(rel string) error {
 	if probe != nil {
 		return nil
 	}
-	p.Files[path.Join(rel, "gofa.go")] = compiled.source
+	p.setGenerated(path.Join(rel, "gofa.go"), compiled)
 	p.imp.register(compiled)
 	p.main[rel] = all.hasMain()
 	var tests strings.Builder
@@ -366,6 +383,7 @@ func (p *Project) Load(rel string) error {
 	if tests.Len() > 0 {
 		testSource = []byte("package " + all.name + "\nimport \"testing\"\nimport \"os\"\nfunc TestGofa(t *testing.T){\nif err:=os.Chdir(" + strconv.Quote(dir) + ");err!=nil{t.Fatal(err)}\n" + tests.String() + "}\n")
 		p.Files[path.Join(rel, "gofa_test.go")] = testSource
+		p.MappedFiles[path.Join(rel, "gofa_test.go")] = testSource
 	}
 	p.imp.remember(key, &cacheEntry{pkg: compiled, main: all.hasMain(), testSource: testSource})
 	p.addStdlibFiles()
@@ -393,7 +411,13 @@ func (p *Project) sourceNames(dir string) ([]string, error) {
 	return names, nil
 }
 
-func (p *Project) Write(dir string) error {
+func (p *Project) Write(dir string) error { return p.write(dir, false) }
+
+// WriteMapped writes generated Go with //line directives so runtime stacks
+// and Go tool diagnostics refer back to Gofa source locations.
+func (p *Project) WriteMapped(dir string) error { return p.write(dir, true) }
+
+func (p *Project) write(dir string, mapped bool) error {
 	// Only populate a fresh private directory. Create all generated files
 	// before linking dependencies so writes can never follow those links.
 	info, err := os.Lstat(dir)
@@ -411,6 +435,11 @@ func (p *Project) Write(dir string) error {
 		return fmt.Errorf("generated module directory must be empty: %s", dir)
 	}
 	for file, data := range p.Files {
+		if mapped && strings.HasSuffix(file, ".go") {
+			if mappedData, ok := p.MappedFiles[file]; ok {
+				data = mappedData
+			}
+		}
 		clean := path.Clean(file)
 		if file == "" || clean != file || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") ||
 			strings.HasPrefix(clean, "/") || strings.ContainsAny(file, "\\:\x00") || path.Ext(file) != ".go" {
