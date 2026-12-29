@@ -501,4 +501,16 @@ func TestQuickFixInValueContext(t *testing.T) {
 	if len(fixes) != 1 || !strings.Contains(fixes[0]["title"].(string), "try") {
 		t.Fatalf("unexpected value fixes: %v", fixes)
 	}
+	edit := fixes[0]["edit"].(object)["changes"].(object)[uriOf(file)].([]object)[0]
+	r := edit["range"].(span)
+	fixed := code[:offsetAt(code, r.Start)] + edit["newText"].(string) + code[offsetAt(code, r.End):]
+	if fixed != strings.Replace(code, "let n = risky()", "let n = try risky()", 1) {
+		t.Fatalf("unexpected edit: %q", fixed)
+	}
+	out.Reset()
+	s.docs[file] = document{URI: uriOf(file), Text: fixed, Version: 2}
+	s.diagnose()
+	if result := readPublished(t, bufio.NewReader(&out), out.String()); len(result.Diagnostics) != 0 || result.Version != 2 {
+		t.Fatalf("after value quick fix: %s", result.Raw)
+	}
 }

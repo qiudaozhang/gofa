@@ -10,10 +10,10 @@ import "runtime"
 // These are variables so release builds and local lifecycle tests can inject
 // distinct version identifiers with -ldflags -X without changing sources.
 var (
-	Compiler        = "0.0.1-beta"
-	StandardLibrary = "0.0.1-beta"
-	LSP             = "0.0.1-beta"
-	VSCodeExtension = "0.0.1-beta"
+	Compiler        = "0.0.2-beta"
+	StandardLibrary = "0.0.2-beta"
+	LSP             = "0.0.2-beta"
+	VSCodeExtension = "0.0.2-beta"
 )
 
 const (
