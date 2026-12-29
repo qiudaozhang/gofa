@@ -66,6 +66,7 @@ type server struct {
 	// Incremental lexical index: unchanged files reuse their scan result.
 	indexCache map[string]indexedSource
 	indexScans int
+	fixes      map[string]map[diagnosticInfo]compiler.ErrorFixes
 }
 type indexedSource struct {
 	root string
@@ -286,6 +287,7 @@ func (s *server) diagnose() {
 		overlay[file] = []byte(d.Text)
 	}
 	reports := map[string][]object{}
+	s.fixes = make(map[string]map[diagnosticInfo]compiler.ErrorFixes)
 	seen := map[string]bool{}
 	for file := range s.docs {
 		if s.ctx != nil && s.ctx.Err() != nil {
@@ -324,9 +326,17 @@ func (s *server) diagnose() {
 			if end <= col {
 				end = col + 1
 			}
-			diagnostic := object{"source": "gofa", "severity": 1, "message": p.Message, "range": span{position{l, col}, position{l, end}}}
+			loc := span{position{l, col}, position{l, end}}
+			diagnostic := object{"source": "gofa", "severity": 1, "message": p.Message, "range": loc}
 			if p.Code != "" {
 				diagnostic["code"] = p.Code
+			}
+			if target == p.File && p.Code == compiler.CodeUnhandledError {
+				if s.fixes[target] == nil {
+					s.fixes[target] = make(map[diagnosticInfo]compiler.ErrorFixes)
+				}
+				key := diagnosticInfo{Code: p.Code, Message: p.Message, Range: loc}
+				s.fixes[target][key] = p.ErrorFixes
 			}
 			reports[target] = append(reports[target], diagnostic)
 		}
@@ -422,19 +432,21 @@ func (s *server) handle(method string, p params) (any, error) {
 	return s.symbolRequest(method, file, p)
 }
 
-// codeActions offers safe quick fixes for diagnostics supplied by the client.
-// Unknown codes or fixes that need more source context are intentionally not
-// offered rather than returning speculative edits.
+// Only offer edits for diagnostics still present in the last checked snapshot.
 func (s *server) codeActions(file string, p params) []object {
 	actions := []object{}
 	for _, d := range p.Context.Diagnostics {
-		if d.Code != compiler.CodeUnhandledError || !strings.Contains(d.Message, "unhandled error") {
-			continue
-		}
-		for _, fix := range []struct{ title, text string }{
-			{"添加 try 传播错误", "try "},
-			{"使用 discard 显式忽略结果与错误", "discard "},
+		allowed := s.fixes[file][d]
+		for _, fix := range []struct {
+			title, text string
+			valid       bool
+		}{
+			{"添加 try 传播错误", "try ", allowed.CanTry},
+			{"使用 discard 显式忽略结果与错误", "discard ", allowed.CanDiscard},
 		} {
+			if !fix.valid {
+				continue
+			}
 			actions = append(actions, object{
 				"title": fix.title, "kind": "quickfix",
 				"diagnostics": []object{{"source": "gofa", "code": d.Code, "message": d.Message, "range": d.Range}},

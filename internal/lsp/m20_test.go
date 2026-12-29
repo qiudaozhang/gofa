@@ -117,6 +117,11 @@ func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 	if clear.Version != 2 || len(clear.Diagnostics) != 0 {
 		t.Fatalf("after quick fix: %s", clear.Raw)
 	}
+	stale := params{}
+	stale.Context.Diagnostics = []diagnosticInfo{diagnosticInfo(d)}
+	if got := s.codeActions(file, stale); len(got) != 0 {
+		t.Fatalf("offered obsolete fix: %v", got)
+	}
 	// Discard is offered as an alternative for a throwing call used as a
 	// statement, even when the enclosing function does not declare throws.
 	code2 := "fn risky() throws {}\nfn main() {\n    risky()\n}\n"
@@ -141,7 +146,10 @@ func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	actions = result.([]object)
-	second := actions[1]["edit"].(object)["changes"].(object)[uriOf(file2)].([]object)[0]
+	if len(actions) != 1 {
+		t.Fatalf("non-throwing caller should only offer discard: %v", actions)
+	}
+	second := actions[0]["edit"].(object)["changes"].(object)[uriOf(file2)].([]object)[0]
 	if second["newText"] != "discard " {
 		t.Fatalf("discard fix = %+v", second)
 	}
@@ -474,5 +482,23 @@ func TestFiveStepProjectProtocol(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil || string(out) != "9\n" {
 		t.Fatalf("final run: %v %q", err, out)
+	}
+}
+
+func TestQuickFixInValueContext(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "main.gofa")
+	code := "fn risky() -> int throws { return 1 }\nfn main() throws { let n = risky() println(n) }\n"
+	var out bytes.Buffer
+	s := server{out: &out, docs: map[string]document{file: {URI: uriOf(file), Text: code, Version: 1}}}
+	s.diagnose()
+	report := readPublished(t, bufio.NewReader(&out), out.String())
+	if len(report.Diagnostics) != 1 {
+		t.Fatal(string(report.Raw))
+	}
+	p := params{}
+	p.Context.Diagnostics = []diagnosticInfo{diagnosticInfo(report.Diagnostics[0])}
+	fixes := s.codeActions(file, p)
+	if len(fixes) != 1 || !strings.Contains(fixes[0]["title"].(string), "try") {
+		t.Fatalf("unexpected value fixes: %v", fixes)
 	}
 }

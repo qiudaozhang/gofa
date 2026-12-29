@@ -72,6 +72,9 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     const actions=await providers.registerCodeActionProvider.provideCodeActions(doc,{start:{line:2,character:0},end:{line:2,character:5}},{diagnostics});
     assert.ok(actions.length>=1 && actions[0].title.includes('try'));
     assert.equal(actions[0].edit.changes[0].text,'try ');
+    const pendingFix=providers.registerCodeActionProvider.provideCodeActions(doc,diagnostics[0].range,{diagnostics});
+    doc.version++;
+    assert.equal((await pendingFix).length,0);
     text='fn main() {\nprintln(7)\n}\n';
     doc.version++;change({document:doc});
     await complete();

@@ -12,9 +12,8 @@ type stringPart struct {
 	value   *expr
 }
 
-func advanceStringPosition(start scanner.Position, raw string) scanner.Position {
-	pos := start
-	pos.Column++ // opening quote
+func advancePosition(pos scanner.Position, raw string) scanner.Position {
+	pos.Offset += len(raw)
 	for _, r := range raw {
 		if r == '\n' {
 			pos.Line++
@@ -38,25 +37,7 @@ func decodeInterpolationExpr(raw string) (string, []int, error) {
 	}
 	for i := 0; i < len(raw); {
 		switch raw[i] {
-		case '"':
-			quote := raw[i]
-			appendByte(raw[i], i)
-			i++
-			for i < len(raw) {
-				if raw[i] == '\\' && quote != '`' && i+1 < len(raw) {
-					appendByte(raw[i], i)
-					appendByte(raw[i+1], i+1)
-					i += 2
-					continue
-				}
-				appendByte(raw[i], i)
-				if raw[i] == quote {
-					i++
-					break
-				}
-				i++
-			}
-		case '`', '\'':
+		case '"', '`', '\'':
 			quote := raw[i]
 			appendByte(raw[i], i)
 			i++
@@ -119,6 +100,8 @@ func (e *expr) stringParts() []stringPart {
 		}
 	}
 	chunkStart := 0
+	base := advancePosition(e.pos, e.atom[:1])
+	lastStart := 0
 	for i := 0; i < len(raw); {
 		if raw[i] == '\\' {
 			i += 2
@@ -127,36 +110,26 @@ func (e *expr) stringParts() []stringPart {
 		if raw[i] == '$' && i+1 < len(raw) && raw[i+1] == '{' {
 			appendLiteral(chunkStart, i)
 			exprStart := i + 2
-			exprEnd, err := scanInterpolationBrace(raw, i+1)
+			exprEnd, err := scanInterpolationBrace(raw, i+1, 0)
 			if err != nil {
 				fail(e.pos, "%s", err)
 			}
-			base := advanceStringPosition(e.pos, raw[:exprStart])
-			base.Offset = e.pos.Offset + 1 + exprStart
+			base = advancePosition(base, raw[lastStart:exprStart])
+			lastStart = exprStart
 			rawExpr := raw[exprStart:exprEnd]
 			decoded, offsets, err := decodeInterpolationExpr(rawExpr)
 			if err != nil {
 				fail(e.pos, "invalid interpolation: %s", err)
 			}
-			positionInExpr := func(rawOffset int) scanner.Position {
-				out := base
-				out.Offset = base.Offset + rawOffset
-				for _, r := range rawExpr[:rawOffset] {
-					if r == '\n' {
-						out.Line++
-						out.Column = 1
-					} else {
-						out.Column++
-					}
-				}
-				return out
-			}
+			mapped, previous := base, 0
 			mapPos := func(pos scanner.Position) scanner.Position {
-				rawOffset := pos.Offset
-				if rawOffset >= 0 && rawOffset < len(offsets) {
-					rawOffset = offsets[rawOffset]
+				offset := offsets[min(max(pos.Offset, 0), len(offsets)-1)]
+				if offset < previous {
+					mapped, previous = base, 0
 				}
-				return positionInExpr(rawOffset)
+				mapped = advancePosition(mapped, rawExpr[previous:offset])
+				previous = offset
+				return mapped
 			}
 			p := parser{source: decoded, filename: e.pos.Filename, mapPos: mapPos}
 			p.initScanner()

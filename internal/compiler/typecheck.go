@@ -2564,7 +2564,9 @@ func (tc *typeChecker) finishCall(e *expr, scope *typedScope, result Type, throw
 			tc.diags.reportCode(e.pos, "gofa.semantic-error", "try requires throws on %s or a catch block", funcName)
 		}
 		if !e.attempt && !e.async && e != tc.discardCall {
-			tc.diags.reportCode(e.pos, "gofa.unhandled-error", "unhandled error from %s; use try, try ... catch or discard", name)
+			d := tc.diags.reportCode(e.pos, CodeUnhandledError, "unhandled error from %s; use try, try ... catch or discard", name)
+			d.CanTry = canThrow && tc.cleanup == 0 && !e.deferred
+			d.CanDiscard = e == tc.statementCall || e.deferred
 		}
 	}
 	if e.handler != "" {

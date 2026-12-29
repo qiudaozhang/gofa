@@ -32,10 +32,16 @@ var diagnosticCodes = []string{
 	CodeNonExhaustiveMatch,
 }
 
+// ErrorFixes records which prefixes are valid for the checked call site.
+type ErrorFixes struct {
+	CanTry, CanDiscard bool
+}
+
 // Diagnostic carries a source position, a symbolic identifier and a message.
 // Compiler-generated diagnostics use this type directly; diagnostics that
 // originate in generated Go are converted at the codegen boundary.
 type Diagnostic struct {
+	ErrorFixes
 	Pos     scanner.Position
 	Code    string
 	Message string
@@ -146,8 +152,10 @@ func (c *collector) report(pos scanner.Position, format string, args ...any) {
 	c.items = append(c.items, newDiagnostic(pos, fmt.Sprintf(format, args...)))
 }
 
-func (c *collector) reportCode(pos scanner.Position, code, format string, args ...any) {
-	c.items = append(c.items, &Diagnostic{Pos: pos, Code: code, Message: fmt.Sprintf(format, args...)})
+func (c *collector) reportCode(pos scanner.Position, code, format string, args ...any) *Diagnostic {
+	d := &Diagnostic{Pos: pos, Code: code, Message: fmt.Sprintf(format, args...)}
+	c.items = append(c.items, d)
+	return d
 }
 
 func (c *collector) err() error {
@@ -160,12 +168,13 @@ func (c *collector) err() error {
 var atSource = regexp.MustCompile(`(?m)^(.+\.gofa):(\d+):(\d+): (.+)$`)
 
 type Problem struct {
+	ErrorFixes
 	File, Message, Code string
 	Line, Column        int
 }
 
 func problemFromDiagnostic(d *Diagnostic) Problem {
-	p := Problem{File: d.Pos.Filename, Line: d.Pos.Line, Column: d.Pos.Column, Code: d.Code, Message: d.Message}
+	p := Problem{ErrorFixes: d.ErrorFixes, File: d.Pos.Filename, Line: d.Pos.Line, Column: d.Pos.Column, Code: d.Code, Message: d.Message}
 	if p.Line < 1 {
 		p.Line = 1
 	}

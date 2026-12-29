@@ -536,3 +536,47 @@ func TestReleaseBuildsCrossPlatformPackagesAndChecksums(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedReleasePreservesOutputs(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 unavailable")
+	}
+	out := t.TempDir()
+	files := []string{"gofa-toolchain-old-linux-amd64.zip", "gofa-toolchain-old-linux-amd64.zip.sha256", "SHA256SUMS"}
+	for _, name := range files {
+		writeTestFile(t, filepath.Join(out, name), "previous")
+	}
+	cmd := exec.Command("python3", "../../scripts/release.py", "--output-dir", out, "--expected-version", "invalid-version")
+	cmd.Env = withEnv(os.Environ(), "GOFLAGS=-invalid-build-option")
+	if data, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(data), "build host compiler") {
+		t.Fatalf("unexpected build result: %s %v", data, err)
+	}
+	for _, name := range files {
+		if data, err := os.ReadFile(filepath.Join(out, name)); err != nil || string(data) != "previous" {
+			t.Fatalf("lost %s: %q %v", name, data, err)
+		}
+	}
+}
+
+func TestReleaseRollbackOnManifestFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("cross-compilation requires full tests")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 unavailable")
+	}
+	out := t.TempDir()
+	archive := filepath.Join(out, "gofa-toolchain-"+version.Compiler+"-linux-amd64.zip")
+	writeTestFile(t, archive, "previous")
+	// Force the last replacement to fail after the new archive was installed.
+	if err := os.Mkdir(filepath.Join(out, "SHA256SUMS"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", "../../scripts/release.py", "--output-dir", out, "--targets", "linux/amd64")
+	if data, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(data), "non-regular output") {
+		t.Fatalf("unexpected publish result: %s %v", data, err)
+	}
+	if data, err := os.ReadFile(archive); err != nil || string(data) != "previous" {
+		t.Fatalf("previous archive was not restored: %v", err)
+	}
+}

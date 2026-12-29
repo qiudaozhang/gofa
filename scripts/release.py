@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,7 +36,7 @@ def parse_targets(raw: str) -> list[str]:
         if not item:
             continue
         parts = item.split("/")
-        if len(parts) != 2 or not all(parts):
+        if len(parts) != 2 or not all(re.fullmatch(r"[a-z0-9]+", part) for part in parts):
             fail(f"invalid target {item!r}; expected GOOS/GOARCH")
         if item not in targets:
             targets.append(item)
@@ -87,6 +88,38 @@ def verify_archive(archive: Path, goos: str, goarch: str, version: str) -> None:
             fail(f"{archive.name}: missing bin/{binary}")
 
 
+def publish_files(out: Path, files: list[Path]) -> None:
+    """Replace only this build's outputs, committing the checksum list last."""
+    backup = Path(tempfile.mkdtemp(prefix=".gofa-backup-", dir=out))
+    changed = []
+    keep_backup = False
+    try:
+        for src in files:
+            dst = out / src.name
+            old = backup / src.name
+            if dst.is_symlink() or (dst.exists() and not dst.is_file()):
+                fail(f"refusing to replace non-regular output: {dst}")
+            if dst.exists():
+                shutil.copy2(dst, old)
+            os.replace(src, dst)
+            changed.append((dst, old))
+    except BaseException:
+        try:
+            for dst, old in reversed(changed):
+                if old.exists():
+                    os.replace(old, dst)
+                else:
+                    dst.unlink()
+        except OSError as exc:
+            keep_backup = True
+            fail(f"release rollback failed; retained backups in {backup}: {exc}")
+        raise
+    finally:
+        # Never remove backups if rollback itself failed.
+        if not keep_backup:
+            shutil.rmtree(backup, ignore_errors=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", default="dist")
@@ -97,11 +130,7 @@ def main() -> None:
     targets = parse_targets(args.targets)
     out = Path(args.output_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    for pattern in ("gofa-toolchain-*.zip", "gofa-toolchain-*.zip.sha256", "SHA256SUMS"):
-        for old in out.glob(pattern):
-            old.unlink()
-
-    with tempfile.TemporaryDirectory(prefix="gofa-release-") as tmp_s:
+    with tempfile.TemporaryDirectory(prefix=".gofa-release-", dir=out) as tmp_s:
         work = Path(tmp_s)
         base_info = build_host_binary(work)
         version = base_info.get("compiler")
@@ -118,7 +147,7 @@ def main() -> None:
             info["architecture"] = goarch
             meta = work / f"version-{goos}-{goarch}.json"
             meta.write_text(json.dumps(info, indent=2) + "\n")
-            archive = out / f"gofa-toolchain-{version}-{goos}-{goarch}.zip"
+            archive = work / f"gofa-toolchain-{version}-{goos}-{goarch}.zip"
             proc = subprocess.run(
                 [
                     sys.executable,
@@ -145,7 +174,9 @@ def main() -> None:
             print(f"packaged {archive.name}")
 
         sums = "".join(f"{lt.sha256_file(p)}  {p.name}\n" for p in sorted(archives))
-        (out / "SHA256SUMS").write_text(sums)
+        manifest = work / "SHA256SUMS"
+        manifest.write_text(sums)
+        publish_files(out, [*archives, manifest])
         print(f"version {version}")
         print(f"checksums {out / 'SHA256SUMS'}")
 

@@ -209,8 +209,10 @@ async function start(context) {
             return version===d.version?changes.map(e=>vscode.TextEdit.replace(range(e.range),e.newText)):[];
         }}),
         l.registerCodeActionProvider(selector,{async provideCodeActions(d,r,context,token){
+            const version=d.version;
             const diagnostics=(context.diagnostics||[]).filter(item=>item.source==='gofa').map(item=>({code:item.code,message:item.message,range:wireRange(item.range)}));
             const actions=await call('codeAction',d,r.start,{range:wireRange(r),context:{diagnostics}},token);
+            if (d.isClosed || version!==d.version) return [];
             return (actions||[]).map(item=>{
                 const action=new vscode.CodeAction(item.title,vscode.CodeActionKind.QuickFix);
                 if (item.edit?.changes) {

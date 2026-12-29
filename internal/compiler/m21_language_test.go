@@ -164,3 +164,86 @@ func Example() {
 }
 `})
 }
+
+func TestTupleEvaluationOrder(t *testing.T) {
+	bin := compileBinary(t, `fn advance(mut n: int) -> int {
+    n += 1
+    return n
+}
+fn pair() -> (int, int) {
+    var n = 1
+    return (n, advance(mut n))
+}
+fn main() {
+    let (before, after) = pair()
+    println(before, after)
+}
+`)
+	if out, err := exec.Command(bin).CombinedOutput(); err != nil || string(out) != "1 2\n" {
+		t.Fatalf("tuple order: %q %v", out, err)
+	}
+}
+
+func TestImportedTupleResults(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "go.mod"), "module example.org/tuples\n\ngo 1.23\n")
+	put(t, filepath.Join(root, "lib/lib.gofa"), `package lib
+pub fn pair() -> (int?, string?) => (42, nil)
+`)
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "lib"
+fn forward() -> (int?, string?) => lib.pair()
+fn main() {
+    let (a, b) = lib.pair()
+    let (c, _) = forward()
+    let (_, _) = lib.pair()
+    println(a ?? 0, b ?? "none", c ?? 0)
+}
+`)
+	runGenerated(t, runProject(t, root, false), map[string]string{"main_test.go": `package main
+func Example() {
+ main()
+ // Output: 42 none 42
+}
+`})
+}
+
+func TestSliceOperandOrder(t *testing.T) {
+	bin := compileBinary(t, `fn upper(mut low: int) -> int {
+    low = 2
+    return 3
+}
+fn start(mut text: string) -> int {
+    text = "xyz"
+    return 1
+}
+fn main() {
+    var low = 1
+    var text = "abc"
+    println(text[low..<upper(mut low)])
+    println(text[start(mut text)..])
+    println(text)
+}
+`)
+	if out, err := exec.Command(bin).CombinedOutput(); err != nil || string(out) != "bc\nbc\nxyz\n" {
+		t.Fatalf("slice order: %q %v", out, err)
+	}
+}
+
+func TestStringPositionsAcrossScannerResets(t *testing.T) {
+	src := `fn main() {
+    println("前", "🍎${1} 后 ${missing}", "尾")
+    println("next", another)
+}`
+	_, err := Compile("positions.gofa", strings.NewReader(src))
+	issues := Diagnostics(err)
+	if len(issues) != 2 {
+		t.Fatalf("unexpected diagnostics: %v", err)
+	}
+	for i, name := range []string{"missing", "another"} {
+		line := strings.Split(src, "\n")[i+1]
+		want := len([]rune(line[:strings.Index(line, name)])) + 1
+		if issues[i].Line != i+2 || issues[i].Column != want {
+			t.Errorf("%s: got %+v, want %d:%d", name, issues[i], i+2, want)
+		}
+	}
+}

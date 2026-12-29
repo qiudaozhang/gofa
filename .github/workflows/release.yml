@@ -41,7 +41,11 @@ jobs:
           - 反馈：使用仓库的 Beta feedback issue 模板，附版本、平台和最小复现
           - VS Code Marketplace 发布暂缓；压缩包内附本地 VSIX 供手动体验
           EOF
-          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/SHA256SUMS \
+          assets=()
+          while read -r digest archive; do
+            assets+=("dist/$archive")
+          done < dist/SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" dist/SHA256SUMS \
             --title "Gofa $GITHUB_REF_NAME" \
             --notes-file release-notes.md \
             --prerelease

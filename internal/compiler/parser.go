@@ -7,7 +7,6 @@ import (
 	"io"
 	"strings"
 	"text/scanner"
-	"unicode/utf8"
 )
 
 type importSpec struct {
@@ -403,19 +402,11 @@ func (p *parser) floatAhead() bool {
 	return false
 }
 
-func lineColumnAt(source string, offset int) (int, int) {
-	line, column := 1, 1
-	for i := 0; i < offset && i < len(source); {
-		r, size := utf8.DecodeRuneInString(source[i:])
-		if r == '\n' {
-			line++
-			column = 1
-		} else {
-			column++
-		}
-		i += size
-	}
-	return line, column
+// Continue from the previous scanner reset instead of scanning the entire
+// file prefix twice for each quoted string.
+func (p *parser) localPosition(offset int) scanner.Position {
+	start := scanner.Position{Filename: p.filename, Offset: p.scanBase, Line: p.scanLine, Column: p.scanColumn}
+	return advancePosition(start, p.source[p.scanBase:offset])
 }
 
 func (p *parser) initScanner() {
@@ -425,8 +416,8 @@ func (p *parser) initScanner() {
 }
 
 func (p *parser) resetScanner(offset int) {
-	p.scanBase = offset
-	p.scanLine, p.scanColumn = lineColumnAt(p.source, offset)
+	pos := p.localPosition(offset)
+	p.scanBase, p.scanLine, p.scanColumn = offset, pos.Line, pos.Column
 	p.s.Init(strings.NewReader(p.source[offset:]))
 	p.initScannerState()
 }
@@ -451,8 +442,7 @@ func (p *parser) adjustPosition(pos scanner.Position) scanner.Position {
 }
 
 func (p *parser) sourcePosition(offset int) scanner.Position {
-	line, column := lineColumnAt(p.source, offset)
-	pos := scanner.Position{Filename: p.filename, Offset: offset, Line: line, Column: column}
+	pos := p.localPosition(offset)
 	if p.mapPos != nil {
 		pos = p.mapPos(pos)
 	}
@@ -500,7 +490,7 @@ func (p *parser) next() {
 		p.s.Mode |= scanner.ScanFloats
 	}
 	if offset := p.nextStringStart(); offset >= 0 {
-		end, err := scanGofaString(p.source, offset)
+		end, err := scanGofaString(p.source, offset, 0)
 		if err != nil {
 			fail(p.sourcePosition(offset), "%s", err)
 		}
@@ -528,7 +518,10 @@ func (p *parser) next() {
 	p.cursor = p.tokenStart + len(p.word)
 }
 
-func scanGofaString(source string, start int) (int, error) {
+func scanGofaString(source string, start, nesting int) (int, error) {
+	if nesting >= maxParseDepth {
+		return 0, fmt.Errorf("string nesting exceeds %d", maxParseDepth)
+	}
 	if start >= len(source) || source[start] != '"' {
 		return 0, errors.New("expected string")
 	}
@@ -542,7 +535,7 @@ func scanGofaString(source string, start int) (int, error) {
 			return i + 1, nil
 		case '$':
 			if i+1 < len(source) && source[i+1] == '{' {
-				end, err := scanInterpolationBrace(source, i+1)
+				end, err := scanInterpolationBrace(source, i+1, nesting)
 				if err != nil {
 					return 0, err
 				}
@@ -557,12 +550,12 @@ func scanGofaString(source string, start int) (int, error) {
 	return 0, errors.New("unterminated string")
 }
 
-func scanInterpolationBrace(source string, open int) (int, error) {
+func scanInterpolationBrace(source string, open, nesting int) (int, error) {
 	depth := 1
 	for i := open + 1; i < len(source); {
 		switch source[i] {
 		case '"':
-			end, err := scanGofaString(source, i)
+			end, err := scanGofaString(source, i, nesting+1)
 			if err != nil {
 				return 0, err
 			}

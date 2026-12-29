@@ -173,14 +173,22 @@ func (g *lowerer) special(e *expr, typ Type) value {
 		return g.literal(e, typ)
 	case "slice":
 		base := g.eval(e.base)
-		var low, high irExpr
+		o := operands{g: g}
+		o.add(base.code)
 		if e.index != nil {
-			low = g.eval(e.index).code
+			o.add(g.eval(e.index).code)
 		}
 		if e.right != nil {
-			high = g.eval(e.right).code
+			o.add(g.eval(e.right).code)
 		}
-		return value{irSlice{x: base.code, low: low, high: high}, base.typ}
+		slice := irSlice{x: o.values[0]}
+		if e.index != nil {
+			slice.low = o.values[1]
+		}
+		if e.right != nil {
+			slice.high = o.values[len(o.values)-1]
+		}
+		return value{slice, base.typ}
 	case "index":
 		return g.index(e, false)
 	}
@@ -297,7 +305,33 @@ func (g *lowerer) interpolate(e *expr) value {
 func (g *lowerer) isPackage(e *expr) bool {
 	return e.base != nil && e.base.base == nil && e.base.args == nil && g.vars[e.base.atom].IsZero() && g.packages[e.base.atom] != nil
 }
-func (g *lowerer) tupleCallExpr(e *expr) irExpr {
+
+// Materialize a multi-result call once, before declaring any user bindings.
+// Each imported result may need its own package-local optional conversion.
+func (g *lowerer) tupleValues(e *expr) []irExpr {
+	if e.kind == "tuple" {
+		o := operands{g: g}
+		for i, a := range e.args {
+			o.add(g.expected(a, e.typ.args[i]).code)
+		}
+		return o.values
+	}
+	call, pkg := g.tupleCallExpr(e)
+	values := make([]irExpr, len(e.typ.args))
+	for i := range values {
+		values[i] = irIdent(g.temp())
+	}
+	g.emit(irAssign(":=", values, []irExpr{call}))
+	if pkg != "" {
+		values = append([]irExpr(nil), values...)
+		for i, typ := range e.typ.args {
+			values[i] = g.convertFromForeign(value{values[i], typ}, e.target.result.args[i]).code
+		}
+	}
+	return values
+}
+
+func (g *lowerer) tupleCallExpr(e *expr) (irExpr, string) {
 	if e.call == nil {
 		fail(e.pos, "missing call resolution")
 	}
@@ -326,7 +360,7 @@ func (g *lowerer) tupleCallExpr(e *expr) irExpr {
 		}
 		o := operands{g: g}
 		g.appendCallArgs(&o, e, targetPkg)
-		return irCallExpr(sig.callee, o.values...)
+		return irCallExpr(sig.callee, o.values...), targetPkg
 	case callGofaMethod:
 		receiver := g.eval(e.base)
 		f := e.target
@@ -337,11 +371,11 @@ func (g *lowerer) tupleCallExpr(e *expr) irExpr {
 		o := operands{g: g}
 		o.add(irSel(receiver.code, f.goName()))
 		g.appendCallArgs(&o, e, targetPkg)
-		return irCallExpr(o.values[0], o.values[1:]...)
+		return irCallExpr(o.values[0], o.values[1:]...), targetPkg
 	default:
 		fail(e.pos, "tuple calls require destructuring")
 	}
-	return nil
+	return nil, ""
 }
 
 func (g *lowerer) destructureRecord(s statement) {
@@ -379,17 +413,17 @@ func (g *lowerer) destructure(s statement) {
 		return
 	}
 	if e.typ.kind == kindTuple {
-		call := g.tupleCallExpr(e)
-		var lhs []irExpr
-		for _, name := range s.names {
-			lhs = append(lhs, irIdent(name))
-		}
-		g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{call}})
+		values := g.tupleValues(e)
+		lhs := make([]irExpr, len(s.names))
+		op := "="
 		for i, name := range s.names {
-			if i < len(e.typ.args) {
+			lhs[i] = irIdent(name)
+			if name != "_" {
+				op = ":="
 				g.bind(name, e.typ.args[i], s.mutable)
 			}
 		}
+		g.emit(irAssign(op, lhs, values))
 		return
 	}
 	if e.base != nil && e.atom == "getEntry" && !e.attempt && len(e.args) == 1 && len(s.names) == 2 {

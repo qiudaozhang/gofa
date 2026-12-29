@@ -136,27 +136,15 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 			if g.cleanup {
 				fail(s.pos, "return inside deferred cleanup")
 			}
-			if s.value != nil && s.value.kind == "tuple" {
+			if s.value != nil && s.value.typ.kind == kindTuple {
 				if g.f.throws {
 					fail(s.pos, "tuple result cannot be throws")
 				}
-				target := g.f.result
-				if target.IsZero() {
-					elems := make([]Type, len(s.value.args))
-					for i, a := range s.value.args {
-						elems[i] = a.typ
-					}
-					target = typeTuple(elems)
-					g.f.result = target
+				if !g.f.explicit && !g.inferred {
+					g.f.result = s.value.typ
 					g.inferred = true
 				}
-				if target.kind != kindTuple || len(target.args) != len(s.value.args) {
-					fail(s.pos, "inconsistent tuple return in %s", g.f.name)
-				}
-				var values []irExpr
-				for i, a := range s.value.args {
-					values = append(values, g.expected(a, target.args[i]).code)
-				}
+				values := g.tupleValues(s.value)
 				g.mark(s.pos)
 				g.emit(irReturn{values: values})
 				ends = true
