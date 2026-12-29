@@ -96,6 +96,7 @@ type selectorKind uint8
 const (
 	selectorGoField selectorKind = iota + 1
 	selectorRecordField
+	selectorRecordMethodValue
 )
 
 type selectorPlan struct {
@@ -427,6 +428,14 @@ func (p *parser) typeName() Type {
 	p.enter()
 	defer p.leave()
 	start := p.pos
+	stars := 0
+	for p.take("*") {
+		stars++
+		if stars > maxParseDepth {
+			fail(start, "pointer type exceeds %d", maxParseDepth)
+		}
+	}
+	var typ Type
 	if p.take("fn") {
 		p.need("(")
 		var args []Type
@@ -438,45 +447,46 @@ func (p *parser) typeName() Type {
 			}
 		}
 		p.need("->")
-		typ := typeFunc(args, p.typeName())
-		typ.pos = start
-		return typ
-	}
-	name := canonicalTypeName(p.ident())
-	memberPos := scanner.Position{}
-	if p.take(".") {
-		memberPos = p.pos
-		name += "." + p.ident()
-	}
-	var typ Type
-	switch name {
-	case "List":
-		p.need("<")
-		typ = typeList(p.typeName())
-		p.typeEnd()
-	case "Map":
-		p.need("<")
-		key := p.typeName()
-		p.need(",")
-		typ = typeMap(key, p.typeName())
-		p.typeEnd()
-	default:
-		if dir, ok := channelType[name]; ok {
+		typ = typeFunc(args, p.typeName())
+	} else {
+		name := canonicalTypeName(p.ident())
+		memberPos := scanner.Position{}
+		if p.take(".") {
+			memberPos = p.pos
+			name += "." + p.ident()
+		}
+		switch name {
+		case "List":
 			p.need("<")
-			typ = typeChan(dir, p.typeName())
+			typ = typeList(p.typeName())
 			p.typeEnd()
-		} else {
-			var args []Type
-			if p.word == "<" {
-				args = p.typeArgs()
+		case "Map":
+			p.need("<")
+			key := p.typeName()
+			p.need(",")
+			typ = typeMap(key, p.typeName())
+			p.typeEnd()
+		default:
+			if dir, ok := channelType[name]; ok {
+				p.need("<")
+				typ = typeChan(dir, p.typeName())
+				p.typeEnd()
+			} else {
+				var args []Type
+				if p.word == "<" {
+					args = p.typeArgs()
+				}
+				typ = typeNamed(name, args)
 			}
-			typ = typeNamed(name, args)
+		}
+		if memberPos.IsValid() {
+			typ.memberPos = memberPos
 		}
 	}
-	typ.pos = start
-	if memberPos.IsValid() {
-		typ.memberPos = memberPos
+	for ; stars > 0; stars-- {
+		typ = typePointer(typ)
 	}
+	typ.pos = start
 	if p.take("?") {
 		typ = typeOptional(typ)
 		typ.pos = start

@@ -2,6 +2,7 @@ package text
 
 import "strconv"
 import "strings"
+import "unicode/utf8"
 
 pub struct CutResult {
     pub before: string
@@ -39,6 +40,20 @@ pub fn splitLines(value: string) -> List<string> {
 }
 
 pub fn replaceAll(value: string, old: string, replacement: string) -> string => strings.ReplaceAll(value, old, replacement)
+
+pub fn toLower(value: string) -> string => strings.ToLower(value)
+
+pub fn toUpper(value: string) -> string => strings.ToUpper(value)
+
+pub fn join(items: List<string>, separator: string) -> string => strings.Join(items, separator)
+
+pub fn index(value: string, part: string) -> int => strings.Index(value, part)
+
+pub fn trimPrefix(value: string, prefix: string) -> string => strings.TrimPrefix(value, prefix)
+
+pub fn trimSuffix(value: string, suffix: string) -> string => strings.TrimSuffix(value, suffix)
+
+pub fn runeCount(value: string) -> int => utf8.RuneCountInString(value)
 
 pub fn parseInt(value: string) -> int throws {
     return try strconv.Atoi(value)

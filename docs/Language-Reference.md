@@ -32,7 +32,7 @@
 
 - 基本类型：`int`、`i64`、定宽整数与浮点（`int8`…`uint64`、`float32`、`float64`，及短别名 `i8`/`u8`/`f32`/`f64` 等）、`bool`、`string`、`byte`、`rune`。
 - 显式数值转换：`int(x)`、`i8(x)`、`u16(x)`、`f64(x)` 等；变量缩窄遵循 Go 截断/转换语义，常量越界在编译期拒绝。
-- 复合类型：`List<T>`、`Map<K, V>`、`T?`（可选）、函数类型 `fn(T, U) -> R`、通道 `Send<T>`/`Recv<T>`/`channel<T>()`。
+- 复合类型：`List<T>`、`Map<K, V>`、`T?`（Gofa 可选）、`*T`（Go 指针类型）、函数类型 `fn(T, U) -> R`、通道 `Send<T>`/`Recv<T>`/`channel<T>()`。
 - 函数值、顶层函数与 Lambda 可传给单方法 Go 接口；Go 接口约束可作为类型参数约束。
 - 值语义：结构体按值复制；列表和 Map 复制描述符（浅共享）；`let` 不可重新赋值，`var` 可修改，`mut` 形参显示引用修改意图。
 
@@ -87,7 +87,7 @@ caught: bad input
 - `throws` 在签名末尾；`throw value` 仅允许在 `throws` 函数中或经 `try ... catch` 恢复。
 - 调用可能失败的函数时必须处理错误：`try call()`（向上传播或由外层 `try ... catch` 捕获）、`try call() catch err { ... }`、`discard call()`（明确丢弃结果与错误），或交给 `defer` 中显式处理。
 - `wrap(err, "message")` 保留 Go `%w` 原因链；`raw call()` 保留 Go 多返回值中的有效数据与末位 `error`，配合 `if let`/解构使用。
-- `T?` 与 `nil` 表示缺失值；`T?` 不允许嵌套压平；`T?` 与 `T` 不能隐式互转，浮点/指针零值保持有效值。
+- `T?` 与 `nil` 表示 Gofa 缺失值；`T?` 不允许嵌套压平；`T?` 与 `T` 不能隐式互转，浮点/指针零值保持有效值。Go 的指针、接口、通道和函数值保留 Go nil 语义，可直接与 `nil` 比较或赋 `nil`，不属于 Gofa `T?`。
 
 ## 泛型与接口
 
@@ -134,8 +134,10 @@ fn main() {
 ## Go 互操作
 
 - 直接调用 Go 包函数、方法、字段、常量、变量和泛型；`as` 别名避免冲突。
-- `mut` 参数对应 Go 指针/引用修改；Go 返回的指针和回调签名确定的引用参数保留底层引用。
-- `raw` 用于保留多返回值与 error；`?? throw error(...)` 用于把可选值转换为显式错误。
+- `mut` 参数对应 Go 指针/引用修改；Go 返回的指针和回调签名确定的引用参数保留底层引用，指针参数可写 `*T`。
+- Go 返回的指针、接口、通道和函数值保留 Go nil 语义，不自动包装为 `T?`；需要缺值语义时用显式 `T?`，空引用检查用 `== nil`。
+- 三值解构、多返回值与 error 可交给 `raw`；`?? throw error(...)` 用于把 Gofa 可选值转换为显式错误。Go 单 `error` 返回在 `let`/`throw` 上下文作为 `error` 值，在 `try`/`discard`/直接语句上下文按 `throws` 检查（`E0201`）。
+- 推断得到的 Go 类型若在生成代码中使用，会自动导入对应 Go 包；Gofa 结构体方法值可传给 Go 回调。
 - 公开的 Gofa 结构体、枚举、方法和函数生成对应 Go 导出 API；跨包可选值通过 `GofaUnwrap`/`GofaMakeOption` 在边界转换。
 - 多方法 Go 接口需要显式结构体方法；单方法接口可由函数/Lambda 适配；复杂 Go 泛型约束由 `go/types` 最终校验。
 

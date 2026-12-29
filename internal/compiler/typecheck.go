@@ -87,10 +87,11 @@ type typeChecker struct {
 
 	// Function-local semantic context. ensureFunction saves and resets these
 	// when it type-checks a callee before finishing the caller.
-	loopDepth   int
-	cleanup     int
-	iterating   map[string]bool
-	discardCall *expr
+	loopDepth     int
+	cleanup       int
+	iterating     map[string]bool
+	discardCall   *expr
+	statementCall *expr
 }
 
 func checkTypes(prog program, c *compiler) error {
@@ -116,8 +117,8 @@ func checkTypes(prog program, c *compiler) error {
 
 func (tc *typeChecker) checkEnum(d *enumeration) {
 	ctx := &funcCheckCtx{f: &function{name: d.name}, generics: map[string]Type{}}
-	prev, prevLoops, prevCleanup, prevIterating, prevDiscard := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall
-	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = ctx, 0, 0, map[string]bool{}, nil
+	prev, prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = ctx, 0, 0, map[string]bool{}, nil, nil
 	validated := map[string]bool{}
 	for _, v := range d.variants {
 		for _, f := range v.fields {
@@ -125,13 +126,13 @@ func (tc *typeChecker) checkEnum(d *enumeration) {
 			recordTypeSpan(tc.c, f.pos, f.name, f.typ)
 		}
 	}
-	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt
 }
 
 func (tc *typeChecker) checkInterface(name string, methods []*function) {
 	ctx := &funcCheckCtx{f: &function{name: name}, generics: map[string]Type{}}
-	prev, prevLoops, prevCleanup, prevIterating, prevDiscard := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall
-	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = ctx, 0, 0, map[string]bool{}, nil
+	prev, prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = ctx, 0, 0, map[string]bool{}, nil, nil
 	validated := map[string]bool{}
 	for _, m := range methods {
 		for _, p := range m.params {
@@ -142,7 +143,7 @@ func (tc *typeChecker) checkInterface(name string, methods []*function) {
 			tc.validateTypeSeen(m.result, m.result.pos, validated)
 		}
 	}
-	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt
 }
 
 func (tc *typeChecker) generics() map[string]Type {
@@ -157,8 +158,8 @@ func (tc *typeChecker) checkRecord(rec *record) {
 	for _, gp := range rec.generic {
 		ctx.generics[gp.name] = gp.typ
 	}
-	prev, prevLoops, prevCleanup, prevIterating, prevDiscard := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall
-	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = ctx, 0, 0, map[string]bool{}, nil
+	prev, prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = ctx, 0, 0, map[string]bool{}, nil, nil
 	validated := map[string]bool{}
 	for _, f := range rec.fields {
 		tc.validateTypeSeen(f.typ, f.pos, validated)
@@ -170,7 +171,7 @@ func (tc *typeChecker) checkRecord(rec *record) {
 		actual := tc.expr(f.initial, scope, f.typ)
 		tc.require(f.initial, actual, f.typ, " in default for "+rec.name+"."+f.name)
 	}
-	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt
 }
 
 // validateTypeSeen checks generic type applications in declarations and
@@ -377,8 +378,8 @@ func (tc *typeChecker) ensureFunction(f *function) {
 	for _, p := range f.params {
 		scope.declare(p.name, p.typ, p.mutable)
 	}
-	prev, prevLoops, prevCleanup, prevIterating, prevDiscard := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall
-	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = ctx, 0, 0, map[string]bool{}, nil
+	prev, prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = ctx, 0, 0, map[string]bool{}, nil, nil
 	validated := map[string]bool{}
 	for _, p := range f.params {
 		tc.validateTypeSeen(p.typ, p.pos, validated)
@@ -388,7 +389,7 @@ func (tc *typeChecker) ensureFunction(f *function) {
 		tc.validateTypeSeen(f.result, f.result.pos, validated)
 	}
 	flow := tc.block(f.body, scope)
-	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard
+	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt
 	if !f.explicit {
 		if !ctx.resultKnown {
 			ctx.result = Type{}
@@ -428,6 +429,24 @@ func (tc *typeChecker) resultOfValue(f *function, b bindings) Type {
 		return Type{}
 	}
 	return b.apply(tc.results[f])
+}
+
+func (tc *typeChecker) boundFunctionType(f *function, b bindings) Type {
+	var result Type
+	if f.explicit {
+		result = b.apply(f.result)
+	} else {
+		result = tc.resultOfValue(f, b)
+	}
+	params := make([]Type, len(f.params))
+	for i, p := range f.params {
+		pt := b.apply(p.typ)
+		if p.mutable {
+			pt = typePointer(pt)
+		}
+		params[i] = pt
+	}
+	return typeFunc(params, result)
 }
 
 func (tc *typeChecker) functionValueType(f *function) Type {
@@ -552,7 +571,10 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 			tc.diags.reportCode(s.pos, "E0103", "expected function call")
 			break
 		}
+		prev := tc.statementCall
+		tc.statementCall = s.value
 		tc.expr(s.value, scope, Type{})
+		tc.statementCall = prev
 	case "break":
 		if tc.cleanup > 0 {
 			tc.diags.reportCode(s.pos, "E0103", "break inside deferred cleanup")
@@ -1188,10 +1210,10 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 	case "true", "false":
 		return tc.contextualBasic(want, typeBasic("bool"), "bool")
 	case "nil":
-		if want.IsOptional() {
+		if want.IsOptional() || tc.isGoNilable(want) {
 			return want
 		}
-		tc.diags.reportCode(e.pos, "E0103", "nil requires an optional type")
+		tc.diags.reportCode(e.pos, "E0103", "nil requires an optional or Go pointer/interface type")
 		return Type{}
 	}
 	if strings.HasPrefix(atom, "\"") {
@@ -1943,15 +1965,15 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 	case "==", "!=":
 		if isNilExpr(e.right) {
 			lt := tc.expr(e.left, scope, Type{})
-			if !lt.IsOptional() && !lt.IsZero() {
-				tc.diags.reportCode(e.pos, "E0103", "nil requires an optional type")
+			if !lt.IsOptional() && !tc.isGoNilable(lt) && !lt.IsZero() {
+				tc.diags.reportCode(e.pos, "E0103", "nil requires an optional or Go pointer/interface type")
 			}
 			return typeBasic("bool")
 		}
 		if isNilExpr(e.left) {
 			rt := tc.expr(e.right, scope, Type{})
-			if !rt.IsOptional() && !rt.IsZero() {
-				tc.diags.reportCode(e.pos, "E0103", "nil requires an optional type")
+			if !rt.IsOptional() && !tc.isGoNilable(rt) && !rt.IsZero() {
+				tc.diags.reportCode(e.pos, "E0103", "nil requires an optional or Go pointer/interface type")
 			}
 			return typeBasic("bool")
 		}
@@ -2188,6 +2210,14 @@ func (tc *typeChecker) goCallable(t Type) (*types.Signature, bool) {
 	return sig, true
 }
 
+// singleGoErrorIsStatement reports whether a Go function whose only result is
+// error is being used where Gofa's throws convention applies. In other value
+// contexts the call yields an error value, so throw helper.Err("x") works while
+// try db.Close() keeps its statement-style propagation.
+func (tc *typeChecker) singleGoErrorIsStatement(e *expr) bool {
+	return e.attempt || e.deferred || e.async || e == tc.discardCall || e == tc.statementCall
+}
+
 func (tc *typeChecker) callGoValue(e *expr, scope *typedScope, fn *types.Signature, name string) Type {
 	tc.resolveCall(e, callGoValue)
 	if len(e.types) > 0 {
@@ -2204,6 +2234,9 @@ func (tc *typeChecker) callGoValue(e *expr, scope *typedScope, fn *types.Signatu
 	tc.checkGoArgsWith(e, scope, fn, name, true, nil)
 	res := fn.Results()
 	throws := endsInError(res)
+	if res.Len() == 1 && throws && !tc.singleGoErrorIsStatement(e) {
+		throws = false
+	}
 	count := res.Len()
 	if throws {
 		count--
@@ -2216,10 +2249,6 @@ func (tc *typeChecker) callGoValue(e *expr, scope *typedScope, fn *types.Signatu
 	if count == 1 {
 		t := res.At(0).Type()
 		result = tc.c.goType(t)
-		switch t.Underlying().(type) {
-		case *types.Pointer, *types.Interface, *types.Chan, *types.Signature:
-			result = typeOptional(result)
-		}
 	}
 	return tc.finishCall(e, scope, result, throws, name)
 }
@@ -2456,6 +2485,9 @@ func (tc *typeChecker) callGoSignature(e *expr, scope *typedScope, fn *types.Sig
 	tc.checkGoArgsWith(e, scope, fn, name, true, prechecked)
 	res := fn.Results()
 	throws := endsInError(res)
+	if res.Len() == 1 && throws && !tc.singleGoErrorIsStatement(e) {
+		throws = false
+	}
 	count := res.Len()
 	if throws {
 		count--
@@ -2468,10 +2500,6 @@ func (tc *typeChecker) callGoSignature(e *expr, scope *typedScope, fn *types.Sig
 	if count == 1 {
 		t := res.At(0).Type()
 		result = tc.c.goType(t)
-		switch t.Underlying().(type) {
-		case *types.Pointer, *types.Interface, *types.Chan, *types.Signature:
-			result = typeOptional(result)
-		}
 	}
 	return tc.finishCall(e, scope, result, throws, name)
 }
@@ -2493,6 +2521,29 @@ func goNilableType(t types.Type) bool {
 		return true
 	case *types.Basic:
 		return u.Kind() == types.UnsafePointer
+	}
+	return false
+}
+
+// isGoNilable reports whether a Gofa type is a Go pointer or Go interface
+// (including any) that accepts nil with Go semantics. Gofa optional and
+// non-nilable Gofa values keep their explicit rules.
+func (tc *typeChecker) isGoNilable(t Type) bool {
+	if t.IsZero() || t.IsOptional() {
+		return false
+	}
+	switch t.kind {
+	case kindPointer:
+		return true
+	case kindNamed:
+		gt := tc.goTypeOf(t)
+		if gt == nil {
+			return false
+		}
+		switch gt.Underlying().(type) {
+		case *types.Pointer, *types.Interface, *types.Chan, *types.Signature:
+			return true
+		}
 	}
 	return false
 }
@@ -2899,6 +2950,26 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 	if base.IsZero() || isVoidType(base) {
 		return Type{}
 	}
+	// A struct method used without a call is a bound method value, e.g.
+	// http.HandleFunc("/", app.hello).
+	if ownerType := tc.constraintOf(base); !ownerType.IsZero() {
+		if rec, b := tc.c.recordType(ownerType); rec != nil {
+			if f := tc.c.syms.lookupFunction(rec.name + "." + e.atom); f != nil {
+				if f.mutable {
+					tc.requireMutable(e.base, scope)
+				}
+				site := e.namePos
+				if !site.IsValid() {
+					site = e.pos
+				}
+				tc.c.use(e.atom, MethodSymbol, f.namePos, site, f.public, false)
+				e.target = f
+				typ := tc.boundFunctionType(f, b)
+				e.selectorPlan = &selectorPlan{kind: selectorRecordMethodValue, name: f.goName(), typ: typ}
+				return typ
+			}
+		}
+	}
 	fieldBound := false
 	if rec, _ := tc.c.recordType(base); rec != nil {
 		for _, f := range rec.fields {
@@ -3078,7 +3149,7 @@ func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
 
 func (tc *typeChecker) withLambdaContext(result Type, resultKnown bool, check func()) {
 	prev := tc.current
-	prevCleanup, prevLoops, prevDiscard := tc.cleanup, tc.loopDepth, tc.discardCall
+	prevCleanup, prevLoops, prevDiscard, prevStmt := tc.cleanup, tc.loopDepth, tc.discardCall, tc.statementCall
 	ctx := &funcCheckCtx{
 		f:           &function{name: "lambda", explicit: resultKnown, result: result},
 		result:      result,
@@ -3088,9 +3159,9 @@ func (tc *typeChecker) withLambdaContext(result Type, resultKnown bool, check fu
 	if prev != nil {
 		ctx.generics = prev.generics
 	}
-	tc.current, tc.cleanup, tc.loopDepth, tc.discardCall = ctx, 0, 0, nil
+	tc.current, tc.cleanup, tc.loopDepth, tc.discardCall, tc.statementCall = ctx, 0, 0, nil, nil
 	check()
-	tc.current, tc.cleanup, tc.loopDepth, tc.discardCall = prev, prevCleanup, prevLoops, prevDiscard
+	tc.current, tc.cleanup, tc.loopDepth, tc.discardCall, tc.statementCall = prev, prevCleanup, prevLoops, prevDiscard, prevStmt
 }
 
 func (tc *typeChecker) callbackLambda(e *expr, elem Type, scope *typedScope, want Type) Type {
@@ -3869,6 +3940,9 @@ func (tc *typeChecker) goTypeOf(t Type) types.Type {
 		}
 		return types.NewSignatureType(nil, nil, nil, types.NewTuple(vars...), results, false)
 	case kindPointer:
+		if gt := tc.c.lookupType(t); gt != nil {
+			return gt
+		}
 		if t.elem == nil {
 			return nil
 		}

@@ -1,7 +1,7 @@
 import "io"
 import "strings"
 fn main() throws {
-    let reader = strings.NewReader("xy") ?? throw error("missing reader")
+    let reader = strings.NewReader("xy")
     let buf: List<byte> = [0, 0, 0]
     let (n, err) = raw io.ReadFull(reader, buf)
     println(n, err != nil)

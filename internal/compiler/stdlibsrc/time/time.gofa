@@ -48,7 +48,8 @@ pub fn weekday(value: Time) -> int => int(value.instant.Weekday())
 
 pub fn addSeconds(value: Time, seconds: i64) -> Time {
     let shifted = gotime.UnixMilli(value.instant.UnixMilli() + seconds * 1000)
-    if let location = value.instant.Location() {
+    let location = value.instant.Location()
+    if location != nil {
         return Time { instant: shifted.In(location) }
     }
     return Time { instant: shifted }

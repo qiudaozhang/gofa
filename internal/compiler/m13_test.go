@@ -31,10 +31,10 @@ fn main() throws {
     box.set(9)
     println(box.get())
 
-    let reader = strings.NewReader("hello") ?? throw error("missing reader")
+    let reader = strings.NewReader("hello")
     println(reader.Len())
 
-    let writer = bufio.NewWriter(os.Stdout) ?? throw error("missing writer")
+    let writer = bufio.NewWriter(os.Stdout)
     let doubled = try parse("21")
     let (written, writeErr) = raw writer.WriteString("method=${doubled}\n")
     println(written, writeErr == nil)

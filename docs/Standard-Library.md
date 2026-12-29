@@ -29,6 +29,11 @@ M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17
 | `split(value, separator) -> List<string>` | Go 语义；空分隔符按 UTF-8 序列切分并保留非法字节 | 返回新切片，元素字符串不可变 | `strings.Split` |
 | `splitLines(value) -> List<string>` | 空串返回空列表；统一 `\r\n` 为 `\n`；末尾单个换行不额外产生空行；单独 `\n` 产生一个空行 | 新的切片；每行字符串来自 `strings.Split`/`ReplaceAll` | `strings.ReplaceAll` + `strings.Split` |
 | `replaceAll(value, old, replacement) -> string` | 空 `old` 在 UTF-8 序列边界插入替换串；无效 UTF-8 原样保留 | 返回新字符串 | `strings.ReplaceAll` |
+| `toLower(value) -> string` / `toUpper(value) -> string` | Unicode 大小写转换（Go `strings.ToLower`/`ToUpper` 语义） | 返回新字符串 | `strings.ToLower` / `strings.ToUpper` |
+| `join(items, separator) -> string` | 用分隔符连接字符串列表；空列表返回空串 | 返回新字符串 | `strings.Join` |
+| `index(value, part) -> int` | 返回 `part` 首次出现的字节下标；不存在返回 `-1`；空 `part` 返回 `0` | 无共享修改 | `strings.Index` |
+| `trimPrefix(value, prefix) -> string` / `trimSuffix(value, suffix) -> string` | 仅在匹配时去掉前缀/后缀 | 返回新字符串 | `strings.TrimPrefix` / `strings.TrimSuffix` |
+| `runeCount(value) -> int` | Unicode 码点数量（无效 UTF-8 按单字节计） | 无共享修改 | `utf8.RuneCountInString` |
 | `parseInt(value) -> int throws` | 调用 `strconv.Atoi`；空串/空白/非法字符返回可识别 `ErrSyntax`，溢出返回可识别 `ErrRange`；成功返回 `int` | 无共享 | `strconv.Atoi` |
 | `formatInt(value) -> string` | 十进制格式化，无失败 | 返回新字符串 | `strconv.Itoa` |
 

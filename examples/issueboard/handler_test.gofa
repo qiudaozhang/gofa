@@ -1,8 +1,8 @@
 import "net/http/httptest"
 
 fn request(method: string, url: string, path: string, status: int) -> string throws {
-    let w = httptest.NewRecorder() ?? throw error("missing recorder")
-    let r = httptest.NewRequest(method, url, nil) ?? throw error("missing request")
+    let w = httptest.NewRecorder()
+    let r = httptest.NewRequest(method, url, nil)
     try handle(w, r, path)
     if w.Code != status {
         throw error("unexpected HTTP status ${w.Code} for ${method} ${url}")

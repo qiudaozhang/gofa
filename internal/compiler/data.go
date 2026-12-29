@@ -90,10 +90,10 @@ func (g *lowerer) expected(e *expr, typ Type) value {
 	}
 	target, optional := typ.OptionalElem()
 	if e.atom == "nil" {
-		if !optional {
-			fail(e.pos, "nil requires an optional type")
+		if optional {
+			return value{irComposite{typ: typ.String()}, typ}
 		}
-		return value{irComposite{typ: typ.String()}, typ}
+		return value{irLit{"nil"}, typ}
 	}
 	var v value
 	if e.kind == "list" || e.kind == "map" {
@@ -200,6 +200,8 @@ func (g *lowerer) field(e *expr) value {
 	switch plan.kind {
 	case selectorGoField:
 		return value{irSel(v.code, e.atom), plan.typ}
+	case selectorRecordMethodValue:
+		return value{irSel(v.code, plan.name), plan.typ}
 	case selectorRecordField:
 		if !e.safe {
 			val := value{irSel(v.code, plan.name), plan.typ}

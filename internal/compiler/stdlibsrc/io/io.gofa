@@ -6,15 +6,15 @@ import "io" as goio
 import "os"
 
 pub fn copyFile(srcPath: string, dstPath: string) -> i64 throws {
-    let src = try os.Open(srcPath) ?? throw error("open returned no source handle")
+    let src = try os.Open(srcPath)
     defer try src.Close() catch err {}
-    let sourceInfo = try src.Stat() ?? throw error("missing source info")
+    let sourceInfo = try src.Stat()
     if sourceInfo.IsDir() {
         throw error("cannot copy a directory")
     }
-    let dst = try os.OpenFile(dstPath, os.O_WRONLY + os.O_CREATE, 0o666) ?? throw error("create returned no destination handle")
+    let dst = try os.OpenFile(dstPath, os.O_WRONLY + os.O_CREATE, 0o666)
     defer try dst.Close() catch err {}
-    let destInfo = try dst.Stat() ?? throw error("missing destination info")
+    let destInfo = try dst.Stat()
     if os.SameFile(sourceInfo, destInfo) {
         throw error("source and destination are the same file")
     }
@@ -46,16 +46,16 @@ fn chunkBuffer(size: int) -> List<byte> {
 
 pub fn copyFileContext(ctx: context.Context, srcPath: string, dstPath: string) -> i64 throws {
     try context.check(ctx)
-    let src = try os.Open(srcPath) ?? throw error("open returned no source handle")
+    let src = try os.Open(srcPath)
     defer try src.Close() catch err {}
-    let sourceInfo = try src.Stat() ?? throw error("missing source info")
+    let sourceInfo = try src.Stat()
     if sourceInfo.IsDir() {
         throw error("cannot copy a directory")
     }
     try context.check(ctx)
-    let dst = try os.OpenFile(dstPath, os.O_WRONLY + os.O_CREATE, 0o666) ?? throw error("create returned no destination handle")
+    let dst = try os.OpenFile(dstPath, os.O_WRONLY + os.O_CREATE, 0o666)
     defer try dst.Close() catch err {}
-    let destInfo = try dst.Stat() ?? throw error("missing destination info")
+    let destInfo = try dst.Stat()
     if os.SameFile(sourceInfo, destInfo) {
         throw error("source and destination are the same file")
     }

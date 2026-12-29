@@ -502,18 +502,15 @@ fn main() throws {
         0 - 1
     }
     println(rejected)
-    let hooks = h.NewHooks("hook", (x) => x + 3) ?? throw error("missing hooks")
+    let hooks = h.NewHooks("hook", (x) => x + 3)
     println(hooks.Label, h.ApplyHook(hooks, 4), hooks.Transform(10))
-    let maybe = try h.Choose(5)
-    println(match maybe {
-        Some(add) => add(7),
-        nil => 0 - 1,
-    })
+    let add = try h.Choose(5)
+    println(add(7))
     let absent = h.MaybeHooks(false)
     let present = h.MaybeHooks(true)
     println(absent == nil)
-    if let found = present {
-        println(found.Label)
+    if present != nil {
+        println(present.Label)
     }
     let (value, partialErr) = raw h.Partial(true)
     if let cause = partialErr {

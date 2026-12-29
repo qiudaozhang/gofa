@@ -169,7 +169,7 @@ fn main() {
 func TestM2Diagnostics(t *testing.T) {
 	for src, want := range map[string]string{
 		"let x = []":                               "empty list",
-		"let x = nil":                              "optional type",
+		"let x = nil":                              "nil requires",
 		"if let x = 1 { println(x) }":              "if let",
 		"let x = [1] x.push(2)":                    "mutable target",
 		"let x = C {}":                             "missing field",

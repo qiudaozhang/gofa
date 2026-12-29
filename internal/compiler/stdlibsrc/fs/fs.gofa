@@ -53,7 +53,7 @@ fn chunkBuffer(size: int) -> List<byte> {
 
 pub fn readBytesContext(ctx: context.Context, path: string) -> List<byte> throws {
     try context.check(ctx)
-    let file = try os.Open(path) ?? throw error("open returned no file")
+    let file = try os.Open(path)
     defer try file.Close() catch err {}
     let buffer = chunkBuffer(4096)
     var out: List<byte> = []
@@ -83,7 +83,7 @@ pub fn readTextContext(ctx: context.Context, path: string) -> string throws {
 
 pub fn writeBytesContext(ctx: context.Context, path: string, data: List<byte>) -> () throws {
     try context.check(ctx)
-    let file = try os.Create(path) ?? throw error("create returned no file")
+    let file = try os.Create(path)
     defer try file.Close() catch err {}
     var offset = 0
     loop {

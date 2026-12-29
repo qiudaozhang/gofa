@@ -23,8 +23,8 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 ### 显式错误与缺值
 
 - `throws`、`try`、`try ... catch`、`throw`、`wrap` 把错误路径写进函数签名；遗漏错误处理会触发 `E0201` 诊断。
-- `T?`、`nil`、`if let`、`?.` 与惰性求值 `??` 区分“有效零值”和“缺失值”，禁止嵌套可选被静默压平。
-- `raw` 不会丢弃同时返回的有效数据与底层 `error`，适合文件和网络等 Go API。
+- `T?`、`nil`、`if let`、`?.` 与惰性求值 `??` 区分“有效零值”和“缺失值”，禁止嵌套可选被静默压平；Go 返回的指针/接口保留 Go nil 语义，不自动包装为 `T?`。
+- `raw` 不会丢弃同时返回的有效数据与底层 `error`，适合文件和网络等 Go API；Go 单 `error` 返回在值/`throw` 上下文作为 `error` 值，在语句/`try` 上下文保留 `throws` 检查。
 
 ### 清晰的类型、可变性与控制流
 
@@ -40,7 +40,8 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 - 跨模块 Gofa 包通过完整导入路径 `import gofa "example.org/lib/util"` 直接导入 Gofa 源码，复用 Go 模块版本、MVS、`replace`、工作区覆盖与离线 vendor；`gofa tidy`/`gofa vendor` 会保留仅在 `.gofa` 中使用的 Go 依赖并生成可校验差异，避免直接 Go 命令误删。
 - 支持调用 Go 泛型函数与使用泛型 Go 类型，可从实参、函数值与 Lambda 回调推导类型实参；以 Go 接口为约束的 Gofa 类型参数可直接传给 Go 接口参数。
 - 本地结构体、枚举、接口、泛型实例和可选类型可作为 Go 泛型类型实参；本地方法可满足 `fmt.Stringer`、`comparable` 以及多方法 Go 接口约束（以显式结构体方法实现）。
-- Gofa 顶层函数、函数值和 Lambda 可适配任意**单方法 Go 接口**，包括 `http.Handler`、`http.HandlerFunc` 及自定义 `Handler`/`Writer` 回调；Go 结构体函数字段、函数返回值等 Go 函数值也可直接调用。
+- Gofa 顶层函数、函数值、结构体方法值和 Lambda 可适配任意**单方法 Go 接口**，包括 `http.Handler`、`http.HandlerFunc` 及自定义 `Handler`/`Writer` 回调；Go 结构体函数字段、函数返回值等 Go 函数值也可直接调用。
+- 支持 `*T` 指针类型和跨包 Go 外部类型身份；推断到的 Go 类型自动导入对应包，未使用 Go 导入与测试失败映射回 `.gofa` 源位置。
 - 生成 Go 包可供 Go 调用方使用，保留公开函数、结构体、枚举和方法的 Go 导出形式；跨 Gofa 包的可选值通过 `GofaUnwrap`/`GofaMakeOption` 在函数、字段与容器边界转换，Go 调用方也可拆包/构造可选值。
 
 ### 可验证且有工具链支撑

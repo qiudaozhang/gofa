@@ -41,13 +41,47 @@ func (c *compiler) declareInterfaces(b *strings.Builder, p program) {
 	}
 }
 func (c *compiler) qualifier(p *types.Package) string {
+	if p == nil {
+		return ""
+	}
 	if p == c.localPkg || (c.pathName != "" && p.Path() == c.pathName) {
 		return ""
 	}
 	if alias := c.aliases[p.Path()]; alias != "" {
 		return alias
 	}
-	return p.Name()
+	if p.Path() == "" {
+		return p.Name()
+	}
+	if c.autoImports == nil {
+		c.autoImports = map[string]string{}
+	}
+	if alias := c.autoImports[p.Path()]; alias != "" {
+		return alias
+	}
+	taken := func(name string) bool {
+		if name == "" {
+			return true
+		}
+		for _, existing := range c.aliases {
+			if existing == name {
+				return true
+			}
+		}
+		for _, existing := range c.autoImports {
+			if existing == name {
+				return true
+			}
+		}
+		return false
+	}
+	base := p.Name()
+	alias := base
+	for i := 1; taken(alias); i++ {
+		alias = fmt.Sprintf("%s%d", base, i)
+	}
+	c.autoImports[p.Path()] = alias
+	return alias
 }
 func (c *compiler) goTypeList(list *types.TypeList) []Type {
 	if list == nil {
@@ -61,8 +95,70 @@ func (c *compiler) goTypeList(list *types.TypeList) []Type {
 }
 func (c *compiler) goType(t types.Type) Type {
 	typ := c.convertGoType(t)
-	c.foreign[typ.String()] = t
+	c.recordForeign(typ, t)
 	return typ
+}
+
+// recordForeign keeps the original go/types object for every component of a
+// converted Go type. Storing only the outer *T breaks cross-package identity
+// checks when the inner named type was never imported directly.
+func (c *compiler) recordForeign(typ Type, t types.Type) {
+	if typ.IsZero() || t == nil {
+		return
+	}
+	if key := typ.String(); key != "" {
+		c.foreign[key] = t
+	}
+	switch typ.kind {
+	case kindOptional:
+		if typ.elem != nil {
+			c.recordForeign(*typ.elem, t)
+		}
+	case kindPointer:
+		if ptr, ok := t.(*types.Pointer); ok && typ.elem != nil {
+			c.recordForeign(*typ.elem, ptr.Elem())
+		}
+	case kindList:
+		if slice, ok := t.(*types.Slice); ok && typ.elem != nil {
+			c.recordForeign(*typ.elem, slice.Elem())
+		}
+	case kindMap:
+		if m, ok := t.(*types.Map); ok && typ.key != nil && typ.val != nil {
+			c.recordForeign(*typ.key, m.Key())
+			c.recordForeign(*typ.val, m.Elem())
+		}
+	case kindChan:
+		if ch, ok := t.(*types.Chan); ok && typ.elem != nil {
+			c.recordForeign(*typ.elem, ch.Elem())
+		}
+	case kindFunc:
+		if sig, ok := t.(*types.Signature); ok {
+			for i, p := range typ.params {
+				if i < sig.Params().Len() {
+					c.recordForeign(p, sig.Params().At(i).Type())
+				}
+			}
+			if typ.result != nil && sig.Results().Len() == 1 {
+				c.recordForeign(*typ.result, sig.Results().At(0).Type())
+			}
+		}
+	case kindTuple:
+		if tuple, ok := t.(*types.Tuple); ok {
+			for i, elem := range typ.args {
+				if i < tuple.Len() {
+					c.recordForeign(elem, tuple.At(i).Type())
+				}
+			}
+		}
+	case kindNamed:
+		if named, ok := types.Unalias(t).(*types.Named); ok && named.TypeArgs() != nil {
+			for i, arg := range typ.args {
+				if i < named.TypeArgs().Len() {
+					c.recordForeign(arg, named.TypeArgs().At(i))
+				}
+			}
+		}
+	}
 }
 func (c *compiler) convertGoType(t types.Type) Type {
 	switch u := t.(type) {
@@ -349,10 +445,6 @@ func (c *compiler) goSignature(e *expr, name string, fn *types.Signature) signat
 	if count == 1 {
 		t := res.At(0).Type()
 		sig.result = c.goType(t)
-		switch t.Underlying().(type) {
-		case *types.Pointer, *types.Interface, *types.Chan, *types.Signature:
-			sig.result = typeOptional(sig.result)
-		}
 	}
 	return sig
 }

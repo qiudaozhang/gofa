@@ -377,6 +377,9 @@ func (p *Project) Load(rel string) error {
 		if f.test == "" {
 			continue
 		}
+		if f.pos.Filename != "" && f.pos.Line > 0 {
+			fmt.Fprintf(&tests, "//line %s:%d:1\n", f.pos.Filename, f.pos.Line)
+		}
 		fmt.Fprintf(&tests, "t.Run(%s,func(t *testing.T){ if err:=%s();err!=nil{t.Fatal(err)} })\n", f.test, f.name)
 	}
 	var testSource []byte

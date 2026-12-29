@@ -157,7 +157,7 @@ let hex = 0xff
 | T? | 明确缺值，不能直接作为 T 使用 |
 | (A, B) | 首版仅限多返回解构及迭代绑定 |
 | `List<T>`、`Map<K, V>`、`[T; N]` | 切片、映射、定长数组 |
-| 外部 Go 引用 | 编译器保留引用身份和可空信息，普通业务代码无需拼写指针 |
+| 外部 Go 引用 | 编译器保留引用身份与 Go nil 语义，普通业务代码无需拼写指针；Gofa 显式 `T?` 用于缺值 |
 | any | Go 动态值，仅在互操作或显式动态操作中使用，可携带 nil |
 
 ```gofa
@@ -302,7 +302,7 @@ loop {
 | `-> Task throws` | 得到任务或失败 | 严格解析必填行 |
 | `-> Task? throws` | 成功时也可能没有任务 | 数据库查找或解析注释行 |
 
-throws 标注函数可能返回错误，? 只参与可选类型、可选访问和缺值处理。私有无值函数可写 `fn save() throws`，公开形式为 `pub fn save() -> () throws`。try 只处理紧随其后的可失败调用，成功后保留原结果的可空性。没有 catch 时，错误返回给调用者，因此外层函数必须声明 throws。带 catch 时可以在普通函数内恢复。
+throws 标注函数可能返回错误，? 只参与可选类型、可选访问和缺值处理。私有无值函数可写 `fn save() throws`，公开形式为 `pub fn save() -> () throws`。try 只处理紧随其后的可失败调用，成功后保留 Gofa 可选结果的可空性；Go 指针/接口返回值仍是 Go nil 语义。没有 catch 时，错误返回给调用者，因此外层函数必须声明 throws。带 catch 时可以在普通函数内恢复。
 
 ```gofa
 let task = try find(id)                     // Task?
@@ -316,7 +316,7 @@ let required = task ?? throw error("任务不存在")
 let foundTask = try find(id) ?? throw error("任务不存在")
 ```
 
-nil 只能写入可选类型或动态边界。普通可选值内部可生成含 value 和 ok 的结构，指针可选值可直接用 nil 表示。禁止重复可选类型。泛型将产生嵌套可选值时拒绝实例化，需显式使用枚举表达两层状态。?. 对已可选结果扁平化，?? 右侧惰性求值。空串、0、false 和空列表都是有效值。
+nil 可写入 Gofa 可选类型、Go 指针/接口/通道/函数值或动态边界；Go 引用保留 Go nil 语义，不自动转成 `T?`。普通可选值内部可生成含 value 和 ok 的结构，指针可选值可直接用 nil 表示。禁止重复可选类型。泛型将产生嵌套可选值时拒绝实例化，需显式使用枚举表达两层状态。?. 对已可选结果扁平化，?? 右侧惰性求值。空串、0、false 和空列表都是有效值。
 
 ```gofa
 fn save(tasks: List<Task>) throws {
@@ -351,9 +351,11 @@ discard try fmt.Println("完成")    // 仅丢弃写入字节数，传播错误
 
 ```gofa
 fn inspect(path: string) throws {
-    let file = try os.Open(path) ?? throw error("没有文件句柄")
+    let file = try os.Open(path)
+    if file == nil { throw error("没有文件句柄") }
     defer try file.Close() catch err { println("关闭失败", err) }
-    let info = try file.Stat() ?? throw error("没有文件信息")
+    let info = try file.Stat()
+    if info == nil { throw error("没有文件信息") }
     println(info.Name())
 }
 ```
@@ -493,12 +495,12 @@ for task in tasks {
 |---|---|
 | int 或 string | int 或 string |
 | (string, string, bool) | 三值解构，bool 不自动转可选 |
-| error | 无值可失败调用 |
+| error | 在值/`throw` 上下文为 `error` 值；`try`/`discard`/语句上下文按 `throws` 检查 |
 | (T, error) | `-> T throws` |
 | (A, B, error) | `-> (A, B) throws` |
-| (*T, error) | `-> T? throws`，保留外部引用身份，成功后仍须证明非空 |
+| (*T, error) | `-> *T throws`，保留外部引用身份与 Go nil，不自动转 `T?` |
 | []byte | `List<byte>`，保留底层 nil 与空切片表示 |
-| 非 error 的接口、指针、函数、通道 | 默认可空，在使用前显式解包 |
+| 非 error 的接口、指针、函数、通道 | 保留 Go 类型与 nil 语义，可直接与 `nil` 比较 |
 
 只识别末位静态类型为 Go 内建 error 或其类型别名的结果。已知成功必不为空的 API 以后可用受审查的声明文件收窄。接口内装有带类型的 nil 指针时，接口本身仍可能非 nil。Gofa 不承诺检测 Go 实现内部的空指针。
 

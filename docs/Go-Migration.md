@@ -13,7 +13,7 @@ Gofa 以 Go 为编译目标，不需要重写运行时或放弃 Go 工具链、�
 | 参数修改 | 指针或切片引用 | `mut x: int` 在签名和调用点写出修改；`mut value` |
 | 错误 | `func f() (int, error)` + `if err != nil` | `fn f() -> int throws` + `try f()` / `try ... catch` / `throw` / `wrap` |
 | 多返回值与错误 | `v, err := g()` | `let (v, err) = raw g()` 或 `let v = try goCall()`（显式 `throws` 映射） |
-| “没有值” | `(T, bool)`、指针、哨兵错误 | `T?` + `if let` / `?.` / `??` / `match ... nil, Some(x)` |
+| “没有值” | `(T, bool)`、指针、哨兵错误 | Go 指针/接口保持 Go nil 语义；Gofa 业务缺值用 `T?` + `if let` / `?.` / `??` / `match ... nil, Some(x)` |
 | 结构体 | `type T struct { ... }` + 方法接收者 | `struct T { field: T }` + 结构体内 `fn method() -> R`（`self`） |
 | 枚举/状态 | `const` + `switch` | `enum` + `match`，穷尽检查缺失分支（`E0401`） |
 | 接口 | 隐式实现 | 显式方法集满足接口；多方法约束用 `struct` 方法实现 |
@@ -117,7 +117,10 @@ next queued
 
 - 继续使用 `go.mod`：`import "example.org/mod/pkg"` 调用 Go 包，别名 `import "example.org/mod/pkg" as p`。
 - Go 的 `(T, error)` 通过 `throws` 映射为 `T`；需要保留有效数据与底层 `error` 时用 `raw call()` 解构。
-- Go 函数值、结构体回调字段、单方法接口（`http.Handler` 等）可直接调用或由函数/Lambda 适配；多方法 Go 接口需要显式结构体方法。
+- Go 单 `error` 返回在 `let e = helper.Err()`、`throw helper.Err()` 中作为 `error` 值；`try helper.Close()`、`discard` 与直接语句继续按 `throws` 检查，未处理报 `E0201`。
+- Go 的指针、接口、通道和函数返回值保留 Go nil 语义，不自动包装成 `T?`；可直接 `== nil` / 赋 `nil`，指针参数可写 `*T`。需要空指针保护时写显式检查，不要添加 `?? throw`。
+- 从 Go 调用推断出的类型（如 `context.Context`）会在生成代码使用它的成员时自动导入对应包；`gofa test` 的失败位置映射回 `_test.gofa` 源行。
+- Go 函数值、结构体回调字段、单方法接口（`http.Handler` 等）可直接调用或由函数/Lambda 适配；Gofa 结构体方法值（如 `app.handle`）也可直接作为 Go 回调；多方法 Go 接口需要显式结构体方法。
 - Go 的泛型类型/函数可用于 Gofa 本地类型、枚举、可选类型作为类型实参；`go/types` 在生成后兜底检查。
 - 生成 Go 保留公开 API：Go 调用方可以 `import` 生成的 Go 包；跨包可选值经 `GofaUnwrap`/`GofaMakeOption` 转换。
 - 详细互操作测试与已知边界见 [M18 记录](Engineering-M18.md) 和 [根 README](../README.md)。

@@ -206,9 +206,9 @@ fn main() throws {
     let data = try os.ReadFile("data")
     try json.Unmarshal(data, mut c)
     println(c.port)
-    let file = try os.Open("data") ?? throw error("missing file")
+    let file = try os.Open("data")
     defer try file.Close() catch err { println(err) }
-    let info = try file.Stat() ?? throw error("missing info")
+    let info = try file.Stat()
     println(info.Name())
 }
 `

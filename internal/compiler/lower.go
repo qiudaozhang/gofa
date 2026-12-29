@@ -200,6 +200,8 @@ func (g *lowerer) eval(e *expr) value {
 	if e.right == nil {
 		typ := g.vars[e.atom]
 		switch {
+		case e.atom == "nil":
+			return value{irLit{"nil"}, Type{}}
 		case e.atom == "true" || e.atom == "false":
 			return value{irLit{e.atom}, typeBasic("bool")}
 		case strings.HasPrefix(e.atom, "\""):

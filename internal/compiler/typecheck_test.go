@@ -80,7 +80,7 @@ func TestTypeCheckDiagnostics(t *testing.T) {
 		{"unknown field", `struct U { name: string } fn main() { let u = U { bad: 1 } }`, "unknown or repeated field bad"},
 		{"field type", `struct U { name: string } fn main() { let u = U { name: 1 } }`, "cannot use int as string in field name"},
 		{"unknown field access", `struct U { name: string } fn main() { let u = U { name: "a" } println(u.missing) }`, "unknown field missing on U"},
-		{"nil needs optional", `fn main() { let x = nil }`, "nil requires an optional type"},
+		{"nil needs optional", `fn main() { let x = nil }`, "nil requires"},
 		{"if let needs optional", `fn main() { if let x = 1 { println(x) } }`, "if let requires optional value"},
 		{"safe access needs optional", `struct U { name: string } fn main() { let u = U { name: "a" } println(u?.name) }`, "?. requires optional receiver"},
 		{"coalesce needs optional", `fn main() { println(1 ?? 2) }`, "?? requires optional value"},

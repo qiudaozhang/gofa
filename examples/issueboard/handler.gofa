@@ -32,7 +32,7 @@ fn handle(w: http.ResponseWriter, r: http.Request, path: string) throws {
         http.Error(w, "unsupported method", 405)
         return
     }
-    let db = try sql.Open("sqlite", path) ?? throw error("database unavailable")
+    let db = try sql.Open("sqlite", path)
     defer try db.Close() catch err { println(err) }
     discard try db.Exec("CREATE TABLE IF NOT EXISTS issues (id TEXT PRIMARY KEY, title TEXT NOT NULL, priority INTEGER NOT NULL CHECK(priority BETWEEN 1 AND 5), closed INTEGER NOT NULL DEFAULT 0)")
     if r.Method == "POST" {
@@ -57,7 +57,7 @@ fn handle(w: http.ResponseWriter, r: http.Request, path: string) throws {
     var title = ""
     var priority = 0
     var closed = false
-    let row = db.QueryRow("SELECT title, priority, closed FROM issues WHERE id = ?", id) ?? throw error("missing row")
+    let row = db.QueryRow("SELECT title, priority, closed FROM issues WHERE id = ?", id)
     try row.Scan(mut title, mut priority, mut closed) catch err {
         if errors.Is(err, sql.ErrNoRows) {
             http.Error(w, "not found", 404)
@@ -66,7 +66,7 @@ fn handle(w: http.ResponseWriter, r: http.Request, path: string) throws {
         throw err
     }
     if r.Method == "PATCH" {
-        let result = try db.Exec("UPDATE issues SET closed = 1 WHERE id = ? AND closed = 0", id) ?? throw error("missing result")
+        let result = try db.Exec("UPDATE issues SET closed = 1 WHERE id = ? AND closed = 0", id)
         let changed = try result.RowsAffected()
         if changed == 0 {
             http.Error(w, "already closed", 409)

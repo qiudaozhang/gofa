@@ -2,8 +2,8 @@ import "net/http/httptest"
 
 test "GET /tasks" {
     register()
-    let req = httptest.NewRequest("GET", "/tasks", nil) ?? throw error("missing request")
-    let rec = httptest.NewRecorder() ?? throw error("missing recorder")
+    let req = httptest.NewRequest("GET", "/tasks", nil)
+    let rec = httptest.NewRecorder()
     http.DefaultServeMux.ServeHTTP(rec, req)
     assert rec.Code == 200
     assert rec.Header().Get("Content-Type") == "application/json"
