@@ -27,7 +27,7 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 - `throws`、`try`、`try ... catch`、`throw`、`wrap` 把错误路径写进函数签名；遗漏错误处理会触发 `gofa.unhandled-error` 诊断。
 - `T?`、`nil`、`if let`、`?.` 与惰性求值 `??` 区分“有效零值”和“缺失值”，禁止嵌套可选被静默压平；Go 返回的指针/接口保留 Go nil 语义，不自动包装为 `T?`。
 - `raw` 不会丢弃同时返回的有效数据与底层 `error`，适合文件和网络等 Go API；Go 单 `error` 返回在值/`throw` 上下文作为 `error` 值，在语句/`try` 上下文保留 `throws` 检查。
-- 迁移友好的语言便利项：顶层 `const`、rune 字面量、字符串 `.bytes()`/`.runes()`、开放切片、元组返回/解构、插值内嵌字符串字面量与 `defer discard f()`。
+- 迁移友好的语言便利项：顶层 `const`、rune 字面量、字符串 `.bytes()`/`.runes()`、开放切片、元组返回/解构（含 `throws` 元组）、`impl` 方法块、`while`/条件 `for`/`break`/`continue`、语句级 `else if` 与 `match`、插值内嵌字符串字面量与 `defer discard f()`。
 
 ### 清晰的类型、可变性与控制流
 

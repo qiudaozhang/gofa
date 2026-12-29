@@ -292,3 +292,150 @@ func (g *lowerer) matchValue(e *expr, expected Type) value {
 	g.emit(irSwitch{clauses: []irClause{{defaultCase: true, body: *sub.body}}})
 	return value{irIdent(result), typ}
 }
+
+func (g *lowerer) matchStatement(e *expr) {
+	input := g.eval(e.base)
+	if elem, ok := input.typ.OptionalElem(); ok {
+		g.matchOptionalStatement(e, input, elem)
+		return
+	}
+	d := e.enumType
+	if len(e.arms) == 0 {
+		fail(e.pos, "empty match")
+	}
+	subject, done := g.temp(), g.temp()
+	g.emit(irOne(":=", irIdent(subject), input.code))
+	g.emit(irOne("=", irIdent("_"), irIdent(subject)))
+	g.emit(irOne(":=", irIdent(done), irLit{"false"}))
+	tag := irExpr(irSel(irIdent(subject), "tag"))
+	importedEnum := d != nil && enumPackage(d) != ""
+	if importedEnum {
+		tag = irCallExpr(irSel(irIdent(subject), "GofaTag"))
+	}
+	if d != nil {
+		cond := irBinary{
+			op: "||", bare: true,
+			x: irBinary{op: "<", x: tag, y: irLit{"1"}, bare: true},
+			y: irBinary{op: ">", x: tag, y: irLit{strconv.Itoa(len(d.variants))}, bare: true},
+		}
+		panicStmt := irExprStmt{irCallNamed("panic", irLit{strconv.Quote("invalid " + d.name + " tag")})}
+		g.emit(irIf{cond: cond, body: []irStmt{panicStmt}})
+	}
+	for _, arm := range e.arms {
+		restore := g.scope()
+		g.mark(arm.pos)
+		v := arm.resolvedVariant
+		var pattern irExpr
+		bind := func() {}
+		switch {
+		case arm.owner != "":
+			if v.tag == 0 {
+				fail(arm.pos, "missing match resolution")
+			}
+			pattern = irBinary{op: "==", x: tag, y: irLit{strconv.Itoa(v.tag)}, bare: true}
+			bind = func() {
+				for i, name := range arm.names {
+					if name == "_" {
+						continue
+					}
+					var field irExpr
+					if importedEnum {
+						field = irCallExpr(irSel(irIdent(subject), enumGetterName(v, i)))
+						typ := v.fields[i].typ
+						field = g.convertFromForeign(value{field, typ}, typ).code
+					} else {
+						field = irSel(irIdent(subject), v.slot(i))
+					}
+					g.emit(irOne(":=", irIdent(name), field))
+					g.emit(irOne("=", irIdent("_"), irIdent(name)))
+					g.bind(name, v.fields[i].typ, false)
+				}
+			}
+		case len(arm.literals) > 0:
+			var tests []irExpr
+			for _, lit := range arm.literals {
+				tests = append(tests, irBinary{op: "==", x: irIdent(subject), y: irLit{lit}, bare: true})
+			}
+			pattern = tests[0]
+			for _, t := range tests[1:] {
+				pattern = irBinary{op: "||", x: pattern, y: t, bare: true}
+			}
+		default:
+			pattern = irLit{"true"}
+			if arm.binding != "" && arm.binding != "_" {
+				name := arm.binding
+				bind = func() {
+					g.emit(irOne(":=", irIdent(name), irIdent(subject)))
+					g.emit(irOne("=", irIdent("_"), irIdent(name)))
+					g.bind(name, input.typ, false)
+				}
+			}
+		}
+		armBody := g.collect(func() {
+			bind()
+			if arm.guard != nil {
+				guard := g.eval(arm.guard)
+				inner := g.collect(func() {
+					g.block(arm.body, nil)
+					g.emit(irOne("=", irIdent(done), irLit{"true"}))
+				})
+				g.emit(irIf{cond: guard.code, body: inner})
+			} else {
+				g.block(arm.body, nil)
+				g.emit(irOne("=", irIdent(done), irLit{"true"}))
+			}
+		})
+		cond := irBinary{op: "&&", bare: true, x: irNot(irIdent(done)), y: irParen{pattern}}
+		g.emit(irIf{cond: cond, body: armBody})
+		restore()
+	}
+	g.emit(irOne("=", irIdent("_"), irIdent(done)))
+}
+
+func (g *lowerer) matchOptionalStatement(e *expr, input value, elem Type) {
+	opt, done := g.temp(), g.temp()
+	g.emit(irOne(":=", irIdent(opt), input.code))
+	g.emit(irOne(":=", irIdent(done), irLit{"false"}))
+	for _, arm := range e.arms {
+		restore := g.scope()
+		var pattern irExpr
+		switch {
+		case arm.nilPattern:
+			pattern = irNot(irSel(irIdent(opt), "ok"))
+		case arm.somePattern:
+			pattern = irSel(irIdent(opt), "ok")
+		default:
+			pattern = irLit{"true"}
+		}
+		armBody := g.collect(func() {
+			if arm.somePattern {
+				for _, name := range arm.names {
+					if name != "_" {
+						g.emit(irOne(":=", irIdent(name), irSel(irIdent(opt), "item")))
+						g.emit(irOne("=", irIdent("_"), irIdent(name)))
+						g.bind(name, elem, false)
+					}
+				}
+			} else if arm.binding != "" && arm.binding != "_" {
+				g.emit(irOne(":=", irIdent(arm.binding), irIdent(opt)))
+				g.emit(irOne("=", irIdent("_"), irIdent(arm.binding)))
+				g.bind(arm.binding, input.typ, false)
+			}
+			if arm.guard != nil {
+				guard := g.eval(arm.guard)
+				inner := g.collect(func() {
+					g.block(arm.body, nil)
+					g.emit(irOne("=", irIdent(done), irLit{"true"}))
+				})
+				g.emit(irIf{cond: guard.code, body: inner})
+			} else {
+				g.block(arm.body, nil)
+				g.emit(irOne("=", irIdent(done), irLit{"true"}))
+			}
+		})
+		cond := irBinary{op: "&&", bare: true, x: irNot(irIdent(done)), y: irParen{pattern}}
+		g.emit(irIf{cond: cond, body: armBody})
+		restore()
+	}
+	g.emit(irOne("=", irIdent("_"), irIdent(done)))
+}

@@ -155,6 +155,8 @@ func (v *validator) block(body []statement, scope *localScope) {
 			if s.other != nil {
 				v.block(s.other, newScope(scope, s.otherStart, s.otherEnd))
 			}
+		case "match":
+			v.matchExpr(s.value, scope)
 		case "loop":
 			v.block(s.body, newScope(scope, s.bodyStart, s.bodyEnd))
 		case "return", "arrow", "throw", "assert", "defer", "go", "discard", "expr":
@@ -285,7 +287,11 @@ func (v *validator) matchExpr(e *expr, scope *localScope) {
 		if arm.guard != nil {
 			v.expr(arm.guard, child)
 		}
-		v.expr(arm.result, child)
+		if arm.statement {
+			v.block(arm.body, child)
+		} else {
+			v.expr(arm.result, child)
+		}
 	}
 }
 

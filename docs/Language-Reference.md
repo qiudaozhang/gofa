@@ -23,9 +23,9 @@
 |---|---|
 | `fn name(a: T, mut b: U) -> R throws { ... }` | 函数；`throws` 表示可能失败；`-> ()` 或省略表示无返回值；表达式体可写 `=> expr` |
 | `fn name<T: Constraint>(x: T) -> T` | 泛型函数或方法；约束可以是接口，也可以是 Go 接口约束 |
-| `fn name() -> (A, B)` | 元组结果（首版仅支持函数/方法返回与 `let (a, b) = call()` 解构，不支持 `throws` 元组结果） |
+| `fn name() -> (A, B)` | 元组结果，支持函数/方法返回与 `let (a, b) = call()` 解构；可同时声明 `throws`，此时 `try call()` 按元组解构并传播错误 |
 | `const name = expr` / `const name: T = expr` | 顶层常量；支持 `pub const` 与常量间引用 |
-| `struct Name { field: T ... }` | 记录；字段默认私有，`pub field: T` 公开；可含方法 |
+| `struct Name { field: T ... }` | 记录；字段默认私有，`pub field: T` 公开；方法可写在 struct 体内，也可写在 `impl Name { ... }` 块中（允许拆分多个块） |
 | `enum Name { A B(x: T) C(x: T, y: U) }` | 枚举；变体可带载荷；可与 `match` 穷尽检查配合 |
 | `interface Name { fn method(a: T) -> R }` | 接口；结构体以显式方法实现 |
 | `struct Box<T> { value: T }` | 泛型记录；`Box<T>` 可作类型 |
@@ -52,8 +52,8 @@
 - 可选访问：`value?.field`（只支持字段，不支持 `value?.method()`）、`index ?? fallback`（右侧惰性求值；`??` 优先级最低且右结合，比较时写 `(value ?? 0) == 1`）、`match opt { nil => ... Some(x) => ... }`、`if let x = opt { ... }`。
 - 字符串插值 `"文本 ${expr}"` 内可直接写嵌套字符串字面量、原始字符串、花括号与注释；反引号 `\`...\`` 为原始字符串。
 - 字符串方法：`len()` / `byteLen()` 返回字节长度，`bytes() -> List<byte>`、`runes() -> List<rune>` 返回拷贝。
-- `if cond { ... } else { ... }` 可作有值表达式，两个分支须产生兼容类型；有值 `if` 表达式可连续写 `else if`，语句级 `if` 需嵌套 `else { if ... }`（不支持语句级 `else if` 简写）。
-- `match subject { pattern => expr, ... }`：支持枚举变体、字面量、`|` 备选、守卫 `if`、`_` 通配、`nil`/`Some(x)`、`Some(x) if cond`；要求穷尽（否则 `gofa.non-exhaustive-match`）。`match` 只能作表达式（赋值、`return`、函数表达式体等），不能作独立语句；分支结果不能直接写 `throw`，错误分支用语句级 `if`/`throw` 或辅助函数。
+- `if cond { ... } else { ... }` 可作有值表达式，两个分支须产生兼容类型；有值和语句级 `if` 都支持连续 `else if`。
+- `match subject { pattern => expr, ... }`：支持枚举变体、字面量、`|` 备选、守卫 `if`、`_` 通配、`nil`/`Some(x)`、`Some(x) if cond`；要求穷尽（否则 `gofa.non-exhaustive-match`）。在语句位置可写语句级 `match`，分支写成 `pattern => { ... }` 代码块或单个语句（如 `pattern => label = "x",`），块分支后可省略逗号；语句级分支内可使用赋值、`return`/`throw`/`break`/`continue` 等语句，但不再产出 `match` 值。表达式分支仍不能直接写 `throw`。
 - Lambda：`x => x * 2`、`(a, b) => a + b`、`() => expr`（表达式体，参数类型由上下文提供；不支持带块 Lambda）。
 - 列表/Map 字面量：`[1, 2, 3]`、`{ 1: "a" }`；Map 字面量不写 `Map<K, V>` 前缀，由类型标注或上下文确定键值类型；空字面量需要类型上下文。
 
@@ -61,8 +61,8 @@
 
 - `let name = expr`、`let name: T = expr`、`var name = expr`；支持元组解构（`let (a, b) = pair()`，`_` 忽略）与结构体按字段名解构：
   `let { x, y: py, ignored: _ } = point`。
-- `if` / `if let`（支持 `if let x = opt { ... } else { ... }`），`for` 区间与集合迭代，`for (index, value) in values.enumerated()`，`for` 通道迭代，`while` 未实现，使用 `loop { ... }` 无限循环配合 `return`/`break`。
-- `break`、`continue`、`return`；`break`/`continue` 只在 `loop { ... }` 内可用（`for` 循环中用条件守卫，不直接 `break`/`continue`）；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
+- `if` / `if let`（支持 `if let x = opt { ... } else if ... else { ... }`）；`for` 区间与集合迭代、`for (index, value) in values.enumerated()`、`for` 通道迭代；`while cond { ... }` 与 `for cond { ... }` 条件循环；`loop { ... }` 无限循环。
+- `break`、`continue`、`return`；`break`/`continue` 可用于 `loop`、`while`、条件 `for` 和集合/区间 `for` 循环；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
 - `go call()` 启动不返回结果的非 `throws` 调用；`select` 支持通道发送/接收与 `default`。
 - 测试声明：`test "名称" { ... }`，`assert condition` 仅在测试中可用。
 
@@ -94,7 +94,7 @@ caught: bad input
 42,0
 ```
 
-- `throws` 在签名末尾；`throw value` 仅允许在 `throws` 函数中或经 `try ... catch` 恢复。
+- `throws` 在签名末尾；`throw value` 仅允许在 `throws` 函数中或经 `try ... catch` 恢复。带元组结果的函数也可声明 `throws`，调用时用 `let (a, b) = try query()` 解构并传播错误，或使用 `try ... catch` 提供兜底元组。
 - `try expr catch err { ... }` 是表达式：`catch` 分支必须产生与 `try` 成功结果 `T` 兼容的值，或在分支内 `return`/`throw` 退出；外层 `let x: T?` 标注不会让 `catch` 接受 `nil`（需要缺值时在辅助函数内 `return nil`，或让辅助函数返回 `bool` 表示是否成功）。void 调用可用空 `catch` 块或直接写处理语句忽略/处理错误。错误值可直接 `${err}` 插值或传给 `std/errors`。
 - 调用可能失败的函数时必须处理错误：`try call()`（向上传播或由外层 `try ... catch` 捕获）、`try call() catch err { ... }`、`discard call()`（明确丢弃结果与错误），或交给 `defer` 中显式处理。
 - `wrap(err, "message")` 保留 Go `%w` 原因链；`raw call()` 保留 Go 多返回值中的有效数据与末位 `error`，配合 `if let`/解构使用。

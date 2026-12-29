@@ -172,6 +172,7 @@ type expr struct {
 	handler             string
 	recovery            []statement
 	thenBody, elseBody  []statement
+	matchFlow           controlFlow
 }
 
 const maxParseDepth = 256
@@ -318,6 +319,24 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 
 				m.explicit = true
 				out.interfaces[name] = append(out.interfaces[name], m)
+			}
+			continue
+		}
+		if p.take("impl") {
+			target := p.ident()
+			if p.word == "<" {
+				_ = p.typeParams()
+			}
+			p.need("{")
+			for !p.take("}") {
+				pub := p.take("pub")
+				mut := p.take("mut")
+				if p.word != "fn" {
+					fail(p.pos, "expected fn in impl %s, got %q", target, p.word)
+				}
+				m := p.function(pub, target)
+				m.mutable = mut
+				out.funcs = append(out.funcs, m)
 			}
 			continue
 		}
@@ -692,6 +711,85 @@ func (p *parser) jsonFieldName(f field) string {
 	return key
 }
 
+// forRangeAhead distinguishes `for bindings in expr` from a condition loop
+// such as `for rows.Next()`. It only scans the current header before `{`.
+func (p *parser) forRangeAhead() bool {
+	if p.word == "mut" {
+		return true
+	}
+	offset := p.tokenStart + len(p.word)
+	if p.word == "(" {
+		end := p.matchingParen(p.tokenStart)
+		if end < 0 {
+			return false
+		}
+		offset = end + 1
+	}
+	return p.keywordAt(offset) == "in"
+}
+
+func (p *parser) keywordAt(offset int) string {
+	i := offset
+	for i < len(p.source) {
+		c := p.source[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			i++
+		case c == '/' && i+1 < len(p.source) && p.source[i+1] == '/':
+			i += 2
+			for i < len(p.source) && p.source[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < len(p.source) && p.source[i+1] == '*':
+			end := strings.Index(p.source[i+2:], "*/")
+			if end < 0 {
+				return ""
+			}
+			i += 2 + end + 2
+		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_':
+			start := i
+			i++
+			for i < len(p.source) {
+				c = p.source[i]
+				if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' {
+					i++
+					continue
+				}
+				break
+			}
+			return p.source[start:i]
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+func (p *parser) matchingParen(open int) int {
+	depth := 0
+	for i := open; i < len(p.source); i++ {
+		switch p.source[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		case '"', '`', '\'':
+			quote := p.source[i]
+			i++
+			for i < len(p.source) && p.source[i] != quote {
+				if p.source[i] == '\\' && quote != '`' {
+					i++
+				}
+				i++
+			}
+		}
+	}
+	return -1
+}
+
 func (p *parser) take(w string) bool {
 	if p.word != w {
 		return false
@@ -863,6 +961,37 @@ func (p *parser) function(public bool, owner string) *function {
 	}
 	return f
 }
+func (p *parser) ifStatement(st statement) statement {
+	st.kind = "if"
+	if p.take("let") {
+		st.namePos = p.pos
+		st.name = p.ident()
+		p.need("=")
+	}
+	st.value = p.expression(0)
+	var span sourceRange
+	st.body, span = p.blockRange()
+	st.bodyStart, st.bodyEnd = span.start, span.end
+	if p.take("else") {
+		if p.word == "if" {
+			start := p.pos.Offset
+			nestedPos := p.pos
+			p.next()
+			nested := p.ifStatement(statement{pos: nestedPos})
+			st.other = []statement{nested}
+			st.otherStart = start
+			st.otherEnd = nested.bodyEnd
+			if nested.otherEnd > st.otherEnd {
+				st.otherEnd = nested.otherEnd
+			}
+			return st
+		}
+		st.other, span = p.blockRange()
+		st.otherStart, st.otherEnd = span.start, span.end
+	}
+	return st
+}
+
 func (p *parser) block() []statement {
 	body, _ := p.blockRange()
 	return body
@@ -880,160 +1009,161 @@ func (p *parser) blockRange() ([]statement, sourceRange) {
 			p.next()
 			return body, sourceRange{start, end}
 		}
-		st := statement{pos: p.pos}
-		var span sourceRange
-		switch {
-		case p.word == "break" || p.word == "continue":
-			st.kind = p.word
-			p.next()
-			p.take(";")
-			body = append(body, st)
-			continue
-		case p.take("go"):
-			st.kind = "go"
-		case p.take("loop"):
-			st.kind = "loop"
-			st.body, span = p.blockRange()
-			st.bodyStart, st.bodyEnd = span.start, span.end
-			body = append(body, st)
-			continue
-		case p.take("select"):
-			st.kind = "select"
-			st.body = p.selectCases()
-			body = append(body, st)
-			continue
-		case p.take("for"):
-			st.kind = "for"
-			st.mutable = p.take("mut")
-			st.names, st.bindingPos = p.bindings()
-			p.need("in")
-			st.value = p.expression(0)
-			if p.take(".") {
-				p.need(".")
-				st.op = p.word
-				if !p.take("=") {
-					p.need("<")
-				}
-				st.target = p.expression(0)
-			}
-			st.body, span = p.blockRange()
-			st.bodyStart, st.bodyEnd = span.start, span.end
-			body = append(body, st)
-			continue
-		case p.take("if"):
-			st.kind = "if"
-			if p.take("let") {
-				st.namePos = p.pos
-				st.name = p.ident()
-				p.need("=")
-			}
+		body = append(body, p.parseStatement())
+	}
+}
+
+func (p *parser) parseStatement() statement {
+	st := statement{pos: p.pos}
+	var span sourceRange
+	switch {
+	case p.word == "break" || p.word == "continue":
+		st.kind = p.word
+		p.next()
+		p.take(";")
+		return st
+	case p.take("go"):
+		st.kind = "go"
+	case p.take("loop"):
+		st.kind = "loop"
+		st.body, span = p.blockRange()
+		st.bodyStart, st.bodyEnd = span.start, span.end
+		return st
+	case p.take("select"):
+		st.kind = "select"
+		st.body = p.selectCases()
+		return st
+	case p.take("while"):
+		st.kind = "for"
+		st.value = p.expression(0)
+		st.body, span = p.blockRange()
+		st.bodyStart, st.bodyEnd = span.start, span.end
+		return st
+	case p.take("for"):
+		st.kind = "for"
+		if !p.forRangeAhead() {
 			st.value = p.expression(0)
 			st.body, span = p.blockRange()
 			st.bodyStart, st.bodyEnd = span.start, span.end
-			if p.take("else") {
-				st.other, span = p.blockRange()
-				st.otherStart, st.otherEnd = span.start, span.end
+			return st
+		}
+		st.mutable = p.take("mut")
+		st.names, st.bindingPos = p.bindings()
+		p.need("in")
+		st.value = p.expression(0)
+		if p.take(".") {
+			p.need(".")
+			st.op = p.word
+			if !p.take("=") {
+				p.need("<")
 			}
-			body = append(body, st)
-			continue
-		case p.word == "let" || p.word == "var":
-			st.mutable = p.word == "var"
+			st.target = p.expression(0)
+		}
+		st.body, span = p.blockRange()
+		st.bodyStart, st.bodyEnd = span.start, span.end
+		return st
+	case p.take("if"):
+		return p.ifStatement(st)
+	case p.take("match"):
+		st.kind = "match"
+		st.value = p.match(st.pos, true)
+		return st
+	case p.word == "let" || p.word == "var":
+		st.mutable = p.word == "var"
+		p.next()
+		st.kind = "let"
+		if p.word == "{" {
 			p.next()
-			st.kind = "let"
-			if p.word == "{" {
-				p.next()
-				st.fields = []string{}
-				for !p.take("}") {
-					fieldPos := p.pos
-					field := p.ident()
-					bindingPos := fieldPos
-					binding := field
-					if p.take(":") {
-						bindingPos = p.pos
-						if p.take("_") {
-							binding = "_"
-						} else {
-							binding = p.ident()
-						}
-					}
-					st.fields = append(st.fields, field)
-					st.names = append(st.names, binding)
-					st.fieldPos = append(st.fieldPos, fieldPos)
-					st.bindingPos = append(st.bindingPos, bindingPos)
-					if !p.take(",") {
-						p.need("}")
-						break
+			st.fields = []string{}
+			for !p.take("}") {
+				fieldPos := p.pos
+				field := p.ident()
+				bindingPos := fieldPos
+				binding := field
+				if p.take(":") {
+					bindingPos = p.pos
+					if p.take("_") {
+						binding = "_"
+					} else {
+						binding = p.ident()
 					}
 				}
-				if len(st.names) > 0 {
-					st.name = st.names[0]
+				st.fields = append(st.fields, field)
+				st.names = append(st.names, binding)
+				st.fieldPos = append(st.fieldPos, fieldPos)
+				st.bindingPos = append(st.bindingPos, bindingPos)
+				if !p.take(",") {
+					p.need("}")
+					break
 				}
-			} else {
-				if p.word != "(" {
-					st.namePos = p.pos
-				}
-				st.names, st.bindingPos = p.bindings()
+			}
+			if len(st.names) > 0 {
 				st.name = st.names[0]
 			}
-			if p.take(":") {
-				st.typ = p.typeName()
+		} else {
+			if p.word != "(" {
+				st.namePos = p.pos
 			}
-			p.need("=")
-		case p.take("assert"):
-			st.kind = "assert"
-		case p.take("defer"):
-			st.kind = "defer"
-			if p.take("discard") {
-				st.op = "discard"
-			}
-		case p.take("throw"):
-			st.kind = "throw"
-		case p.take("discard"):
-			st.kind = "discard"
-		case p.take("return"):
-			st.kind = "return"
-			if p.word == "}" || p.word == ";" || p.pos.Line > st.pos.Line {
-				p.take(";")
-				body = append(body, st)
-				continue
-			}
-		default:
-			st.kind = "expr"
+			st.names, st.bindingPos = p.bindings()
+			st.name = st.names[0]
 		}
-		if st.kind == "let" && p.take("<-") {
-			st.kind = "receive"
+		if p.take(":") {
+			st.typ = p.typeName()
 		}
-		raw := st.kind == "let" && p.take("raw")
-		start := p.tokenStart
-		st.value = p.expression(0)
-		st.valueEnd = p.lastEnd
-		if raw {
-			if len(st.names) < 2 {
-				fail(st.pos, "raw requires destructuring")
-			}
-			st.value.raw = true
+		p.need("=")
+	case p.take("assert"):
+		st.kind = "assert"
+	case p.take("defer"):
+		st.kind = "defer"
+		if p.take("discard") {
+			st.op = "discard"
 		}
-		if st.kind == "assert" {
-			st.name = strings.TrimSpace(p.source[start:p.tokenStart])
+	case p.take("throw"):
+		st.kind = "throw"
+	case p.take("discard"):
+		st.kind = "discard"
+	case p.take("return"):
+		st.kind = "return"
+		if p.word == "}" || p.word == ";" || p.pos.Line > st.pos.Line {
+			p.take(";")
+			return st
 		}
-		if st.kind == "expr" && p.take("<-") {
-			st.kind = "send"
-			st.target = st.value
-			st.value = p.expression(0)
-		}
-		if st.kind == "expr" && (p.word == "=" || p.word == "+=" || p.word == "-=") {
-			st.kind = "assign"
-			st.target = st.value
-			st.op = p.word
-			p.next()
-			st.value = p.expression(0)
-		}
-		if p.word == "?" {
-			fail(st.pos, "replace postfix ? with try before the call")
-		}
-		p.take(";")
-		body = append(body, st)
+	default:
+		st.kind = "expr"
 	}
+	if st.kind == "let" && p.take("<-") {
+		st.kind = "receive"
+	}
+	raw := st.kind == "let" && p.take("raw")
+	start := p.tokenStart
+	st.value = p.expression(0)
+	st.valueEnd = p.lastEnd
+	if raw {
+		if len(st.names) < 2 {
+			fail(st.pos, "raw requires destructuring")
+		}
+		st.value.raw = true
+	}
+	if st.kind == "assert" {
+		st.name = strings.TrimSpace(p.source[start:p.tokenStart])
+	}
+	if st.kind == "expr" && p.take("<-") {
+		st.kind = "send"
+		st.target = st.value
+		st.value = p.expression(0)
+	}
+	if st.kind == "expr" && (p.word == "=" || p.word == "+=" || p.word == "-=") {
+		st.kind = "assign"
+		st.target = st.value
+		st.op = p.word
+		p.next()
+		st.value = p.expression(0)
+	}
+	if p.word == "?" {
+		fail(st.pos, "replace postfix ? with try before the call")
+	}
+	p.take(";")
+	return st
 }
 
 var precedence = map[string]int{"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 3, "<=": 3, ">": 3, ">=": 3, "+": 4, "-": 4, "*": 5, "/": 5, "%": 5}
@@ -1115,7 +1245,7 @@ func (p *parser) expression(min int) *expr {
 		p.next()
 	case scanner.Ident:
 		if p.take("match") {
-			return p.match(pos)
+			return p.match(pos, false)
 		}
 		if p.take("throw") {
 			e.kind = "raise"

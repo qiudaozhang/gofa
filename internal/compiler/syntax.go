@@ -25,6 +25,8 @@ type matchArm struct {
 	owner, variant, binding string
 	names, literals         []string
 	guard, result           *expr
+	body                    []statement
+	statement               bool
 }
 
 func (p *parser) enumeration(public bool) *enumeration {
@@ -104,7 +106,7 @@ func (p *parser) beforeArrow() *expr {
 	p.stopArrow = old
 	return v
 }
-func (p *parser) match(pos scanner.Position) *expr {
+func (p *parser) match(pos scanner.Position, statementMode bool) *expr {
 	e := &expr{kind: "match", pos: pos, base: p.expression(0)}
 	p.need("{")
 	for !p.take("}") {
@@ -171,10 +173,28 @@ func (p *parser) match(pos scanner.Position) *expr {
 			a.guard = p.beforeArrow()
 		}
 		p.need("=>")
-		a.result = p.expression(0)
+		blockArm := false
+		if statementMode {
+			a.statement = true
+			if p.word == "{" {
+				blockArm = true
+				a.body, _ = p.blockRange()
+			} else {
+				a.body = []statement{p.parseStatement()}
+			}
+		} else {
+			a.result = p.expression(0)
+		}
 		a.scopeEnd = p.pos.Offset
 		e.arms = append(e.arms, a)
 		if !p.take(",") {
+			if blockArm {
+				if p.word == "}" {
+					p.need("}")
+					break
+				}
+				continue
+			}
 			p.need("}")
 			break
 		}

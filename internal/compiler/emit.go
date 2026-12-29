@@ -707,6 +707,13 @@ func (c *compiler) generate(f *function) {
 			if !ends {
 				g.emit(irReturn{values: []irExpr{irLit{"nil"}}})
 			}
+		} else if f.result.kind == kindTuple {
+			parts := make([]string, 0, len(f.result.args)+1)
+			for _, arg := range f.result.args {
+				parts = append(parts, arg.String())
+			}
+			parts = append(parts, "error")
+			result = "(" + strings.Join(parts, ",") + ")"
 		} else {
 			result = "(" + result + ",error)"
 		}

@@ -345,16 +345,60 @@ func (g *lowerer) tupleValues(e *expr) []irExpr {
 		return o.values
 	}
 	call, pkg := g.tupleCallExpr(e)
-	values := make([]irExpr, len(e.typ.args))
-	for i := range values {
-		values[i] = irIdent(g.temp())
+	slots := make([]irExpr, len(e.typ.args))
+	for i := range slots {
+		slots[i] = irIdent(g.temp())
 	}
-	g.emit(irAssign(":=", values, []irExpr{call}))
+	lhs := append([]irExpr(nil), slots...)
+	throws := e.call != nil && e.call.throws
+	var errName string
+	if throws {
+		errName = g.temp()
+		lhs = append(lhs, irIdent(errName))
+	}
+	g.emit(irAssign(":=", lhs, []irExpr{call}))
+	values := slots
 	if pkg != "" {
-		values = append([]irExpr(nil), values...)
+		converted := append([]irExpr(nil), slots...)
 		for i, typ := range e.typ.args {
-			values[i] = g.convertFromForeign(value{values[i], typ}, e.target.result.args[i]).code
+			converted[i] = g.convertFromForeign(value{converted[i], typ}, e.target.result.args[i]).code
 		}
+		values = converted
+	}
+	if throws {
+		var handler []irStmt
+		if e.handler != "" {
+			restore := g.scope()
+			g.bind(e.handler, typeBasic("error"), false)
+			handler = g.collect(func() {
+				g.emit(irOne(":=", irIdent(e.handler), irIdent(errName)))
+				g.emit(irOne("=", irIdent("_"), irIdent(e.handler)))
+				prefix := e.recovery
+				var last *statement
+				if len(prefix) > 0 && prefix[len(prefix)-1].kind == "expr" {
+					last = &prefix[len(prefix)-1]
+					prefix = prefix[:len(prefix)-1]
+				}
+				if len(prefix) > 0 {
+					g.block(prefix, nil)
+				}
+				if last != nil {
+					recovered := g.tupleValues(last.value)
+					for i := range slots {
+						if i < len(recovered) {
+							g.emit(irOne("=", slots[i], recovered[i]))
+						}
+					}
+				}
+			})
+			restore()
+		} else {
+			handler = []irStmt{irPropagate{err: irIdent(errName)}}
+		}
+		g.emit(irIf{
+			cond: irBinary{op: "!=", x: irIdent(errName), y: irLit{"nil"}},
+			body: handler,
+		})
 	}
 	return values
 }

@@ -98,11 +98,6 @@ func TestControlFlowDiagnostics(t *testing.T) {
 			"expected loop", "gofa.semantic-error",
 		},
 		{
-			"continue in for",
-			`fn main() { for n in [1, 2] { if n == 1 { continue } } }`,
-			"use an if guard", "gofa.semantic-error",
-		},
-		{
 			"continue outside loop",
 			`fn main() { continue }`,
 			"expected loop", "gofa.semantic-error",

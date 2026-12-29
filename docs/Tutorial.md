@@ -133,11 +133,11 @@ fn main() {
 
 - `if 条件 { ... } else { ... }` 的条件不写括号。
 - `if` 也可以作为有值表达式：`let label = if score >= 60 { "pass" } else { "fail" }`；有值 `if` 可以写 `else if`。
-- 语句级 `if` 不支持 `else if` 简写，需要写成嵌套的 `else { if ... }`。
+- 语句级 `if` 同样支持 `else if` 链。
 - `for value in list { ... }` 遍历集合；`for n in 1..=4 { ... }` 遍历闭区间，`1..<4` 是左闭右开。
 - 需要索引时用 `.enumerated()`：`for (index, value) in values.enumerated()`。
-- 没有 `while`。无限循环写 `loop { ... }`，用 `break` 退出、`continue` 跳过本次。
-- `break`/`continue` 只能在 `loop` 中使用，不能在 `for` 中使用；`for` 中需要跳过元素时用 `if` 条件包住逻辑。
+- 条件循环可写 `while cond { ... }` 或 `for cond { ... }`；无限循环写 `loop { ... }`。
+- `break`/`continue` 可用于 `loop`、`while` 和 `for` 循环。
 
 ```gofa runnable
 fn main() {
@@ -271,7 +271,7 @@ fn main() {
 
 ## 7. 枚举与 `match`
 
-枚举用 `enum` 声明，变体可以带载荷，例如 `Command.Add(title: string)`。`match` 必须穷尽所有枚举变体，否则编译器报告 `gofa.non-exhaustive-match`。`match` 是表达式，只能出现在赋值右侧、`return` 后或函数表达式体等需要值的位置，不能单独作为语句；分支里也不能直接写 `throw`，需要错误分支时先在 `match` 外写 `if`/`throw`，或把逻辑放到会 `throws` 的辅助函数里。
+枚举用 `enum` 声明，变体可以带载荷，例如 `Command.Add(title: string)`。`match` 必须穷尽所有枚举变体，否则编译器报告 `gofa.non-exhaustive-match`。`match` 可作表达式用于赋值右侧、`return` 后等；也可作独立语句，分支写成 `pattern => { ... }` 代码块或单个语句（块分支后可省略逗号），在分支内执行赋值、`break`/`continue` 等语句。
 
 ```gofa runnable
 enum Command {
@@ -367,7 +367,7 @@ invalid: strconv.Atoi: parsing "bad": invalid syntax
 invalid=0
 ```
 
-`try ... catch` 是表达式，不是语句块；`catch` 分支必须产生与 `try` 成功结果相同的类型 `T`，外层变量标注不会改变这个要求。例如 `let x: int? = try parse() catch err { nil }` 不行，因为 `parse()` 的成功类型是 `int`，`nil` 不是 `int`。如果失败时要得到 `T?`，把逻辑放进辅助函数，在 `catch` 里 `return nil` 结束整个函数；如果只是想在 `for` 循环中跳过坏记录，可以让辅助函数返回 `bool` 表示是否处理成功（注意 `for` 中不能写 `continue`）。错误值可以直接用 `${err}` 插值成字符串，也可以用 `std/errors` 判断错误链。
+`try ... catch` 是表达式，不是语句块；`catch` 分支必须产生与 `try` 成功结果相同的类型 `T`，外层变量标注不会改变这个要求。例如 `let x: int? = try parse() catch err { nil }` 不行，因为 `parse()` 的成功类型是 `int`，`nil` 不是 `int`。如果失败时要得到 `T?`，把逻辑放进辅助函数，在 `catch` 里 `return nil` 结束整个函数；如果只是想在 `for` 循环中跳过坏记录，可以让辅助函数返回 `bool` 表示是否处理成功。错误值可以直接用 `${err}` 插值成字符串，也可以用 `std/errors` 判断错误链。
 
 `void` 调用（成功结果是 `()`）的 `try ... catch` 可以在 `catch` 块里直接写语句；如果 `try` 成功类型是 `T`，却在 `catch` 分支里只写了一个返回 `()` 的调用，就会看到 `cannot use () as T in catch expression`，这时要让分支给出 `T` 类型的值或在分支里 `return`/`throw`。
 
@@ -625,11 +625,11 @@ fn main() {
 | 可能失败 | `fn f() -> T throws`，调用 `let x = try f()` | 忘记 `throws` 或直接裸调用 |
 | 忽略结果 | `discard f()`；想传播错误写 `discard try f()` | 用 `_ = f()` |
 | 条件 | `if x > 0 { ... }` | 给条件加括号 `if (x > 0)` |
-| 多分支条件 | 有值 `if` 可写 `else if`；语句级写嵌套 `else { if ... }` | 语句级直接写 `else if` |
-| 循环 | `for x in xs { ... }`、`for i in 0..<3 { ... }`、`loop { ... }` | 写 `while`；在 `for` 中用 `break`/`continue` |
+| 多分支条件 | 有值/语句级 `if` 均可写 `else if` | — |
+| 循环 | `for x in xs { ... }`、`for i in 0..<3 { ... }`、`while cond { ... }`、`for cond { ... }`、`loop { ... }`；各类循环都支持 `break`/`continue` | — |
 | Map 字面量 | `var m: Map<string, int> = { "a": 1 }` | 写 `Map<string, int> { "a": 1 }` |
 | 取 Map 值 | `m["a"] ?? 0` 或 `let (v, ok) = m.getEntry("a")` | 把 `getEntry` 当普通表达式用 |
-| 枚举匹配 | `return match x { ... }` 且覆盖所有分支 | 把 `match` 当独立语句或分支里直接 `throw` |
+| 枚举匹配 | 表达式 `match` 或语句级 `match`，均覆盖所有分支 | 表达式 `match` 分支里直接写 `throw` |
 | 打印 | `println("hi", x)` | 把 `print`/`println` 当字符串方法 |
 | 可选值 | `T?`、`nil`、`if let`、`??`、`?.field` | 对 Go 指针套用 Gofa `T?`；写 `obj?.method()` |
 | 导入 Gofa 包 | `import gofa "lib"` | 写成本地文件路径 `import gofa "./lib"` |
@@ -637,8 +637,8 @@ fn main() {
 
 其他边界：
 
-- 语句级 `else if`、`while`、带代码块的 Lambda、嵌套模式、`match` 独立语句、分支内直接 `throw`、`?.` 方法调用暂不支持。
-- 错误元组、元组 `throws` 结果、把元组当普通值传递暂不支持；元组只用于返回和解构。
+- 带代码块的 Lambda、嵌套模式、表达式 `match` 分支内直接 `throw`、`?.` 方法调用暂不支持。
+- 把元组当普通值传递暂不支持；元组用于返回和解构，带 `throws` 的元组可用 `try` 解构或 `catch` 提供兜底元组。
 - 字符串插值里可以直接嵌套字符串；`??` 优先级最低，比较时加括号。
 - `Map` 下标不存在时读取返回 `nil`（`V?`）；如果 `V` 本身是可空值，用 `getEntry` 区分。
 - 生成的 Go 是排查性能和运行时问题的依据；用 `gofa emit` 或 `gofa emit --lines` 对照。

@@ -135,6 +135,19 @@ func statementMentions(st statement, name string) bool {
 	return statementsMention(st.body, name) || statementsMention(st.other, name)
 }
 
+func (g *lowerer) conditionLoop(s statement) {
+	defer g.scope()()
+	var body []irStmt
+	body = g.collect(func() {
+		cond := g.eval(s.value)
+		g.emit(irIf{cond: irNot(cond.code), body: []irStmt{irBranch{kind: "break"}}})
+		g.loops++
+		g.block(s.body, nil)
+		g.loops--
+	})
+	g.emit(irFor{body: body})
+}
+
 func (g *lowerer) rangeLoop(s statement, prealloc *listPrealloc) {
 	if len(s.names) != 1 || s.mutable {
 		fail(s.pos, "range requires one immutable binding")

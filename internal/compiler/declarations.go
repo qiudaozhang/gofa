@@ -101,9 +101,6 @@ func (v *validator) declarations(prog program) {
 		if !f.result.IsZero() {
 			v.checkType(f.result, f.result.pos, generics)
 		}
-		if f.throws && f.result.kind == kindTuple {
-			v.diags.reportCode(f.result.pos, "gofa.semantic-error", "tuple result cannot be throws")
-		}
 	}
 }
 

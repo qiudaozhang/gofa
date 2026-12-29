@@ -492,6 +492,20 @@ func renderIRStmt(b *strings.Builder, s irStmt, indent string, f *function) {
 		b.WriteString(x.kind)
 		b.WriteByte('\n')
 	case irPropagate:
+		if f != nil && !f.result.IsZero() && f.result.kind == kindTuple {
+			for i, elem := range f.result.args {
+				b.WriteString(indent)
+				fmt.Fprintf(b, "var __gofaZero%d %s\n", i, elem.String())
+			}
+			b.WriteString(indent)
+			b.WriteString("return ")
+			for i := range f.result.args {
+				fmt.Fprintf(b, "__gofaZero%d,", i)
+			}
+			writeIRExpr(b, x.err)
+			b.WriteByte('\n')
+			return
+		}
 		if f != nil && !f.result.IsZero() {
 			b.WriteString(indent)
 			fmt.Fprintf(b, "var __gofaZero %s\n", f.result.String())

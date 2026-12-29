@@ -565,6 +565,12 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		return tc.checkFor(s, scope)
 	case "if":
 		return tc.checkIf(s, scope)
+	case "match":
+		tc.expr(s.value, scope, Type{})
+		if s.value.matchFlow == 0 {
+			return flowNormal
+		}
+		return s.value.matchFlow
 	case "loop":
 		tc.loopDepth++
 		body := tc.block(s.body, newTypedScope(scope))
@@ -789,7 +795,7 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 		scope.declare(s.names[1], typeBasic("bool"), s.mutable)
 		return
 	}
-	localCall := e.args != nil && !e.attempt && (e.base == nil || !tc.isPackageExpr(e.base, scope) || tc.c.local[e.base.atom])
+	localCall := e.args != nil && (e.base == nil || !tc.isPackageExpr(e.base, scope) || tc.c.local[e.base.atom])
 	if localCall {
 		actual := tc.expr(e, scope, Type{})
 		if actual.kind == kindTuple {
@@ -1037,6 +1043,14 @@ func (tc *typeChecker) checkIf(s *statement, scope *typedScope) controlFlow {
 }
 
 func (tc *typeChecker) checkFor(s *statement, scope *typedScope) controlFlow {
+	if s.target == nil && len(s.names) == 0 {
+		cond := tc.expr(s.value, scope, Type{})
+		tc.require(s.value, cond, typeBasic("bool"), " in for condition")
+		tc.loopDepth++
+		body := tc.block(s.body, newTypedScope(scope))
+		tc.loopDepth--
+		return flowNormal | body&flowReturn
+	}
 	if s.target != nil {
 		if len(s.names) != 1 || s.mutable {
 			tc.diags.reportCode(s.pos, "gofa.semantic-error", "range requires one immutable binding")
@@ -1052,7 +1066,9 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) controlFlow {
 		if len(s.names) == 1 {
 			child.declare(s.names[0], typeBasic("int"), false)
 		}
+		tc.loopDepth++
 		body := tc.block(s.body, child)
+		tc.loopDepth--
 		return flowNormal | body&flowReturn
 	}
 	e := s.value
@@ -1112,7 +1128,9 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) controlFlow {
 		}
 		prev := tc.iterating[iterKey]
 		tc.iterating[iterKey] = true
+		tc.loopDepth++
 		body := tc.block(s.body, child)
+		tc.loopDepth--
 		if prev {
 			tc.iterating[iterKey] = true
 		} else {
@@ -1120,7 +1138,9 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) controlFlow {
 		}
 		return flowNormal | body&flowReturn
 	}
+	tc.loopDepth++
 	body := tc.block(s.body, child)
+	tc.loopDepth--
 	return flowNormal | body&flowReturn
 }
 
@@ -1800,6 +1820,8 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 	exhaustive := false
 	patternError := false
 	result := want
+	statementMode := len(e.arms) > 0 && e.arms[0].statement
+	var statementFlow controlFlow
 	for i := range e.arms {
 		arm := &e.arms[i]
 		child := newTypedScope(scope)
@@ -1889,6 +1911,11 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 			guard := tc.expr(arm.guard, child, typeBasic("bool"))
 			tc.require(arm.guard, guard, typeBasic("bool"), " in match guard")
 		}
+		if arm.statement {
+			flow := tc.block(arm.body, child)
+			statementFlow |= flow
+			continue
+		}
 		if result.IsZero() {
 			actual := tc.expr(arm.result, child, Type{})
 			if !actual.IsZero() && !isVoidType(actual) {
@@ -1925,6 +1952,10 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 		if len(missing) > 0 {
 			tc.diags.reportCode(e.pos, "gofa.non-exhaustive-match", "non-exhaustive match: missing %s", strings.Join(missing, ", "))
 		}
+	}
+	if statementMode {
+		e.matchFlow = statementFlow
+		return Type{}
 	}
 	return result
 }

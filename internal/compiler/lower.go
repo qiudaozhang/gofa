@@ -66,6 +66,8 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 				fail(s.pos, "expected loop")
 			}
 			g.emit(irBranch{kind: s.kind})
+		case "match":
+			g.matchStatement(s.value)
 		case "for":
 			if s.target != nil {
 				var prealloc *listPrealloc
@@ -73,6 +75,8 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 					prealloc = g.emptyListPrealloc(body[i-1], s)
 				}
 				g.rangeLoop(s, prealloc)
+			} else if len(s.names) == 0 {
+				g.conditionLoop(s)
 			} else {
 				g.loop(s)
 			}
@@ -141,14 +145,14 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 				fail(s.pos, "return inside deferred cleanup")
 			}
 			if s.value != nil && s.value.typ.kind == kindTuple {
-				if g.f.throws {
-					fail(s.pos, "tuple result cannot be throws")
-				}
 				if !g.f.explicit && !g.inferred {
 					g.f.result = s.value.typ
 					g.inferred = true
 				}
 				values := g.tupleValues(s.value)
+				if g.f.throws {
+					values = append(values, irLit{"nil"})
+				}
 				g.mark(s.pos)
 				g.emit(irReturn{values: values})
 				ends = true
