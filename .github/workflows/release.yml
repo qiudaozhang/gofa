@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*-beta*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  beta-release:
+    name: Build and publish beta preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: true
+      - name: Build cross-platform toolchain archives
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python3 scripts/release.py --output-dir dist --expected-version "$version"
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > release-notes.md <<EOF
+          Gofa ${GITHUB_REF_NAME} 公开 Beta 预览。
+
+          - 下载并校验工具链压缩包：[\`docs/Install.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/Install.md)
+          - 支持平台：Linux amd64/arm64、macOS amd64/arm64、Windows amd64
+          - 运行环境：编译生成 Go 需要 Go 1.23+；SQLite 示例需要 Go 1.26+
+          - 许可证：MIT
+          - 反馈：使用仓库的 Beta feedback issue 模板，附版本、平台和最小复现
+          - VS Code Marketplace 发布暂缓；压缩包内附本地 VSIX 供手动体验
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/SHA256SUMS \
+            --title "Gofa $GITHUB_REF_NAME" \
+            --notes-file release-notes.md \
+            --prerelease

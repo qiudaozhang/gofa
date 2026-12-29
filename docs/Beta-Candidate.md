@@ -53,4 +53,4 @@
 - 跨包可选值未覆盖公开接口方法签名与枚举载荷；多方法 Go 接口需显式结构体实现；复杂 Go 联合/交叉约束与部分泛型由 `go/types` 校验，诊断可能指向生成阶段。
 - 单文件 `gofa check`/`run`/`emit` 只处理标准库/Go 导入；含 `import gofa` 的项目使用目录包命令。`gofa vendor` 的工作区级支持需使用 `go.work`/`go work vendor`；任意 CGO 交叉编译环境未全面验证。
 - Windows 完整回归仍由跨平台短测试 + 专项覆盖，发布前需在目标 Windows 机器验证本地安装包一次。
-- 许可证已确定为 MIT；公开 Beta 的 VS Code Marketplace 发布者账号/ID 仍待负责人创建与提供，当前仅验证本地校验安装包。
+- 许可证已确定为 MIT；公开 Beta 通过 GitHub Releases 分发预构建工具链，VS Code Marketplace 发布暂缓，压缩包内附本地 VSIX。

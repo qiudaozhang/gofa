@@ -1,0 +1,73 @@
+name: Beta feedback
+description: 报告 Gofa Beta 预览中的缺陷、安装问题或文档困惑
+title: "[beta] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢试用 Gofa Beta 预览。请尽量提供最小可复现示例；安装步骤见 [docs/Install.md](https://github.com/qiudaozhang/gofa/blob/main/docs/Install.md)。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 反馈类别
+      options:
+        - 安装 / 下载 / 校验
+        - 文档看不懂或与行为不一致
+        - 编译器 / 类型检查 / 诊断
+        - 运行时 / 生成 Go
+        - 标准库 / Go 互操作
+        - 工具链命令 / 测试 / 格式化
+        - 编辑器 / LSP
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Gofa 版本
+      description: 粘贴 `gofa version --json` 的输出或其中的 compiler 字段
+      placeholder: "0.0.1-beta"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: 操作系统与架构
+      placeholder: "macOS arm64 / Linux amd64 / Windows amd64"
+    validations:
+      required: true
+  - type: input
+    id: go-version
+    attributes:
+      label: Go 版本
+      description: 粘贴 `go version` 输出
+      placeholder: "go version go1.23..."
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 最小复现
+      description: 提供 `.gofa` 代码、文件结构、命令行和必要输入，越小越好
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 贴出完整错误输出、诊断或生成的 Go（如相关）
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: 相关文档位置（可选）
+      description: 如果你是在阅读文档时卡住，请给出文档链接或章节

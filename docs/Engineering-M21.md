@@ -168,7 +168,7 @@ Windows CI 的跨平台短测试发现：Windows 上 Go 堆栈会把 `//line` �
 | 独立文档试用至少一次且无阻塞 | 已完成两轮；问题均已关闭或明确限制（21.4） |
 | 性能预算接受 | 已确认 Beta 预览性能基线；不投入函数级增量/测试结果缓存/集合重写（21.2） |
 | CI 最低 Go、Linux/macOS/Windows 跨平台、SQLite 示例与全量回归 | 提交 `da058ae` 已确认全部通过（含诊断标识调整与文档更新） |
-| 公开分发决定 | 已确认：MIT 许可证；版本采用 `0.0.x-beta`（当前 `0.0.1-beta`）；公开渠道为 VS Code Marketplace，发布者账号/ID 待负责人创建后填入扩展清单 |
+| 公开分发决定 | 已确认：MIT 许可证；版本采用 `0.0.x-beta`（当前 `0.0.1-beta`）；公开 Beta 通过 GitHub Releases 分发跨平台工具链，VS Code Marketplace 发布暂缓 |
 
 
 ## 21.8 Beta 前诊断标识调整
@@ -198,3 +198,21 @@ Windows CI 的跨平台短测试发现：Windows 上 Go 堆栈会把 `//line` �
 - 补充注释写法、无分号语句、`println`、`let`/`var`/`const`、`mut`、区间/`for`/`loop`、Map 字面量与 `getEntry`、`match` 位置限制、语句级 `else if`、`break`/`continue` 仅限 `loop`、Gofa 可选值与 Go nil 区别等初学者最常卡住的规则。
 - 所有 `gofa runnable` 示例均由 `internal/compiler/docs_test.go` 在 CI 中编译运行并比对输出；代码块内的“完整小程序”覆盖结构体、枚举、`match`、`List`、`throws`/`try`/`catch` 与 `std/text`。
 - 根 README 与 `docs/README.md` 阅读顺序把写作指南放到最前，语言参考增加“先读指南”链接；语言参考补充注释与 `println` 事实。
+
+
+## 21.11 新读者写作指南试用
+
+在重写[写作指南](Tutorial.md)后，使用全新上下文、只读用户文档、不读取编译器源码/测试的试用者按指南从零写了一个 85 行费用记录器（`enum Category`、`struct Expense`、`std/text` 解析、`throws`/`throw`、`try ... catch`、`Map<string, int>` 汇总、`mut` 参数、`match` 与格式化），`gofa check`/`run`/`fmt` 均成功。发现并修正的文档缺口：
+
+- **`catch` 分支类型**：`let x: int? = try parse() catch err { nil }` 不成立，因为 `catch` 必须产出 `try` 成功类型 `T`，外层 `T?` 标注不影响分支检查；补充辅助函数内 `return nil` 的惯用写法与可运行示例，并说明 `void` 调用/报错 `cannot use () as T in catch expression`。
+- **循环中跳过失败项**：补充“`for` 不能用 `continue`”与辅助函数返回 `bool`/可选值的建议，避免只能靠试错绕开。
+- **其他小规则**：补充 `if let ... else`、导入默认命名空间取路径最后一段与 `as`/`_`、Map 键必须可比较（含枚举键示例）、错误值 `${err}` 插值与 `std/errors`。
+- 根 README、文档中心与语言参考同步更新；新增可运行示例继续由 `TestDocumentedRunnableExamples` 执行。
+
+## 21.12 GitHub Beta 发布通道
+
+- 新增 `scripts/release.py`：交叉构建 Linux amd64/arm64、macOS amd64/arm64、Windows amd64 的编译器二进制；通过 `scripts/local_toolchain.py package --version-json` 为每个目标写入正确平台/架构的版本元数据，输出 `gofa-toolchain-<version>-<goos>-<goarch>.zip` 与合并 `SHA256SUMS`；每个压缩包在生成后重新解包校验文件树、元数据与二进制。
+- 新增 `.github/workflows/release.yml`：推送 `v*-beta*` tag 时校验 tag 与 `internal/version` 版本一致，运行发布构建并通过 GitHub CLI 创建 prerelease。
+- 新增 [Beta 下载与安装](Install.md)：平台包清单、SHA-256 校验、macOS/Linux/Windows 解压使用、Go 1.23+ 运行要求、第一个程序与反馈入口；新增 `.github/ISSUE_TEMPLATE/beta-feedback.yml`。
+- 回归测试 `TestReleaseBuildsCrossPlatformPackagesAndChecksums` 覆盖 Linux/Windows 交叉打包、zip 内二进制与元数据、合并校验值且不残留单包 `.sha256`。
+- VS Code Marketplace 发布按负责人决定暂缓；工具链包仍附本地 VSIX，供手动安装体验。

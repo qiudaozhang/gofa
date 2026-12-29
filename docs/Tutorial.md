@@ -196,7 +196,7 @@ B
 - Map 类型是 `Map<K, V>`，字面量写 `{ key: value }`，**不要**在前面再加 `Map<K, V>`；空 Map 必须有类型标注：`var ages: Map<string, int> = {}`。
 - 下标读取 Map 返回 `V?`：`ages["Ada"] ?? 0`。写入用 `ages["Cyan"] = 22`。
 - 想区分“键不存在”和“键存在但值是零值”，用两变量解构：`let (value, ok) = map.getEntry(key)`。`getEntry` 只能这样解构使用，第一项 `value` 是普通 `V`。
-- List/Map 赋值或传参时是浅共享：复制的是描述符，内部元素仍可能共享；需要独立外层容器时用 `clone()`。
+- Map 的键必须是可比较类型（如 `string`、整数、枚举）；List/Map 赋值或传参时是浅共享：复制的是描述符，内部元素仍可能共享；需要独立外层容器时用 `clone()`。
 - 回调 Lambda 写 `x => x * 2`、`(a, b) => a + b`，表达式体不支持写代码块。
 
 ```gofa runnable
@@ -367,13 +367,50 @@ invalid: strconv.Atoi: parsing "bad": invalid syntax
 invalid=0
 ```
 
-`try ... catch` 是表达式，不是语句块；`catch` 成功类型由 `try` 表达式决定。`try` 不能从普通的 `main` 偷传错误，所以 `main` 也要写 `throws` 或自己用 `try ... catch` 接住。清理资源时可以在函数开头写 `defer discard f()`；如果要在清理时保留错误传播，写 `defer try f() catch err { ... }`。
+`try ... catch` 是表达式，不是语句块；`catch` 分支必须产生与 `try` 成功结果相同的类型 `T`，外层变量标注不会改变这个要求。例如 `let x: int? = try parse() catch err { nil }` 不行，因为 `parse()` 的成功类型是 `int`，`nil` 不是 `int`。如果失败时要得到 `T?`，把逻辑放进辅助函数，在 `catch` 里 `return nil` 结束整个函数；如果只是想在 `for` 循环中跳过坏记录，可以让辅助函数返回 `bool` 表示是否处理成功（注意 `for` 中不能写 `continue`）。错误值可以直接用 `${err}` 插值成字符串，也可以用 `std/errors` 判断错误链。
+
+`void` 调用（成功结果是 `()`）的 `try ... catch` 可以在 `catch` 块里直接写语句；如果 `try` 成功类型是 `T`，却在 `catch` 分支里只写了一个返回 `()` 的调用，就会看到 `cannot use () as T in catch expression`，这时要让分支给出 `T` 类型的值或在分支里 `return`/`throw`。
+
+下面是在辅助函数中把失败变成可选值的写法：
+
+```gofa runnable
+import "strconv"
+
+fn parsePositive(text: string) -> int throws {
+    let value = try strconv.Atoi(text)
+    if value <= 0 {
+        throw error("must be positive")
+    }
+    return value
+}
+
+fn parseOrNone(text: string) -> int? {
+    let value = try parsePositive(text) catch err {
+        println("skip: ${err}")
+        return nil
+    }
+    return value
+}
+
+fn main() {
+    println(parseOrNone("42") ?? 0)
+    println(parseOrNone("bad") ?? 0)
+}
+```
+
+```text runnable-output
+42
+skip: strconv.Atoi: parsing "bad": invalid syntax
+0
+```
+
+`try` 不能从普通的 `main` 偷传错误，所以 `main` 也要写 `throws` 或自己用 `try ... catch` 接住。清理资源时可以在函数开头写 `defer discard f()`；如果要在清理时保留错误传播，写 `defer try f() catch err { ... }`。
 
 ## 9. 可选值：`T?`、`nil`、`if let`、`?.`、`??`
 
 Gofa 用 `T?` 表示“可能有值，也可能没有值”，和 Go 指针/接口的 nil 是两套语义。构造缺失值写 `nil`，取出值可以用：
 
-- `if let value = maybe { ... }`
+- `if let value = maybe { ... } else { ... }`（`else` 可省略）
 - `maybe ?? fallback`（只有左侧是 `nil` 时才计算右侧）
 - `maybe?.field`（只支持字段访问，不支持 `?.method()`）
 - `match maybe { nil => ..., Some(value) => ... }`
@@ -405,6 +442,12 @@ fn main() {
 
     let empty = lookup(false)
     println(empty?.name ?? "none")
+
+    if let user = empty {
+        println(user.name)
+    } else {
+        println("no user")
+    }
 }
 ```
 
@@ -412,6 +455,7 @@ fn main() {
 Ada
 7
 none
+no user
 ```
 
 注意：Gofa 的 `T?` 只在你显式写 `T?` 时出现。Go 返回的指针、接口、通道、函数值保留 Go 的 nil 语义，不会自动包装成 `T?`；调用 Go API 时按 Go 习惯用 `== nil` 检查。
@@ -476,6 +520,8 @@ import "fmt"                    // Go 标准库或第三方 Go 包
 import gofa "lib"               // 项目内 Gofa 包（相对模块根）
 import std "text"               // 内嵌标准库
 ```
+
+默认命名空间取导入路径的最后一段：`import "net/http"` 用 `http.*`，`import std "text"` 用 `text.*`，`import gofa "lib"` 用 `lib.*`。需要改名字时写 `as 别名`（例如 `import std "text" as strings`）；`_` 表示只加载包不使用其名称。
 
 测试写在 `*_test.gofa` 中，用 `test "名称" { ... }` 和 `assert`：
 

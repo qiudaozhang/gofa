@@ -14,6 +14,7 @@
   - `import "fmt"`、`import "github.com/x/y"`：导入 Go 包，支持 `as` 别名与 `_` 空白导入。
   - `import gofa "lib"`：项目内相对 Gofa 包；`import gofa "example.org/lib/util"`：Go 模块图中的 Gofa 源码包，支持 `as` 与 `_`。
   - `import std "text"`：内嵌标准库（保留前缀 `std`，支持 `as`）。
+  - 默认命名空间为导入路径最后一段（`std "text"` → `text`，`"net/http"` → `http`，`gofa "lib"` → `lib`）；`as` 覆盖默认命名空间，`_` 仅加载。
 - 模块根由最近的 `go.mod` 决定，工作区使用 `go.work`。`gofa tidy`/`gofa vendor` 维护仅被 `.gofa` 使用的 Go 依赖。
 
 ## 声明
@@ -56,7 +57,7 @@
 
 - `let name = expr`、`let name: T = expr`、`var name = expr`；支持元组解构（`let (a, b) = pair()`，`_` 忽略）与结构体按字段名解构：
   `let { x, y: py, ignored: _ } = point`。
-- `if` / `if let`，`for` 区间与集合迭代，`for (index, value) in values.enumerated()`，`for` 通道迭代，`while` 未实现，使用 `loop { ... }` 无限循环配合 `return`/`break`。
+- `if` / `if let`（支持 `if let x = opt { ... } else { ... }`），`for` 区间与集合迭代，`for (index, value) in values.enumerated()`，`for` 通道迭代，`while` 未实现，使用 `loop { ... }` 无限循环配合 `return`/`break`。
 - `break`、`continue`、`return`；`break`/`continue` 只在 `loop { ... }` 内可用（`for` 循环中用条件守卫，不直接 `break`/`continue`）；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
 - `go call()` 启动不返回结果的非 `throws` 调用；`select` 支持通道发送/接收与 `default`。
 - 测试声明：`test "名称" { ... }`，`assert condition` 仅在测试中可用。
@@ -90,7 +91,7 @@ caught: bad input
 ```
 
 - `throws` 在签名末尾；`throw value` 仅允许在 `throws` 函数中或经 `try ... catch` 恢复。
-- `try expr catch err { ... }` 是表达式：`catch` 分支必须产生与成功结果兼容的值，或在分支内 `return`/`throw` 退出；void 调用可用空 `catch` 块忽略错误。
+- `try expr catch err { ... }` 是表达式：`catch` 分支必须产生与 `try` 成功结果 `T` 兼容的值，或在分支内 `return`/`throw` 退出；外层 `let x: T?` 标注不会让 `catch` 接受 `nil`（需要缺值时在辅助函数内 `return nil`，或让辅助函数返回 `bool` 表示是否成功）。void 调用可用空 `catch` 块或直接写处理语句忽略/处理错误。错误值可直接 `${err}` 插值或传给 `std/errors`。
 - 调用可能失败的函数时必须处理错误：`try call()`（向上传播或由外层 `try ... catch` 捕获）、`try call() catch err { ... }`、`discard call()`（明确丢弃结果与错误），或交给 `defer` 中显式处理。
 - `wrap(err, "message")` 保留 Go `%w` 原因链；`raw call()` 保留 Go 多返回值中的有效数据与末位 `error`，配合 `if let`/解构使用。
 - `T?` 与 `nil` 表示 Gofa 缺失值；`T?` 不允许嵌套压平；`T?` 与 `T` 不能隐式互转，浮点/指针零值保持有效值。Go 的指针、接口、通道和函数值保留 Go nil 语义，可直接与 `nil` 比较或赋 `nil`，不属于 Gofa `T?`。
@@ -134,7 +135,7 @@ fn main() {
 
 - `List<T>`：`len()`、`push(x)`、`get(i) -> T?`、`filter(fn)`、`map(fn)`、`sortedBy(fn)`、`take(n)`、`clone()`；下标越界 panic，`get` 返回可选值；列表/Map 没有 `==` 结构比较，需逐项比较。
 - `string` 上也可调用 `bytes()`/`runes()`/`byteLen()`，与 `std/text` 的文本函数配合。
-- `Map<K, V>`：下标读取返回 `V?`；`let (value, ok) = map.getEntry(key)` 区分缺失与有效空值，`value` 的类型是普通 `V`（不是 `V?`；缺失时为零值且 `ok == false`）；`getEntry` 仅支持两变量解构，不能作一等值或单独赋值；`len()`、`remove(key)`、`clone()`；键必须可比较。
+- `Map<K, V>`：键必须可比较（如 `string`、整数、枚举）；下标读取返回 `V?`；`let (value, ok) = map.getEntry(key)` 区分缺失与有效空值，`value` 的类型是普通 `V`（不是 `V?`；缺失时为零值且 `ok == false`）；`getEntry` 仅支持两变量解构，不能作一等值或单独赋值；`len()`、`remove(key)`、`clone()`；键必须可比较。
 - `for` 迭代 Map 的顺序不保证；需要稳定顺序请先排序；集合回调对空集合不调用。
 - 详细标准库 API（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`、`time`、`env`、`os`、`json`、`context`）见[标准库索引](Standard-Library.md)。
 

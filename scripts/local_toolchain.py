@@ -61,7 +61,15 @@ def command_package(args: argparse.Namespace) -> None:
     compiler = Path(args.compiler).resolve()
     if not compiler.is_file():
         fail(f"compiler not found: {compiler}")
-    info = read_version(compiler)
+    if args.version_json:
+        try:
+            info = json.loads(Path(args.version_json).read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            fail(f"read version metadata: {exc}")
+        if not isinstance(info, dict) or not info.get("compiler"):
+            fail("compiler version metadata has no compiler version")
+    else:
+        info = read_version(compiler)
     version = info["compiler"]
     extension_version = info.get("vscodeExtension", version)
     check_version(version)
@@ -363,6 +371,7 @@ def main() -> None:
     pkg.add_argument("--compiler", required=True)
     pkg.add_argument("--output", required=True)
     pkg.add_argument("--vsix")
+    pkg.add_argument("--version-json", help="read version metadata JSON from a file instead of executing the compiler")
     pkg.set_defaults(func=command_package)
 
     for name, func, helptext in (

@@ -174,11 +174,15 @@ Gofa 编译器是分层管线，I/O、语义检查、lowering 与 Go 后端相�
 
 ## 快速开始
 
+不想从源码构建？直接从 [GitHub Releases](../../releases) 下载 `0.0.1-beta` 预构建工具链，校验、安装与反馈步骤见 **[Beta 下载与安装](docs/Install.md)**。
+
 环境要求：
 
-- `go build`/`gofa` 编译器需要 Go 1.23 或更新版本；
+- 使用预构建工具链或从源码构建都需要 Go 1.23 或更新版本（Gofa 生成 Go 后调用 Go 工具链构建）；
 - SQLite 示例与全仓测试中的 SQLite 相关构建需要 Go 1.26 或更新版本；
 - 当前组件统一使用 Beta 预览版本 **0.0.1-beta**（`0.0.x-beta` 版本线），仅在有充分把握时提升次版本号；本机已在 macOS arm64、Go 1.27.1 验证，CI 另设 Linux/macOS/Windows 矩阵与最低 Go/SQLite 任务，详见[版本对应](docs/Versioning.md)。
+
+从源码构建：
 
 ```sh
 go build -o bin/gofa ./cmd/gofa
@@ -283,6 +287,7 @@ cd examples/issueboard
 
 - [文档中心](docs/README.md)：文档结构、阅读顺序与维护约定
 - [架构说明](docs/Architecture.md)：编译器分层、包模型、IR、缓存、LSP 与扩展点
+- [Beta 下载与安装](docs/Install.md)：下载预构建工具链、校验、环境要求、第一个程序与 Beta 反馈入口
 - [Gofa 写作指南](docs/Tutorial.md)：**新手从这里开始**——从第一个程序到完整项目的顺序教程
 - [语言参考](docs/Language-Reference.md)：已有教程基础后查阅精确语法、类型、控制流、互操作与工具速查
 - [Go 迁移对照](docs/Go-Migration.md)：Go 与 Gofa 写法对照、互操作与迁移步骤
@@ -327,7 +332,7 @@ cd examples/issueboard
 - 语言设计草案中尚未落地的新语法提案；
 - 可选类型跨 Go 边界以 `__gofaOption[T]` 具名包装传递，第三方 Go 库无法直接理解其语义；
 - 独立类型与控制流阶段可收集多个诊断，但语法阶段和部分生成阶段仍报告首个错误；
-- 公开 Beta 的 VS Code 扩展发布者账号仍待创建与提供（当前扩展仅验证本地 VSIX 与安装包）；Windows 短测试与路径/链接/replace 专项已由 CI 实际跑通，完整回归仍在 Linux CI 执行，发布前建议在目标 Windows 机器再用本地安装包验收一次。
+- 公开 Beta 通过 GitHub Releases 分发预构建工具链；VS Code Marketplace 发布暂缓（压缩包内附本地 VSIX，仅验证手动安装）。Windows 短测试与路径/链接/replace 专项已由 CI 实际跑通，完整回归仍在 Linux CI 执行，发布前建议在目标 Windows 机器再用本地安装包验收一次。
 
 ## 开发与全量回归
 

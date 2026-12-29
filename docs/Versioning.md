@@ -17,7 +17,7 @@
 | 本地安装包 | `0.0.1-beta` | 打包上述编译器/LSP、版本元数据和配套 VSIX，并带 `SHA256SUMS` |
 | 生成 Go 代码 | `0.0.1-beta` | 由对应编译器生成，只承诺同版本内部一致；公开 Go 边界在兼容性说明中另行约定 |
 
-版本标识通过 `-ldflags -X` 可注入不同值，供本地升级/回退测试构造合成构建；这不会改变仓库默认预览版本。项目采用 MIT 许可证；公开 Beta 的 VS Code Marketplace 发布者 ID 需由负责人创建后填入扩展清单。
+版本标识通过 `-ldflags -X` 可注入不同值，供本地升级/回退测试构造合成构建；这不会改变仓库默认预览版本。项目采用 MIT 许可证；公开 Beta 通过 GitHub Releases 分发预构建工具链，VS Code Marketplace 发布暂缓，扩展仅随压缩包提供本地 VSIX。
 
 ## Go 与平台要求
 
@@ -68,4 +68,14 @@ python3 scripts/local_toolchain.py rollback --prefix "$HOME/.local/share/gofa"
 python3 scripts/local_toolchain.py uninstall --prefix "$HOME/.local/share/gofa"
 ```
 
-卸载会删除安装记录中的版本目录、活动二进制和状态文件，保留 `versions/` 下未登记的目录。该工具只用于本地验收；公开 Beta 的发布者账号与发布流程就绪前不进行市场发布。
+卸载会删除安装记录中的版本目录、活动二进制和状态文件，保留 `versions/` 下未登记的目录。该工具用于本地验收与版本演练；公开 Beta 工具链由 GitHub Releases 工作流按平台打包发布，VS Code Marketplace 暂不发布。
+
+## GitHub Beta 发布
+
+公开 Beta 预览通过 Git tag 触发 `.github/workflows/release.yml` 发布到 GitHub Releases：
+
+- tag 格式与版本标识一致，例如 `v0.0.1-beta`；工作流校验 `internal/version` 的 `compiler` 与 tag（去掉前缀 `v`）一致。
+- `scripts/release.py` 交叉构建 Linux amd64/arm64、macOS amd64/arm64、Windows amd64 的 `gofa` 二进制，并用 `scripts/local_toolchain.py package --version-json` 为每个目标写入正确的 `share/gofa/version.json` 平台/架构元数据。压缩包命名为 `gofa-toolchain-<version>-<goos>-<goarch>.zip`，每个包内部仍保留 `gofa-toolchain-<version>/` 目录布局与逐文件 `SHA256SUMS`。
+- 发布任务上传所有压缩包与合并的 `SHA256SUMS`，并标记为 prerelease；用户安装步骤见 [Beta 下载与安装](Install.md)。
+- 发布新预览版时先更新 `internal/version/version.go` 与 `editors/vscode/package.json` 的版本（例如 `0.0.2-beta`），通过全量回归后再提交 tag；不在工作流里临时改版本号。
+- 扩展在本地 VSIX 中继续随工具链包提供；VS Code Marketplace 发布暂缓，不包含在 GitHub Release 工作流中。

@@ -11,6 +11,8 @@
 *.db-*
 
 # Tooling and OS files
+__pycache__/
+*.pyc
 .DS_Store
 node_modules/
 *.vsix

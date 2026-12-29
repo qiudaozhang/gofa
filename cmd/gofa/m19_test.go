@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gofa/internal/version"
 )
 
 func buildCLI(t *testing.T) string {
@@ -441,5 +443,96 @@ func TestRestoreVendorKeepsBackupOnFailure(t *testing.T) {
 	}
 	if data, err := os.ReadFile(saved); err != nil || string(data) != "keep" {
 		t.Fatalf("lost vendor backup: %v", err)
+	}
+}
+
+func TestReleaseBuildsCrossPlatformPackagesAndChecksums(t *testing.T) {
+	if testing.Short() {
+		t.Skip("release packaging is covered by full regression")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is required for release packaging")
+	}
+	out := t.TempDir()
+	cmd := exec.Command("python3", filepath.Join("..", "..", "scripts", "release.py"),
+		"--output-dir", out, "--targets", "linux/amd64,windows/amd64", "--expected-version", version.Compiler)
+	if data, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("release build: %v: %s", err, data)
+	}
+	wantArchives := []string{
+		"gofa-toolchain-" + version.Compiler + "-linux-amd64.zip",
+		"gofa-toolchain-" + version.Compiler + "-windows-amd64.zip",
+	}
+	sumData, err := os.ReadFile(filepath.Join(out, "SHA256SUMS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(sumData)), "\n") {
+		digest, name, ok := strings.Cut(line, "  ")
+		if !ok || len(digest) != 64 {
+			t.Fatalf("invalid SHA256SUMS line: %q", line)
+		}
+		sums[name] = digest
+	}
+	if len(sums) != len(wantArchives) {
+		t.Fatalf("checksum entries = %v, want %v", sums, wantArchives)
+	}
+	if entries, err := os.ReadDir(out); err != nil || len(entries) != len(wantArchives)+1 {
+		t.Fatalf("release output entries = %v (%v)", entries, err)
+	}
+	for _, name := range wantArchives {
+		data, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(data)
+		if sums[name] != hex.EncodeToString(digest[:]) {
+			t.Fatalf("checksum mismatch for %s", name)
+		}
+		zr, err := zip.OpenReader(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundBinary, foundMetadata := false, false
+		target := strings.TrimSuffix(strings.TrimPrefix(name, "gofa-toolchain-"+version.Compiler+"-"), ".zip")
+		goos, goarch, _ := strings.Cut(target, "-")
+		binary := "gofa"
+		if goos == "windows" {
+			binary = "gofa.exe"
+		}
+		for _, file := range zr.File {
+			prefix := "gofa-toolchain-" + version.Compiler + "/"
+			if file.Name == prefix+"bin/"+binary {
+				foundBinary = true
+			}
+			if file.Name == prefix+"share/gofa/version.json" {
+				rc, err := file.Open()
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := io.ReadAll(rc)
+				_ = rc.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var info struct {
+					Compiler     string `json:"compiler"`
+					Platform     string `json:"platform"`
+					Architecture string `json:"architecture"`
+				}
+				if err := json.Unmarshal(raw, &info); err != nil {
+					t.Fatal(err)
+				}
+				if info.Compiler != version.Compiler || info.Platform != goos || info.Architecture != goarch {
+					t.Fatalf("%s metadata = %+v", name, info)
+				}
+				foundMetadata = true
+			}
+		}
+		_ = zr.Close()
+		if !foundBinary || !foundMetadata {
+			t.Fatalf("%s missing binary (%v) or metadata (%v)", name, foundBinary, foundMetadata)
+		}
 	}
 }
