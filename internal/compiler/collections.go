@@ -11,16 +11,16 @@ var helpers = []struct{ name, src string }{
 	{"emptyList", `func __gofaEmptyList[T any](_ T) []T { return []T{} }`},
 	{"emptyMap", `func __gofaEmptyMap[K comparable,V any](_ K,_ V) map[K]V { return map[K]V{} }`},
 	{"sortedBy", `func __gofaSortedBy[T any,K __gofaCmp.Ordered](items []T, key func(T) K) []T {
- type pair struct { item T; key K }
- pairs := make([]pair,len(items))
- for i,v := range items { pairs[i]=pair{v,key(v)} }
- __gofaSort.SliceStable(pairs,func(i,j int) bool{return __gofaCmp.Less(pairs[i].key,pairs[j].key)})
+ type entry struct { key K; index int }
+ order := make([]entry,len(items))
+ for i,v := range items { order[i]=entry{key(v),i} }
+ __gofaSlices.SortStableFunc(order,func(a,b entry) int{return __gofaCmp.Compare(a.key,b.key)})
  out:=make([]T,len(items))
- for i,p:=range pairs {out[i]=p.item}
+ for i,e:=range order {out[i]=items[e.index]}
  return out
  }`},
 	{"filter", `func __gofaFilter[T any](items []T,f func(T)bool) []T {
- out:=make([]T,0)
+ out:=make([]T,0,len(items))
  for _,v:=range items{if f(v){out=append(out,v)}}
  return out
  }`},
@@ -331,7 +331,7 @@ func (g *lowerer) collection(v value, e *expr, statement bool) value {
 				name := "__gofaFilter"
 				if e.atom == "sortedBy" {
 					name = "__gofaSortedBy"
-					g.imports["sort"] = "__gofaSort"
+					g.imports["slices"] = "__gofaSlices"
 					g.imports["cmp"] = "__gofaCmp"
 				}
 				if e.atom == "map" {

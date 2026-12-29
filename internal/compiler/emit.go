@@ -409,7 +409,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	} else if err := imp.loadExports(missing); err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"fmt", "os", "errors", "sort", "cmp", "maps"} {
+	for _, name := range []string{"fmt", "os", "errors", "sort", "cmp", "maps", "slices", "strconv"} {
 		if alias := c.imports[name]; alias != "" {
 			addImport(fmt.Sprintf("import %s %q\n", alias, name), scanner.Position{})
 		}

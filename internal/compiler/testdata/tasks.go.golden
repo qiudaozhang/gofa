@@ -7,8 +7,9 @@ import "strings"
 import __gofaFmt "fmt"
 import __gofaOS "os"
 import __gofaErrors "errors"
-import __gofaSort "sort"
 import __gofaCmp "cmp"
+import __gofaSlices "slices"
+import __gofaStrconv "strconv"
 
 type Task struct {
 	title    string
@@ -20,18 +21,18 @@ type __gofaOption[T any] struct {
 }
 
 func __gofaSortedBy[T any, K __gofaCmp.Ordered](items []T, key func(T) K) []T {
-	type pair struct {
-		item T
-		key  K
+	type entry struct {
+		key   K
+		index int
 	}
-	pairs := make([]pair, len(items))
+	order := make([]entry, len(items))
 	for i, v := range items {
-		pairs[i] = pair{v, key(v)}
+		order[i] = entry{key(v), i}
 	}
-	__gofaSort.SliceStable(pairs, func(i, j int) bool { return __gofaCmp.Less(pairs[i].key, pairs[j].key) })
+	__gofaSlices.SortStableFunc(order, func(a, b entry) int { return __gofaCmp.Compare(a.key, b.key) })
 	out := make([]T, len(items))
-	for i, p := range pairs {
-		out[i] = p.item
+	for i, e := range order {
+		out[i] = items[e.index]
 	}
 	return out
 }
@@ -45,7 +46,7 @@ func main() {
 	}
 }
 func (self Task) label() string {
-	return ("[" + __gofaFmt.Sprint(self.priority) + "] " + __gofaFmt.Sprint(self.title))
+	return ("[" + __gofaStrconv.Itoa(self.priority) + "] " + self.title)
 }
 func parseLine(raw string, line int) (__gofaOption[Task], error) {
 	__gofa1 := strings.TrimSpace(raw)
@@ -60,7 +61,7 @@ func parseLine(raw string, line int) (__gofaOption[Task], error) {
 	}
 	head, tail, found := strings.Cut(text, "|")
 	if !found {
-		__gofa4 := __gofaErrors.New(("第 " + __gofaFmt.Sprint(line) + " 行缺少 |"))
+		__gofa4 := __gofaErrors.New(("第 " + __gofaStrconv.Itoa(line) + " 行缺少 |"))
 		{
 			var __gofaZero __gofaOption[Task]
 			return __gofaZero, __gofa4
@@ -71,7 +72,7 @@ func parseLine(raw string, line int) (__gofaOption[Task], error) {
 	if __gofa6 != nil {
 		err := __gofa6
 		_ = err
-		__gofa8 := __gofaWrap(err, ("第 " + __gofaFmt.Sprint(line) + " 行优先级无效"))
+		__gofa8 := __gofaWrap(err, ("第 " + __gofaStrconv.Itoa(line) + " 行优先级无效"))
 		{
 			var __gofaZero __gofaOption[Task]
 			return __gofaZero, __gofa8
@@ -89,7 +90,7 @@ func parseLine(raw string, line int) (__gofaOption[Task], error) {
 		__gofa11 = (title == "")
 	}
 	if __gofa11 {
-		__gofa12 := __gofaErrors.New(("第 " + __gofaFmt.Sprint(line) + " 行需要 1 到 5 的优先级和非空标题"))
+		__gofa12 := __gofaErrors.New(("第 " + __gofaStrconv.Itoa(line) + " 行需要 1 到 5 的优先级和非空标题"))
 		{
 			var __gofaZero __gofaOption[Task]
 			return __gofaZero, __gofa12

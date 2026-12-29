@@ -2,6 +2,7 @@
 package main
 
 import __gofaFmt "fmt"
+import __gofaStrconv "strconv"
 
 type Command struct {
 	tag  int
@@ -65,13 +66,13 @@ func describe(cmd Command) string {
 			_ = title
 			p := __gofa1.v1_1
 			_ = p
-			__gofa2 = ("新增 " + __gofaFmt.Sprint(title) + "，优先级 " + __gofaFmt.Sprint(p))
+			__gofa2 = ("新增 " + title + "，优先级 " + __gofaStrconv.Itoa(p))
 			break
 		}
 		if __gofa1.tag == 2 {
 			id := __gofa1.v2_0
 			_ = id
-			__gofa2 = ("完成 #" + __gofaFmt.Sprint(id))
+			__gofa2 = ("完成 #" + __gofaStrconv.Itoa(id))
 			break
 		}
 		if __gofa1.tag == 3 {

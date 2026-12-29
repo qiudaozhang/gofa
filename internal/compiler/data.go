@@ -305,13 +305,30 @@ func (g *lowerer) interpolate(e *expr) value {
 	for _, part := range e.stringParts() {
 		if part.value == nil {
 			parts.add(irLit{strconv.Quote(part.literal)})
-		} else {
-			v := g.eval(part.value)
-			parts.add(irCallNamed("__gofaFmt.Sprint", v.code))
+			continue
 		}
+		v := g.eval(part.value)
+		parts.add(g.interpolated(v))
 	}
-	g.imports["fmt"] = "__gofaFmt"
 	return value{irConcat{parts: parts.values}, typeBasic("string")}
+}
+
+// interpolated formats common scalars without the reflection and boxing cost
+// of fmt.Sprint; other values keep the general formatting path.
+func (g *lowerer) interpolated(v value) irExpr {
+	switch {
+	case v.typ.Equal(typeBasic("string")):
+		return v.code
+	case v.typ.Equal(typeBasic("int")):
+		g.imports["strconv"] = "__gofaStrconv"
+		return irCallNamed("__gofaStrconv.Itoa", v.code)
+	case v.typ.Equal(typeBasic("bool")):
+		g.imports["strconv"] = "__gofaStrconv"
+		return irCallNamed("__gofaStrconv.FormatBool", v.code)
+	default:
+		g.imports["fmt"] = "__gofaFmt"
+		return irCallNamed("__gofaFmt.Sprint", v.code)
+	}
 }
 func (g *lowerer) isPackage(e *expr) bool {
 	return e.base != nil && e.base.base == nil && e.base.args == nil && g.vars[e.base.atom].IsZero() && g.packages[e.base.atom] != nil
