@@ -2,7 +2,7 @@
 
 [路线图](Roadmap.md) · [M21 工程记录](Engineering-M21.md) · [语言参考](Language-Reference.md) · [标准库索引](Standard-Library.md)
 
-本清单记录 M21 完成后进入 Beta 试用时的候选范围：语法、标准库公开 API、CLI、生成 Go 边界和已知限制。候选期内只修复缺陷、文档与已确认的兼容性问题；任何破坏此清单的变化都先记录迁移说明并重新执行受影响的验收。当前版本号仍为 `0.0.0-dev`，是否进入 Beta/发布由项目负责人根据试用证据决定。
+本清单记录 M21 完成后进入 Beta 试用时的候选范围：语法、标准库公开 API、CLI、生成 Go 边界和已知限制。候选期内只修复缺陷、文档与已确认的兼容性问题；任何破坏此清单的变化都先记录迁移说明并重新执行受影响的验收。当前版本为 `0.0.1-beta`，公开 Beta 预览期统一采用 `0.0.x-beta`；项目采用 MIT 许可证。
 
 ## 1. 候选语法
 
@@ -41,7 +41,7 @@
 - **命令**：`check [--tests]`、`fmt [--check]`、`emit [--lines]`、`run`、`build [-o out] [-no-cache]`、`test [-race]`、`lsp`、`cache clean`、`init [--module path]`、`tidy [--dry-run]`、`vendor [--dry-run]`、`version [--json]`；`./...` 递归用于 `check`/`fmt`/`test`。错误统一写标准错误并以非零退出；`run`/`test` 透传被运行程序的失败退出码。诊断 CLI 格式为 `文件:行:列: error: 信息`（不显示数字编号）；LSP 诊断附带符号 `code`（如 `gofa.unhandled-error`）。
 - **模块布局**：`go.mod` 最低 `go 1.23`；SQLite Issueboard 示例要求 Go 1.26+；内嵌标准库生成到 `__gofa_std/<name>`，跨模块 Gofa 源码生成到 `__gofa_deps/<导入路径>`，vendor 源码清单为 `vendor/gofa-modules.json`，用户不得直接导入保留目录。
 - **生成 Go**：干净输出不包含本地路径与 `//line`；`emit --lines`/运行时映射使用 `.gofa` 源码位置。公开 Gofa 函数/结构体/枚举/方法生成可调用的 Go 导出 API；可选值跨 Gofa 包边界使用 `GofaUnwrap`/`GofaMakeOption`/`__gofaOption[T]`。内部 IR、临时变量名、生成文件具体排版与私有辅助函数不作为稳定契约，允许在 Beta 修复中调整。
-- **工具链事实来源**：当前统一开发占位版本 `0.0.0-dev`，组件版本来自 `internal/version`；不承诺按包标准库版本或独立升级。
+- **工具链事实来源**：当前统一 Beta 预览版本 `0.0.1-beta`（`0.0.x-beta` 版本线），组件版本来自 `internal/version`；不承诺按包标准库版本或独立升级。
 
 ## 4. 已知限制
 
@@ -53,4 +53,4 @@
 - 跨包可选值未覆盖公开接口方法签名与枚举载荷；多方法 Go 接口需显式结构体实现；复杂 Go 联合/交叉约束与部分泛型由 `go/types` 校验，诊断可能指向生成阶段。
 - 单文件 `gofa check`/`run`/`emit` 只处理标准库/Go 导入；含 `import gofa` 的项目使用目录包命令。`gofa vendor` 的工作区级支持需使用 `go.work`/`go work vendor`；任意 CGO 交叉编译环境未全面验证。
 - Windows 完整回归仍由跨平台短测试 + 专项覆盖，发布前需在目标 Windows 机器验证本地安装包一次。
-- 许可证、公开渠道和 VS Code 发布者仍待项目负责人决定；当前仅验证本地校验安装包。
+- 许可证已确定为 MIT；公开 Beta 的 VS Code Marketplace 发布者账号/ID 仍待负责人创建与提供，当前仅验证本地校验安装包。

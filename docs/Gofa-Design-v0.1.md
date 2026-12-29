@@ -28,7 +28,7 @@
 - **M16 表达式、解构与模式匹配** 支持有值 `if/else`、按字段名结构体解构、`nil`/`Some` 可选模式与穷尽诊断；详见 [M16 记录](Engineering-M16.md)。
 - **M17 标准库最小闭环** 使用保留的 `import std "..."` 前缀，标准库随编译器内嵌发布（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`）；公开 API 与边界见 [标准库预览](Standard-Library.md) 和 [M17 记录](Engineering-M17.md)。
 - **M18 日常应用与 Go 互操作** 增加内嵌 `std/time`、`std/env`、`std/os`、`std/json`、`std/context` 与可取消的 `std/fs`/`std/io` API；修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用与 Go 接口约束类型参数传递；多方法 Go 接口保持显式结构体实现并由双向测试覆盖。详见 [M18 记录](Engineering-M18.md) 与 [标准库预览](Standard-Library.md)。
-- **M19 项目、依赖与可安装工具链** 新增 `gofa init`/`version`/`tidy`/`vendor`；跨模块 `import gofa "模块路径/子包"` 直接复用 Go 模块图并向 `__gofa_deps` 生成外部包，支持 MVS、循环诊断、工作区覆盖与离线 vendor；组件版本对应统一由 `internal/version` 提供（当前为 `0.0.0-dev` 开发占位，不预设发布号），新增本地带 `SHA256SUMS` 安装包及安装/升级/回退/卸载流程。详见 [M19 记录](Engineering-M19.md) 与 [版本对应](Versioning.md)。
+- **M19 项目、依赖与可安装工具链** 新增 `gofa init`/`version`/`tidy`/`vendor`；跨模块 `import gofa "模块路径/子包"` 直接复用 Go 模块图并向 `__gofa_deps` 生成外部包，支持 MVS、循环诊断、工作区覆盖与离线 vendor；组件版本对应统一由 `internal/version` 提供（当前 Beta 预览为 `0.0.1-beta`，采用 `0.0.x-beta` 版本线），新增本地带 `SHA256SUMS` 安装包及安装/升级/回退/卸载流程。详见 [M19 记录](Engineering-M19.md) 与 [版本对应](Versioning.md)。
 
 以下 M1 示例可直接运行：
 
@@ -731,7 +731,7 @@ tasks.gofa:8:13: error: 调用 load 返回的错误没有处理
 | M10 工作区与模块环境（已实现） | `go.work` 发现与校验、工作区 replace、模块/工作区 vendor、清单与缓存失效 | 工作区/vendor 运行时、`GOWORK=off` 负例、LSP 清单与二进制缓存命中/失效测试 |
 | M11 编译正确性与文件安全（已实现） | 求值顺序、隔离临时目录、构建缓存、测试隔离、CLI 和格式化 | 副作用、路径冲突、间接依赖、测试声明、错误输出、并发编辑回归 |
 | M12 可靠编辑与语言行为基线（已实现） | 依赖刷新、重命名保护、缓存与取消 | 语言行为对照、编辑压力、深层语法和协议边界测试 |
-| M19 项目与可安装工具链（已实现） | `init`/`version`/`tidy`/`vendor`、跨模块 Gofa 导入与离线 vendor、统一组件版本对应（`0.0.0-dev` 开发占位）与本地校验安装包 | 两模块类型身份/MVS/循环/工作区/离线重建、伴随模块修改后编辑器与冷热构建一致、本地包安装升级回退卸载测试 |
+| M19 项目与可安装工具链（已实现） | `init`/`version`/`tidy`/`vendor`、跨模块 Gofa 导入与离线 vendor、统一组件版本对应（`0.0.x-beta` 预览线）与本地校验安装包 | 两模块类型身份/MVS/循环/工作区/离线重建、伴随模块修改后编辑器与冷热构建一致、本地包安装升级回退卸载测试 |
 
 M13–M18 与后续计划见 [发展路线图](Roadmap.md) 及 [文档中心](README.md)。阶段按依赖拆分，没有时间承诺。默认参数、命名实参和完整数值转换可以独立延后。每阶段都保留生成 Go 快照、负例诊断和实际运行测试。
 

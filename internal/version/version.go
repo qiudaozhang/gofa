@@ -1,8 +1,8 @@
 // Package version is the single source of truth for the component version
 // identifiers shown by the CLI, LSP and local package/installer metadata.
 //
-// The values below are development placeholders, not a release decision:
-// roadmap M22/M23 decide release versions with the project owner.
+// Public beta previews use the 0.0.x-beta version line. Release versions for
+// M22/M23 remain subject to the project owner's decision.
 package version
 
 import "runtime"
@@ -10,10 +10,10 @@ import "runtime"
 // These are variables so release builds and local lifecycle tests can inject
 // distinct version identifiers with -ldflags -X without changing sources.
 var (
-	Compiler        = "0.0.0-dev"
-	StandardLibrary = "0.0.0-dev"
-	LSP             = "0.0.0-dev"
-	VSCodeExtension = "0.0.0-dev"
+	Compiler        = "0.0.1-beta"
+	StandardLibrary = "0.0.1-beta"
+	LSP             = "0.0.1-beta"
+	VSCodeExtension = "0.0.1-beta"
 )
 
 const (

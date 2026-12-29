@@ -167,8 +167,8 @@ Windows CI 的跨平台短测试发现：Windows 上 Go 堆栈会把 `//line` �
 | 候选语法、标准库、CLI、生成 Go 边界与已知限制冻结 | 已完成（[Beta-Candidate.md](Beta-Candidate.md)） |
 | 独立文档试用至少一次且无阻塞 | 已完成两轮；问题均已关闭或明确限制（21.4） |
 | 性能预算接受 | 已确认 Beta 预览性能基线；不投入函数级增量/测试结果缓存/集合重写（21.2） |
-| CI 最低 Go、Linux/macOS/Windows 跨平台、SQLite 示例与全量回归 | 提交 `d1702a1` 全部通过（21.6）；本轮文档与 `gofa.import-unresolved` 诊断补充需在后续提交 CI 再确认 |
-| 公开分发决定 | **待项目负责人明确**：许可证、公开渠道/扩展发布者与版本呈现；当前仅本地校验安装包，不预设发布号 |
+| CI 最低 Go、Linux/macOS/Windows 跨平台、SQLite 示例与全量回归 | 提交 `da058ae` 已确认全部通过（含诊断标识调整与文档更新） |
+| 公开分发决定 | 已确认：MIT 许可证；版本采用 `0.0.x-beta`（当前 `0.0.1-beta`）；公开渠道为 VS Code Marketplace，发布者账号/ID 待负责人创建后填入扩展清单 |
 
 
 ## 21.8 Beta 前诊断标识调整
@@ -179,3 +179,12 @@ Windows CI 的跨平台短测试发现：Windows 上 Go 堆栈会把 `//line` �
 - **LSP/机器可读 `code`**：保留稳定符号标识 `gofa.unknown-name`、`gofa.semantic-error`、`gofa.duplicate-declaration`、`gofa.unhandled-error`、`gofa.import-unresolved`、`gofa.non-exhaustive-match`；无法归类时不返回 `code`，取消 `E0100` 万能兜底。快速修复按 `gofa.unhandled-error` 匹配。
 - **修正错分**：递归常量不再误报非穷尽标识，改为 `gofa.semantic-error`；缺失 Go 导入在生成准备阶段映射到源导入位置并显示 `error: go list: ...`，不再把符号标识混入消息；缺失本地 `import gofa` 同样带源码位置。
 - 更新编译器/LSP/CLI 测试与诊断、架构、教程、Beta 清单等文档；`Diagnostics.md` 的表改为 LSP 符号标识表并说明 CLI 不显示标识。回归测试覆盖 CLI 不泄露符号标识、`gofa.unhandled-error` 提示与快速修复、缺失导入定位和编译器诊断分类。
+
+
+## 21.9 公开 Beta 发布决定
+
+2026-12-29 项目负责人确认：
+
+- **许可证**：采用 MIT，新增根 [`LICENSE`](../LICENSE)，VS Code 扩展清单标记 `"license": "MIT"`。
+- **版本呈现**：公开 Beta 预览采用 `0.0.x-beta`，当前首个预览版本为 `0.0.1-beta`；`internal/version`、LSP、扩展清单、本地安装包命名和测试同步更新；本地升级/回退测试改用合成版本 `0.0.2-beta`。
+- **公开渠道/VS Code 发布者**：扩展通过 VS Code Marketplace 发布。发布者不是独立“Gofa 账号”，需要负责人用 Microsoft/Azure DevOps 账号在 Marketplace 管理页创建 Publisher ID，再生成具有 Marketplace 管理权限的个人访问令牌（PAT）用于 `vsce publish`。待负责人提供发布者 ID 后更新 `editors/vscode/package.json`；PAT 仅用于本机或 CI secret，不写入仓库。

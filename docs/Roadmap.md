@@ -4,7 +4,7 @@
 
 ## 起点和使用方法
 
-基线为 M11（`6aafe33`）。本文安排未来工作，已经交付的能力以 README、测试和对应工程记录为准。M 编号用于追踪工程进度，发布版本单独决定。当前组件统一使用 `0.0.0-dev` 开发占位号，发布版本尚未决定（见[版本对应](Versioning.md)），不能直接当作语言兼容性承诺。
+基线为 M11（`6aafe33`）。本文安排未来工作，已经交付的能力以 README、测试和对应工程记录为准。M 编号用于追踪工程进度，发布版本单独决定。当前公开 Beta 预览版本统一使用 `0.0.1-beta`，预览期采用 `0.0.x-beta` 版本线（见[版本对应](Versioning.md)），不能直接当作语言兼容性承诺。
 
 每次启动一个阶段，先读该阶段的依赖、验收用例和待选项。涉及用户可见行为的选择，先给出最小程序、各方案的实际结果、迁移成本和建议，等项目负责人选定后再实现。可独立验证的修复可先做。每完成一个阶段，补充 `Engineering-M*.md`，更新 README、设计草案相关段落和本文进度。
 
@@ -130,12 +130,12 @@
 
 ### M19 · 项目、依赖与可安装工具链
 
-**状态** 已完成（本地工具链；许可证、公开渠道与发布者仍待项目负责人决定），[验收记录](Engineering-M19.md)；版本对应与本地安装说明见[版本对应](Versioning.md)。依赖 M17–M18。
+**状态** 已完成（本地工具链；许可证已选定 MIT，公开渠道为 VS Code Marketplace，发布者账号待创建），[验收记录](Engineering-M19.md)；版本对应与本地安装说明见[版本对应](Versioning.md)。依赖 M17–M18。
 
 - 新增 `gofa init`、`gofa version [--json]`、`gofa tidy [--dry-run]`、`gofa vendor [--dry-run]`：通过临时 Go 导入投影复用 `go mod tidy`/`go mod vendor`，保留仅由 `.gofa` 引用的 Go 依赖与 Gofa 源码模块；修改清单前展示统一差异，`--dry-run` 不改盘，失败自动恢复清单与旧 vendor 树。
 - 跨模块共享已选择**直接导入 Gofa 源码并复用 Go 模块图**：`import gofa "module/path"` 支持模块/MVS 版本、`replace`、`go.work` 覆盖与离线 vendor；同一模块/类型身份共享，循环依赖在 Gofa 层报告，`vendor/__gofa_src` 与 `vendor/gofa-modules.json` 支持离线重建。生成 Go API 继续服务 Go 调用方。
-- 组件版本对应统一由 `internal/version` 提供（编译器/内嵌标准库/LSP/VS Code 扩展，CLI、LSP、本地包与单测共享），当前统一使用 `0.0.0-dev` 开发占位号，不预设发布号。CI 拆分最低 Go 1.23、SQLite 示例 Go 1.26、跨平台（含 Windows 路径/链接/replace）与稳定版全量回归。
-- 新增 `scripts/local_toolchain.py` 本地安装包与安装/升级/回退/卸载流程，包内提供逐文件 `SHA256SUMS` 与侧车校验值；许可证、公开分发渠道和扩展发布者明确延后至对外发布前由负责人选择。
+- 组件版本对应统一由 `internal/version` 提供（编译器/内嵌标准库/LSP/VS Code 扩展，CLI、LSP、本地包与单测共享），当前 Beta 预览使用 `0.0.1-beta`（`0.0.x-beta` 线）。CI 拆分最低 Go 1.23、SQLite 示例 Go 1.26、跨平台（含 Windows 路径/链接/replace）与稳定版全量回归。
+- 新增 `scripts/local_toolchain.py` 本地安装包与安装/升级/回退/卸载流程，包内提供逐文件 `SHA256SUMS` 与侧车校验值；许可证已选定 MIT、公开渠道为 VS Code Marketplace，发布者账号待负责人创建。
 
 **工程预览验收** `cmd/gofa/m19_test.go` 与 `internal/lsp/m19_test.go` 覆盖干净目录初始化两包应用、引入 Go 依赖、运行测试、生成 vendor、移走替换源后离线重建，以及修改伴随模块后的编辑器诊断、冷构建和缓存构建一致性；本地安装包生命周期由同一测试文件验证。
 
@@ -149,7 +149,7 @@
 
 ### M21 · 真实工作负载与 Beta
 
-**状态** 工程交付已完成，[验收记录](Engineering-M21.md)；候选范围见[Beta 候选冻结清单](Beta-Candidate.md)。独立文档试用已完成两轮并修正两轮发现的文档/诊断问题。是否公开宣布 Beta、许可证/公开渠道及启动 M22 仍待项目负责人确认。依赖 M17–M20。以三种不同任务验证通用性。
+**状态** 工程交付已完成，[验收记录](Engineering-M21.md)；候选范围见[Beta 候选冻结清单](Beta-Candidate.md)。独立文档试用已完成两轮并修正两轮发现的文档/诊断问题。公开 Beta 的许可证（MIT）与版本呈现（`0.0.x-beta`）已确认；VS Code Marketplace 发布者账号待创建，发布者就绪后公开 Beta 预览并启动外部反馈，M22 按路线图在 Beta 反馈后启动。依赖 M17–M20。以三种不同任务验证通用性。
 
 | 项目 | 重点 | 验收 |
 |---|---|---|
@@ -214,6 +214,8 @@ RC 只接受缺陷修复、文档和已确认的兼容性调整。若必须改�
 - **2026-12-29 · M21 Beta 预览性能基线：接受实测开销，不投入函数级增量、测试结果缓存或集合 lowering 重写。** 固定项目对照记录于 [M21 工程记录](Engineering-M21.md) 21.2：候选冷构建约 2.19s（M11 约 2.60s）、热构建约 104ms、单文件改动约 196ms（手写 Go 约 108ms），运行时分配 M11 与候选一致，候选约为手写 Go 的 1.6 倍耗时、2.8 倍字节与 1.58 倍分配次数；诊断延迟 p50/P95 约 0.108/0.125ms。理由：当前单文件改动低于 250ms，真正成本在首次 Go 冷构建，细化增量与缓存收益不足以覆盖复杂度；预览期先在已知限制内接受。放弃：本阶段投入函数级增量编译、`gofa test` 结果缓存或集合 lowering 重写。迁移影响：无源码变化；关键路径性能预期以 `Beta-Candidate.md` 与 M21 21.2 为准。复审条件：真实大项目单文件改动或运行时分配数据显著恶化，或外部反馈将性能列为 Beta 阻塞项时，按同一脚本复测并重开评估。
 - **2026-12-28 · M19 版本、平台与发布边界：组件统一使用 `0.0.0-dev` 开发占位号，遵循长期 `0.0.x` 版本线、不预设发布版本；本地交付校验安装包，许可证/公开渠道/扩展发布者待负责人选择。** 编译器、内嵌标准库、LSP 与 VS Code 扩展共享 `internal/version` 的同一占位号，由 CLI `version --json` 输出；本地生命周期测试通过 `-ldflags -X` 合成 `0.0.1` 构建验证升级/回退，不构成发布号承诺。理由：路线图约定 M 编号只追踪工程进度、发布版本单独决定，预览/RC/1.0 版本策略应由负责人在 M22/M23 决定；本阶段只需证明版本来源一致、可复现打包，不应提前占用或暗示发布号。放弃：把阶段编号映射为 0.6.0 等固定发布号，或本阶段自行选定许可证、渠道与发布者。迁移影响：无对外发布物；默认版本标识为 `0.0.0-dev`。验证：`gofa version --json`、LSP、VSIX 与本地安装包标识一致；`scripts/local_toolchain.py` 安装/升级/回退/损坏包拒绝/卸载与侧车 SHA-256 测试通过；CI 显式分开 Go 1.23 最低版本、Go 1.26 SQLite 示例、Linux/macOS/Windows 跨平台（含 Windows 路径/链接/replace）与稳定版全量回归，并通过 Windows 目标交叉编译。复审条件：M22 前由负责人选定预览/RC 版本策略并确定实际发布号；任何仓库外分发或邀请外部用户安装前，确认许可证、渠道、发布者与支持平台并完成 M22 包内容与离线检查。
 
+- **2026-12-29 · 公开 Beta 发布决定：MIT 许可证、`0.0.x-beta` 版本呈现，扩展走 VS Code Marketplace。** 项目采用 MIT 许可证；当前首个 Beta 预览标识为 `0.0.1-beta`，预览期修复/构建在 `0.0.x-beta` 内递增（如 `0.0.2-beta`）。公开渠道使用 VS Code Marketplace 分发扩展，编译器/工具链继续通过仓库与本地校验安装包交付；Marketplace 发布者需要负责人创建 Microsoft/Azure DevOps 账号、发布者 ID 与发布令牌（PAT 只通过环境变量/CI secret 使用，不写入仓库）。理由：MIT 简单宽松且适合早期语言工具链；`0.0.x-beta` 与既有长期 `0.0.x` 策略一致并明确预览状态；VS Code Marketplace 是编辑器用户最直接的安装入口。放弃：在负责人提供发布者 ID 前伪造发布者或提交令牌。迁移影响：`internal/version`、VS Code 扩展清单/文件名、本地安装包与测试从 `0.0.0-dev` 更新为 `0.0.1-beta`，合成升级测试改为 `0.0.2-beta`；新增根 `LICENSE`。复审条件：若发布者账号无法注册、Marketplace 拒绝 SemVer 预览后缀或需要其他公开渠道（如 Open VSX），再按实际发布工具调整标识/渠道。
+
 ## 每阶段的完成条件
 
 1. 一次提交聚焦一个可复现问题或一项语言行为。先给失败样例，再交付修复或实现。涉及新语法时覆盖解析、诊断、类型检查、生成、运行、格式化和编辑器。
@@ -232,8 +234,8 @@ RC 只接受缺陷修复、文档和已确认的兼容性调整。若必须改�
 - [M16](Engineering-M16.md) 已完成：16.1 有值 `if/else` 表达式（含 `else if`、分支类型合并、`return`/`throw` 分支和局部作用域）；16.2 按字段名结构体解构（别名、忽略、泛型替换和只读/可变绑定）；16.3 `match` 的 `nil`/`Some(binding)` 可选模式、守卫、重复/缺失分支诊断；16.4 订单样例评估后延期默认参数、命名实参、可失败 Lambda、嵌套模式和补全缺失分支提示（诊断仍为 `gofa.non-exhaustive-match`）。
 - [M17](Engineering-M17.md) 已完成：保留 `std` 导入前缀并随编译器发布；内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors` 覆盖文本/字节、分组与集合边界、文件/路径/流、错误链/临时目录/断言失败清理；离线构建、本地包同名冲突、LSP `std` 成员补全/hover 均有测试；`examples/tasks.gofa` 已改写为标准库版并保留 `tasks-baseline.gofa` 基线。
 - [M18](Engineering-M18.md) 已完成：新增 `std/time`、`std/env`、`std/os`、`std/json`、`std/context` 与 `std/fs`/`std/io` 可取消 I/O；`examples/orderreport.gofa` 通过读取配置、导入订单 JSON Lines、生成统计报告验收；修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用与 Go 接口约束类型参数传递；双向 Go/Gofa 测试覆盖公开类型、错误链、回调、可选值与 nil；多方法接口保留显式结构体实现并有诊断测试。
-- [M19](Engineering-M19.md) 已完成：`gofa init`/`version`/`tidy`/`vendor` 与临时 Go 导入投影、差异/`--dry-run`/失败回滚、`vendor/__gofa_src` 离线 Gofa 源；跨模块 `import gofa` 通过 Go 模块图支持同一类型身份、MVS、循环诊断、工作区覆盖与离线 vendor；`internal/version` 统一开发占位版本对应（`0.0.0-dev`，不预设发布号）和拆分最低 Go/SQLite/Windows 的 CI；本地带 `SHA256SUMS` 的安装包与 `scripts/local_toolchain.py` 安装/升级/回退/卸载。许可证、公开发布渠道与发布者保持待负责人决定。
+- [M19](Engineering-M19.md) 已完成：`gofa init`/`version`/`tidy`/`vendor` 与临时 Go 导入投影、差异/`--dry-run`/失败回滚、`vendor/__gofa_src` 离线 Gofa 源；跨模块 `import gofa` 通过 Go 模块图支持同一类型身份、MVS、循环诊断、工作区覆盖与离线 vendor；`internal/version` 统一版本对应（当前 Beta 预览 `0.0.1-beta`，采用 `0.0.x-beta` 版本线）和拆分最低 Go/SQLite/Windows 的 CI；本地带 `SHA256SUMS` 的安装包与 `scripts/local_toolchain.py` 安装/升级/回退/卸载。许可证已选定 MIT，公开渠道为 VS Code Marketplace，发布者账号待创建。
 - [M20](Engineering-M20.md) 已完成最低交付：诊断范围覆盖完整 token、`gofa.unhandled-error` 的 `try`/`discard` 快速修复、按文件内容增量的符号索引、请求取消/恢复与过期诊断保护、五步录制协议测试、运行时堆栈定位 `.gofa` 源码与 `gofa emit --lines` 生成 Go 对照，以及教程/语言参考/Go 迁移对照/诊断手册和由 CI 执行的文档可运行示例。已决定完整 DAP 采用方案 A（1.0 前保留现有调试路径）。真实项目反馈修复见 M20 记录 20.6 节：Go nil 语义、单 `error` 上下文、指针类型与跨包类型身份、自动导入、诊断/测试定位、方法值回调与 `std/text` 常用函数。
 - 反馈后续（2026-12-29）已补齐 `const`、rune 字面量、字符串 `.bytes()`/`.runes()`/`.byteLen()`、开放切片、元组返回/解构、插值内嵌字符串字面量与 `defer discard f()`；`any` 动态转换待明确失败语义后评估。
 - [M21](Engineering-M21.md) 已完成：固定工作负载（inventory 批量 CLI、订单分支遗漏检测、Issueboard 生命周期/幂等/超时取消、Pipeline 超时/并发取消/关闭传播）、M11/候选/手写 Go 构建/内存/产物/运行时分配/诊断延迟对照、Beta 候选冻结清单与两轮独立文档试用；两轮试用发现的 Map 字面量、`getEntry` 解构与类型、`for` 内 `break`/`continue`、`catch` 结果类型、`??` 优先级、`match`/`emit`、两包导入路径与缺失本地导入 `gofa.import-unresolved` 等已修正文档/诊断并补回归测试；项目负责人已确认预览期性能基线。完整 DAP 与性能投入决定未改变。
-- 下一步由负责人确认 Beta 状态与 M22 兼容性冻结启动；M22 需按路线图迁移验证、包内容与平台检查，完整 DAP/函数级增量等继续按实测结论保持非前置。
+- 已确认公开 Beta 采用 MIT 许可证与 `0.0.x-beta` 版本呈现（当前 `0.0.1-beta`）；下一步创建 VS Code Marketplace 发布者账号/ID 并填写扩展清单，发布 Beta 预览后收集外部反馈，再启动 M22 兼容性冻结。

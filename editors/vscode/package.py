@@ -9,12 +9,14 @@ meta = json.loads((root/'package.json').read_text())
 if len(sys.argv) > 2:
     meta['version'] = sys.argv[2]
 files = ['package.json','grammar.json','language.json','extension.js','snippets.json','README.md']
+root_license = root.parent.parent / 'LICENSE'
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
 <Metadata>
 <Identity Language="en-US" Id="{meta['name']}" Version="{meta['version']}" Publisher="{meta['publisher']}"/>
 <DisplayName>{meta['displayName']}</DisplayName>
 <Description xml:space="preserve">{meta['description']}</Description>
+<License>extension/LICENSE</License>
 <Categories>Programming Languages,Formatters</Categories>
 <Properties>
 <Property Id="Microsoft.VisualStudio.Code.Engine" Value="{meta['engines']['vscode']}"/>
@@ -38,3 +40,5 @@ with ZipFile(dest, 'x', ZIP_DEFLATED) as z:
     z.writestr('[Content_Types].xml', content)
     for f in files:
         z.write(root/f, 'extension/'+f)
+    if root_license.is_file():
+        z.write(root_license, 'extension/LICENSE')
