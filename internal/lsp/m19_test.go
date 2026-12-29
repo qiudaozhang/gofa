@@ -55,7 +55,7 @@ func TestCrossModuleGofaDiagnosticsDefinitionAndRefresh(t *testing.T) {
 	if _, err := s.handle("workspace/didChangeWatchedFiles", params{}); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), `"diagnostics":[]`) || !strings.Contains(out.String(), "E0103") {
+	if strings.Contains(out.String(), `"diagnostics":[]`) || !strings.Contains(out.String(), "gofa.semantic-error") {
 		t.Fatalf("companion module change did not refresh diagnostics: %s", out.String())
 	}
 	out.Reset()

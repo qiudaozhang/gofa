@@ -735,7 +735,7 @@ fn main() {
 		t.Fatalf("expected interface mismatch diagnostic, got %v", err)
 	}
 	for _, d := range Diagnostics(err) {
-		if d.Code != "E0103" || !strings.Contains(d.File, "main.gofa") {
+		if d.Code != "gofa.semantic-error" || !strings.Contains(d.File, "main.gofa") {
 			t.Fatalf("unexpected diagnostic: %+v", d)
 		}
 	}

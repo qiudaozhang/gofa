@@ -60,7 +60,7 @@ func (v *validator) declareFrom(scope *localScope, name string, pos scanner.Posi
 		return
 	}
 	if _, exists := scope.names[name]; exists {
-		v.diags.reportCode(pos, "E0104", "duplicate declaration of %s", name)
+		v.diags.reportCode(pos, "gofa.duplicate-declaration", "duplicate declaration of %s", name)
 		return
 	}
 	if from < scope.start {

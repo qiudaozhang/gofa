@@ -16,7 +16,7 @@
 
 ### 订单库与服务：`examples/orders`
 
-沿用 M14 方案 A 的业务结果枚举与 Go 故障注入：`examples/orders/handler_test.gofa` 覆盖接受、库存不足、过期、限购、数据库故障重试幂等五类路径；新增 `TestOrderExampleDetectsNewOutcomeBranch` 在订单领域枚举注入 `Suspended` 变体，编译器在 `handler.gofa` 的 `match` 报告 `E0401` 缺失分支 `SubmitOutcome.Suspended`，验证新增业务分支能发现遗漏。
+沿用 M14 方案 A 的业务结果枚举与 Go 故障注入：`examples/orders/handler_test.gofa` 覆盖接受、库存不足、过期、限购、数据库故障重试幂等五类路径；新增 `TestOrderExampleDetectsNewOutcomeBranch` 在订单领域枚举注入 `Suspended` 变体，编译器在 `handler.gofa` 的 `match` 报告 `gofa.non-exhaustive-match` 缺失分支 `SubmitOutcome.Suspended`，验证新增业务分支能发现遗漏。
 
 ### Issueboard 与 Pipeline
 
@@ -107,7 +107,7 @@ python3 benchmarks/workloads.py --m11 /tmp/gofa-m11-bin --candidate bin/gofa --s
 | 8 | `match` 不能作独立语句，分支不能直接写 `throw` | 语言参考明确 `match` 仅在表达式位置、错误分支使用语句级 `if`/`throw` 或辅助函数；Beta 清单记录限制 |
 | 9 | 多包项目 `gofa emit .` 只输出根包，文档未说明 | 语言参考明确 `emit` 输出目标包，子包需分别执行 |
 
-试用者认为 `Standard-Library.md` 的签名/失败语义/清理指引、`Diagnostics.md` 的错误码与 `E0201` 快速修复、以及 `Go-Migration.md` 的枚举/可选/错误对照最有帮助。上述文档修正与诊断补充已纳入本阶段提交后，常规文档可运行示例测试继续保持通过。
+试用者认为 `Standard-Library.md` 的签名/失败语义/清理指引、`Diagnostics.md` 的诊断格式与 `gofa.unhandled-error` 快速修复、以及 `Go-Migration.md` 的枚举/可选/错误对照最有帮助。上述文档修正与诊断补充已纳入本阶段提交后，常规文档可运行示例测试继续保持通过。
 
 ### 第二轮独立试用（冻结后复验）
 
@@ -115,7 +115,7 @@ python3 benchmarks/workloads.py --m11 /tmp/gofa-m11-bin --candidate bin/gofa --s
 
 - **完成情况**：`gofa init`、根目录与嵌套目录两包 `import gofa`、结构体/枚举 + `match`/`throws`/`try ... catch` 产出成功类型/`wrap`/可选值/列表与 Map（包括 `{ key: value }` 字面量与 `let (value, ok) = getEntry(key)`）/`loop` 与 `break`/`continue`/嵌套字符串插值/开放切片/元组返回解构、`std/text`/`fs`/`json`/`time`/`context`/`errors`、Go `strings`/`strconv` 互操作、`gofa emit`（根包/子包/`--lines`）、`check --tests`、`fmt --check`、`test -race`、`build` 与覆盖保护全部按文档通过；未出现阻塞。
 - **新增低优先级问题与处理**：
-  1. 缺失本地 `import gofa` 目录时返回裸 `E0100: open ...` 而不是文档中的 `E0301`：已在加载阶段返回带导入位置的 `E0301` 诊断（`internal/compiler/project.go`），新增 `TestMissingLocalGofaImportReportsE0301` 回归测试。
+  1. 缺失本地 `import gofa` 目录时只返回未定位的 `open ...` 错误：已在加载阶段返回带导入位置的 `cannot resolve local Gofa package` 诊断（LSP 标识 `gofa.import-unresolved`）（`internal/compiler/project.go`），新增 `TestMissingLocalGofaImportReportsCode` 回归测试。
   2. `getEntry` 解构第一项类型是普通 `V` 而非 `V?`（缺失时为零值且 `ok == false`）未写明：语言参考、标准库索引与 Beta 清单已补充。
   3. `?.` 仅支持字段访问、不支持 `value?.method()`：已在语言参考与 Beta 清单明确限制。
   4. `for` 内 `break`/`continue` 被拒与第一轮后的文档一致，确认文档准确、限制可接受。
@@ -167,5 +167,15 @@ Windows CI 的跨平台短测试发现：Windows 上 Go 堆栈会把 `//line` �
 | 候选语法、标准库、CLI、生成 Go 边界与已知限制冻结 | 已完成（[Beta-Candidate.md](Beta-Candidate.md)） |
 | 独立文档试用至少一次且无阻塞 | 已完成两轮；问题均已关闭或明确限制（21.4） |
 | 性能预算接受 | 已确认 Beta 预览性能基线；不投入函数级增量/测试结果缓存/集合重写（21.2） |
-| CI 最低 Go、Linux/macOS/Windows 跨平台、SQLite 示例与全量回归 | 提交 `d1702a1` 全部通过（21.6）；本轮文档与 `E0301` 诊断补充需在后续提交 CI 再确认 |
+| CI 最低 Go、Linux/macOS/Windows 跨平台、SQLite 示例与全量回归 | 提交 `d1702a1` 全部通过（21.6）；本轮文档与 `gofa.import-unresolved` 诊断补充需在后续提交 CI 再确认 |
 | 公开分发决定 | **待项目负责人明确**：许可证、公开渠道/扩展发布者与版本呈现；当前仅本地校验安装包，不预设发布号 |
+
+
+## 21.8 Beta 前诊断标识调整
+
+2026-12-29 项目负责人反馈 `E0100` 这类数字诊断码更像业务错误码而不是语言诊断，决定在 Beta 前调整：
+
+- **CLI 输出**：改为 `文件:行:列: error: 信息`，保留源码片段、插入符与修复提示，不再显示数字编号。
+- **LSP/机器可读 `code`**：保留稳定符号标识 `gofa.unknown-name`、`gofa.semantic-error`、`gofa.duplicate-declaration`、`gofa.unhandled-error`、`gofa.import-unresolved`、`gofa.non-exhaustive-match`；无法归类时不返回 `code`，取消 `E0100` 万能兜底。快速修复按 `gofa.unhandled-error` 匹配。
+- **修正错分**：递归常量不再误报非穷尽标识，改为 `gofa.semantic-error`；缺失 Go 导入在生成准备阶段映射到源导入位置并显示 `error: go list: ...`，不再把符号标识混入消息；缺失本地 `import gofa` 同样带源码位置。
+- 更新编译器/LSP/CLI 测试与诊断、架构、教程、Beta 清单等文档；`Diagnostics.md` 的表改为 LSP 符号标识表并说明 CLI 不显示标识。回归测试覆盖 CLI 不泄露符号标识、`gofa.unhandled-error` 提示与快速修复、缺失导入定位和编译器诊断分类。

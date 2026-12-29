@@ -192,8 +192,8 @@ func TestMultipleTypeDiagnostics(t *testing.T) {
 		t.Fatalf("unexpected diagnostics: %s", body)
 	}
 	for _, d := range message.Params.Diagnostics {
-		if d.Code != "E0103" {
-			t.Fatalf("diagnostic code = %q, want E0103: %s", d.Code, body)
+		if d.Code != "gofa.semantic-error" {
+			t.Fatalf("diagnostic code = %q, want gofa.semantic-error: %s", d.Code, body)
 		}
 	}
 }

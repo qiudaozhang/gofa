@@ -89,7 +89,7 @@ func TestSourceHint(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	text := Explain(err)
-	if !strings.Contains(text, "bad.gofa:2:5: E0102") || !strings.Contains(text, "missing()") || !strings.Contains(text, "^") {
+	if !strings.Contains(text, "bad.gofa:2:5: error: unknown function missing") || !strings.Contains(text, "missing()") || !strings.Contains(text, "^") {
 		t.Fatal(text)
 	}
 }

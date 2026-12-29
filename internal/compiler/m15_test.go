@@ -102,7 +102,7 @@ func TestBasicTypeAliasesAndConstantCodes(t *testing.T) {
 		t.Fatalf("%v: got %q, want %q", err, out, want)
 	}
 	msg := compileErrorMessage(t, `fn main() { let bad = u8(256) println(bad) }`)
-	if !strings.Contains(msg, "E0103") || !strings.Contains(msg, "overflows") {
+	if !strings.Contains(msg, "gofa.semantic-error") || !strings.Contains(msg, "overflows") {
 		t.Fatalf("overflow diagnostic = %v", msg)
 	}
 }

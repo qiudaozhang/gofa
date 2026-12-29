@@ -2,36 +2,35 @@
 
 [根 README](../README.md) · [入门教程](Tutorial.md) · [语言参考](Language-Reference.md) · [架构说明](Architecture.md)
 
-Gofa 尽量在生成 Go 之前报告源码位置，并对可恢复阶段收集多个诊断。语法错误、部分生成阶段仍可能只报告第一个错误；CLI 与 LSP 共享同一份诊断位置和错误码。
+Gofa 尽量在生成 Go 之前报告源码位置，并对可恢复阶段收集多个诊断。语法错误、部分生成阶段仍可能只报告第一个错误；CLI 与 LSP 共享同一份诊断位置和消息。CLI 输出不显示数字编号，统一使用 `error:`；LSP 另外附带稳定的符号标识（如 `gofa.unhandled-error`）供编辑器与自动化使用。
 
 ## 诊断格式与位置
 
 CLI 输出：
 
 ```text
-main.gofa:12:13: E0201: unhandled error from load; use try, try ... catch or discard
+main.gofa:12:13: error: unhandled error from load; use try, try ... catch or discard
       let tasks = load(path)
                   ^^^^
   提示：在调用前添加 try（当前函数需声明 throws），或使用 discard 明确忽略结果与错误。
 ```
 
-- `文件:行:列: 错误码: 信息` 使用用户 `.gofa` 源位置；生成 Go 后的 `go/parser`/`go/types` 错误会经 `//line` 映射回 Gofa 源。
-- 下划线/诊断范围覆盖出错 token；LSP 使用 UTF-16 坐标和文档版本。
-- 可恢复阶段（声明、类型检查、控制流）可一次返回多个诊断；具体错误码是粗分类，请以定位与消息为准。
+- CLI 格式为 `文件:行:列: error: 信息`，使用用户 `.gofa` 源位置；生成 Go 后的 `go/parser`/`go/types` 错误会经 `//line` 映射回 Gofa 源。
+- 下划线/诊断范围覆盖出错 token；LSP 使用 UTF-16 坐标和文档版本，并在需要时为诊断附带下表的符号 `code`。
+- 可恢复阶段（声明、类型检查、控制流）可一次返回多个诊断；符号标识是粗粒度分类，不替代消息，CLI 不显示这些标识。
 
-| 错误码 | 典型含义 | 示例/处理 |
+| LSP 符号标识 | 典型含义 | 示例/处理 |
 |---|---|---|
-| `E0100` | 其他语法/语义分类 | 查看消息与行列；先修复语法结构 |
-| `E0102` | 未知名称/导入/变体 | 检查拼写、导入别名、作用域；`unknown value`、`unknown variant` |
-| `E0103` | 类型不匹配、控制流或调用规则错误 | `cannot use string as int`、`missing return`、`unreachable statement`、`try requires throws`、非穷尽以外的规则 |
-| `E0104` | 重复声明 | 同名函数/类型/字段/参数 |
-| `E0201` | 调用 `throws` 函数但未处理错误 | 使用 `try`、`try ... catch`、`discard`（或修正签名） |
-| `E0301` | 模块、Go 工作区/vendor/外部导入无法解析 | 检查 `go.mod`/`go.work`/`replace`/vendor，运行 `gofa tidy`/`gofa vendor` |
-| `E0401` | `match` 未穷尽 | 补上缺失枚举变体/枚举模式，或显式 `_` |
+| `gofa.unknown-name` | 未知名称/导入/变体 | 检查拼写、导入别名、作用域；`unknown value`、`unknown variant` |
+| `gofa.semantic-error` | 类型不匹配、控制流或调用规则错误 | `cannot use string as int`、`missing return`、`unreachable statement`、`try requires throws`、非穷尽以外的规则 |
+| `gofa.duplicate-declaration` | 重复声明 | 同名函数/类型/字段/参数 |
+| `gofa.unhandled-error` | 调用 `throws` 函数但未处理错误 | 使用 `try`、`try ... catch`、`discard`（或修正签名） |
+| `gofa.import-unresolved` | 模块、Go 工作区/vendor/外部导入无法解析 | 检查 `go.mod`/`go.work`/`replace`/vendor，运行 `gofa tidy`/`gofa vendor` |
+| `gofa.non-exhaustive-match` | `match` 未穷尽 | 补上缺失枚举变体/枚举模式，或显式 `_` |
 
 ## 常见诊断与修复
 
-### E0201：未处理的错误
+### 未处理错误（`gofa.unhandled-error`）
 
 ```gofa
 fn risky() throws {}
@@ -47,13 +46,13 @@ fn main() throws {
 - 当前函数不允许失败时使用 `try risky() catch err { ... }` 就地恢复。
 - 确实需要忽略时写 `discard risky()`，或使用快速修复「使用 discard 显式忽略结果与错误」。
 
-### E0301：无法解析导入/模块
+### 无法解析导入/模块（`gofa.import-unresolved`）
 
 - 本地 Gofa 包：确认目录存在且声明了 `package`，`import gofa "相对路径"` 相对当前模块根。
 - 跨模块 Gofa 包：确认 `go.mod` 中有 require 或 `replace`，或 `go.work` 的 `use` 包含该模块；需要离线分发时运行 `gofa vendor` 并保留 `vendor/__gofa_src` 与 `vendor/gofa-modules.json`。
 - 仅被 `.gofa` 使用的 Go 依赖可能被原生 `go mod tidy` 删除，请改用 `gofa tidy`/`gofa vendor`。
 
-### E0103：类型与控制流
+### 类型、控制流与互操作（`gofa.semantic-error`）
 
 - `cannot use X as Y`：检查变量声明、函数/方法签名和泛型实参；显式数值转换使用 `int(x)`、`f64(x)` 等。
 - `missing return`：所有控制流分支都需返回值；`throws` 函数也需显式返回或结尾不产生值。
@@ -61,7 +60,7 @@ fn main() throws {
 - `unreachable statement`：删除 `return`/`throw`/`break` 后不可达的语句。
 - 多方法 Go 接口需要显式结构体方法；单方法接口可由函数/Lambda 适配。
 
-### E0401：非穷尽匹配
+### 非穷尽匹配（`gofa.non-exhaustive-match`）
 
 ```gofa
 enum Color { Red Green Blue }
@@ -77,7 +76,7 @@ fn name(color: Color) -> string => match color {
 ## 编辑器诊断与快速修复
 
 - LSP `textDocument/publishDiagnostics` 携带文档 `version`；客户端忽略版本不匹配的过期结果。诊断范围覆盖完整 token（UTF-16），而不是单个字符。
-- `textDocument/codeAction` 为 `E0201` 提供 `quickfix`：插入 `try ` 或 `discard `。快速修复只返回当前诊断可安全推导的文本编辑；无法确认的修复不会猜测性返回。
+- `textDocument/codeAction` 为 `gofa.unhandled-error` 提供 `quickfix`：插入 `try ` 或 `discard `。快速修复只返回当前诊断可安全推导的文本编辑；无法确认的修复不会猜测性返回。
 - VS Code 扩展已注册快速修复与诊断版本校验；桥接测试覆盖编辑后诊断清除与快速修复应用。
 - 工作区文件变化通过 `workspace/didChangeWatchedFiles` 刷新检查并清空索引缓存；词法符号索引按文件内容缓存，只重新扫描修改过的文档或磁盘文件。
 

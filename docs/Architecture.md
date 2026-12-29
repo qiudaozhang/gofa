@@ -75,7 +75,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 模块环境：
 
 - 编译器按 Go 规则确定活动工作区：`GOWORK=off` 禁用，显式 `GOWORK` 使用指定文件，否则从目标目录向上查找 `go.work`；
-- 当前模块必须出现在工作区 `use` 列表中，否则报 `E0301` 并提示 `go work use`；独立脚本（无 `go.mod`）不进入工作区模式；
+- 当前模块必须出现在工作区 `use` 列表中，否则报 `gofa.import-unresolved` 并提示 `go work use`；独立脚本（无 `go.mod`）不进入工作区模式；
 - 工作区模式只在工作区根检测 `vendor/modules.txt`；普通模块模式在模块根检测；
 - `go list`、临时模块构建与测试显式使用 `-mod=readonly`（或 `-mod=vendor`）和对应的 `GOWORK`，不受外部 `GOFLAGS=-mod=mod` 干扰；
 - 临时模块在工作区模式生成 `go.work`（当前模块为 `.`，其他 `use` 模块使用绝对路径，保留 `replace`），在 vendor 模式链接或复制原始 vendor，并保持 `go.mod` 与 `vendor/modules.txt` 的 replace 路径一致；
@@ -98,7 +98,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 |---|---|
 | `internal/compiler/check.go` | 对外 `Checker` 门面：`Check`、`Hover`、`CompleteAt`、`GoMembers`，为 LSP 复用 resolver 和包缓存 |
 | `internal/compiler/emit.go` | `Compile`/`compileUnit`/`compileUnitProbe` 编译管线入口、`compiler` 状态、Go 源码装配、最终 `go/types` 校验、格式化、`compiledPackage` 构建 |
-| `internal/compiler/diagnostics.go` | `Diagnostic`、`DiagnosticList`、错误码分类、`Diagnostics`/`Explain` 源码片段格式化、panic 诊断恢复 |
+| `internal/compiler/diagnostics.go` | `Diagnostic`、`DiagnosticList`、符号标识分类、`Diagnostics`/`Explain` 源码片段格式化、panic 诊断恢复 |
 | `internal/compiler/symbols.go` | 包内函数、方法、结构体、枚举、接口符号表与冲突检查、跨包公开符号绑定、`compiledPackage` 元数据 |
 | `internal/compiler/declarations.go` | 声明校验：公开命名、类型引用、泛型参数数量/约束、重复字段和包级名称、Map 键可比较性 |
 | `internal/compiler/semantic.go` | 名称解析、作用域、赋值/控制流/断言/`defer`/`go`/迭代修改等语义检查（独立于类型推导） |
@@ -186,7 +186,7 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 
 - `fail`/`failCode` 通过 panic 携带 `Diagnostic`，由编译器边界 `recoverDiagnostic` 捕获为返回错误；
 - 可恢复的多处错误由 `collector` 收集为 `DiagnosticList`，CLI 与 LSP 逐条展示；
-- 诊断码包括 `E0100`（未分类）、`E0102`（未知名称）、`E0103`（类型/语义/互操作）、`E0104`（重复声明）、`E0201`（遗漏错误处理）、`E0301`（Go 依赖/工作区/vendor 加载）、`E0401`（match 未穷尽）；
+- CLI 输出使用 `文件:行:列: error: 信息`，不显示数字编号；LSP 诊断附带稳定的符号 `code`（`gofa.unknown-name`、`gofa.semantic-error`、`gofa.duplicate-declaration`、`gofa.unhandled-error`、`gofa.import-unresolved`、`gofa.non-exhaustive-match`）。无法归类时 `code` 留空，不设兜底编号；
 - 生成 Go 后 `go/parser`/`go/types` 错误用 `//line` 映射回 `.gofa` 位置；无法映射的保留 Go 信息；
 - `emit` 输出会移除 `//line` 指令，`check`/`build` 临时生成文件保留位置映射供最终校验。
 

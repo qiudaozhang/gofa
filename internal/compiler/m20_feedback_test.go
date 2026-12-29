@@ -134,7 +134,7 @@ func Example() {
 }
 `})
 	// A direct statement still uses the throws rule and must be handled.
-	if _, err := Compile("bad.gofa", strings.NewReader("import \"fmt\"\nfn main() { fmt.Errorf(\"x\") }\n")); err == nil || !strings.Contains(err.Error(), "E0201") {
+	if _, err := Compile("bad.gofa", strings.NewReader("import \"fmt\"\nfn main() { fmt.Errorf(\"x\") }\n")); err == nil || !strings.Contains(err.Error(), "gofa.unhandled-error") {
 		t.Fatalf("expected unhandled error diagnostic, got %v", err)
 	}
 }
@@ -150,7 +150,7 @@ func TestUnusedGoImportReportsGofaLocation(t *testing.T) {
 		t.Fatal("expected unused import diagnostic")
 	}
 	problems := Diagnostics(err)
-	if len(problems) != 1 || !strings.HasSuffix(problems[0].File, "main.gofa") || problems[0].Line != 1 || problems[0].Code != "E0100" {
+	if len(problems) != 1 || !strings.HasSuffix(problems[0].File, "main.gofa") || problems[0].Line != 1 || problems[0].Code != "" {
 		t.Fatalf("unused import diagnostic = %+v (%v)", problems, err)
 	}
 	if !strings.Contains(problems[0].Message, `"fmt" imported and not used`) {

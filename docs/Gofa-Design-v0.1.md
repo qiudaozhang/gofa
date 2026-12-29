@@ -705,7 +705,7 @@ func readCount(text string) (int, error) {
 生成器实际使用避免名字冲突的临时变量。条件右侧的 try 必须留在条件内部。诊断优先定位到用户源码，保留生成文件用于排查。
 
 ```text
-tasks.gofa:8:13  E0201  调用 load 返回的错误没有处理
+tasks.gofa:8:13: error: 调用 load 返回的错误没有处理
   8 | let tasks = load(path)
                   ^^^^^^^^^^
 当前函数允许失败，可写 try load(path)。

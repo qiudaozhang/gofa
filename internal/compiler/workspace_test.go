@@ -79,7 +79,7 @@ func Example() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Compile(filepath.Join(app, "main.gofa"), strings.NewReader(string(src))); err == nil || !strings.Contains(err.Error(), "E0301") {
+	if _, err := Compile(filepath.Join(app, "main.gofa"), strings.NewReader(string(src))); err == nil || !strings.Contains(err.Error(), "gofa.import-unresolved") {
 		t.Fatalf("GOWORK=off should reject unresolved workspace import, got %v", err)
 	}
 

@@ -90,7 +90,7 @@ func (p *Project) prepareStdlibSpec(spec *importSpec) error {
 	importPath := p.path(rel)
 	compiled, err := p.imp.stdPackage(name, importPath)
 	if err != nil {
-		return &Diagnostic{Pos: spec.pathPos, Code: "E0102", Message: err.Error()}
+		return &Diagnostic{Pos: spec.pathPos, Code: "gofa.unknown-name", Message: err.Error()}
 	}
 	p.setGenerated(rel+"/gofa.go", compiled)
 	spec.path = strconv.Quote(importPath)
@@ -148,7 +148,7 @@ func CompileStandalone(file string, r io.Reader) (p *Project, err error) {
 		importPath := p.path(rel)
 		compiled, err := p.imp.stdPackage(name, importPath)
 		if err != nil {
-			return nil, &Diagnostic{Pos: spec.pathPos, Code: "E0102", Message: err.Error()}
+			return nil, &Diagnostic{Pos: spec.pathPos, Code: "gofa.unknown-name", Message: err.Error()}
 		}
 		p.setGenerated(rel+"/gofa.go", compiled)
 		spec.path = strconv.Quote(importPath)

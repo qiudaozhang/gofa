@@ -14,7 +14,7 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 	tparams := fn.TypeParams()
 	if len(e.types) > 0 {
 		if len(e.types) != tparams.Len() {
-			tc.diags.reportCode(e.pos, "E0103", "wrong type argument count for %s: got %d, want %d", name, len(e.types), tparams.Len())
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "wrong type argument count for %s: got %d, want %d", name, len(e.types), tparams.Len())
 			return nil, false
 		}
 		seen := map[string]bool{}
@@ -27,7 +27,7 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 			}
 			gt, err := tc.c.goTypeFromGofa(typ)
 			if err != nil {
-				tc.diags.reportCode(pos, "E0103", "cannot use %s as Go type argument for %s: %v", typ, name, err)
+				tc.diags.reportCode(pos, "gofa.semantic-error", "cannot use %s as Go type argument for %s: %v", typ, name, err)
 				continue
 			}
 			targs = append(targs, gt)
@@ -41,11 +41,11 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 	nparams := params.Len()
 	if fn.Variadic() {
 		if len(e.args) < nparams-1 {
-			tc.diags.reportCode(e.pos, "E0103", "expected at least %d arguments for %s", nparams-1, name)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected at least %d arguments for %s", nparams-1, name)
 			return nil, false
 		}
 	} else if len(e.args) != nparams {
-		tc.diags.reportCode(e.pos, "E0103", "expected %d arguments for %s", nparams, name)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected %d arguments for %s", nparams, name)
 		return nil, false
 	}
 	infer := map[*types.TypeParam]Type{}
@@ -68,13 +68,13 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 		tp := tparams.At(i)
 		actual, ok := infer[tp]
 		if !ok {
-			tc.diags.reportCode(e.pos, "E0103", "cannot infer Go type argument %s for %s; provide explicit type arguments", tp.Obj().Name(), name)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot infer Go type argument %s for %s; provide explicit type arguments", tp.Obj().Name(), name)
 			missing = true
 			continue
 		}
 		gt, err := tc.c.goTypeFromGofa(actual)
 		if err != nil {
-			tc.diags.reportCode(e.pos, "E0103", "cannot use inferred %s as Go type argument for %s: %v", actual, name, err)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot use inferred %s as Go type argument for %s: %v", actual, name, err)
 			missing = true
 			continue
 		}
@@ -89,12 +89,12 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 func (tc *typeChecker) instantiateGoTypeArgs(e *expr, fn *types.Signature, name string, targs []types.Type) (*types.Signature, bool) {
 	inst, err := types.Instantiate(nil, fn, targs, true)
 	if err != nil {
-		tc.diags.reportCode(e.pos, "E0103", "cannot instantiate Go function %s: %v", name, err)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot instantiate Go function %s: %v", name, err)
 		return nil, false
 	}
 	sig, ok := inst.(*types.Signature)
 	if !ok {
-		tc.diags.reportCode(e.pos, "E0103", "cannot instantiate Go function %s", name)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot instantiate Go function %s", name)
 		return nil, false
 	}
 	e.goInst = &goInstance{typeArgs: targs, sig: sig}

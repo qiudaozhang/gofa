@@ -56,7 +56,7 @@ func TestCLIExitAndDiagnostics(t *testing.T) {
 	src := filepath.Join(dir, "main.gofa")
 	writeTestFile(t, src, "import \"example.org/missing\"\nfn main() { println(missing.Value()) }")
 	out, err := exec.Command(bin, "check", dir).CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "E0301") || !strings.Contains(string(out), "example.org/missing") {
+	if err == nil || !strings.Contains(string(out), "error:") || !strings.Contains(string(out), "example.org/missing") || strings.Contains(string(out), "gofa.import-unresolved") {
 		t.Fatalf("missing go list diagnostic: %q %v", out, err)
 	}
 	writeTestFile(t, src, "import \"os\"\nfn main() { os.Exit(17) }")

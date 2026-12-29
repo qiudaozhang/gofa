@@ -110,8 +110,8 @@ fn main() { fmt.Println<int>(1) }`,
 					continue
 				}
 				found = true
-				if p.Code != "E0103" {
-					t.Fatalf("diagnostic %q code = %q, want E0103", p.Message, p.Code)
+				if p.Code != "gofa.semantic-error" {
+					t.Fatalf("diagnostic %q code = %q, want gofa.semantic-error", p.Message, p.Code)
 				}
 				if p.Line == 0 || p.Column == 0 {
 					t.Fatalf("diagnostic %q has no source position: %+v", p.Message, p)

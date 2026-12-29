@@ -114,7 +114,7 @@ func TestDiagnosticExtentAndHint(t *testing.T) {
 		t.Fatal("expected diagnostic")
 	}
 	explained := Explain(err)
-	if !strings.Contains(explained, "E0201") || !strings.Contains(explained, strings.Repeat("^", len("risky"))) || !strings.Contains(explained, "提示：") {
+	if !strings.Contains(explained, "error: unhandled error") || !strings.Contains(explained, strings.Repeat("^", len("risky"))) || !strings.Contains(explained, "提示：") || strings.Contains(explained, "gofa.unhandled-error") {
 		t.Fatalf("unexpected explanation:\n%s", explained)
 	}
 }

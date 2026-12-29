@@ -48,7 +48,7 @@ func TestVendorRefreshKeepsOverlay(t *testing.T) {
 		t.Fatal(members)
 	}
 	write("vendor/modules.txt", "")
-	refresh("E0301")
+	refresh("gofa.import-unresolved")
 	write("vendor/modules.txt", manifest)
 	write(dep, "package lib\nfunc Value() int {return 3}")
 	refresh(`"diagnostics":[]`)

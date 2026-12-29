@@ -32,7 +32,7 @@ fn main() { echo(value()) println("${value()}") }
 
 ## 13.4 回归对照
 
-分别在 M12（`670feb8`）和当前实现运行 [8 个语言样例](../internal/compiler/testdata/behavior/cases.json)。求值顺序、短路、可选零值、部分读取、共享修改、泛型、取消的运行结果一致，非穷尽匹配均在第 4 行第 13 列报告 E0401。tasks、expressions、pipeline 三份生成 Go 快照均无差异。
+分别在 M12（`670feb8`）和当前实现运行 [8 个语言样例](../internal/compiler/testdata/behavior/cases.json)。求值顺序、短路、可选零值、部分读取、共享修改、泛型、取消的运行结果一致，非穷尽匹配均在第 4 行第 13 列报告 gofa.non-exhaustive-match。tasks、expressions、pipeline 三份生成 Go 快照均无差异。
 
 [协议和作用域测试](../internal/lsp/rename_test.go) 验证精确范围、跨包跳转、未落盘文档、冲突与遮蔽，并实际应用函数改名、编译运行；回调传参中的顶层函数引用也参与改名验证。[桥接测试](../editors/vscode/bridge.test.js) 覆盖多文档同步和过期编辑拒绝。
 

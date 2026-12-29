@@ -324,7 +324,11 @@ func (s *server) diagnose() {
 			if end <= col {
 				end = col + 1
 			}
-			reports[target] = append(reports[target], object{"source": "gofa", "code": p.Code, "severity": 1, "message": p.Message, "range": span{position{l, col}, position{l, end}}})
+			diagnostic := object{"source": "gofa", "severity": 1, "message": p.Message, "range": span{position{l, col}, position{l, end}}}
+			if p.Code != "" {
+				diagnostic["code"] = p.Code
+			}
+			reports[target] = append(reports[target], diagnostic)
 		}
 	}
 	for file, d := range s.docs {
@@ -424,7 +428,7 @@ func (s *server) handle(method string, p params) (any, error) {
 func (s *server) codeActions(file string, p params) []object {
 	actions := []object{}
 	for _, d := range p.Context.Diagnostics {
-		if d.Code != "E0201" || !strings.Contains(d.Message, "unhandled error") {
+		if d.Code != compiler.CodeUnhandledError || !strings.Contains(d.Message, "unhandled error") {
 			continue
 		}
 		for _, fix := range []struct{ title, text string }{

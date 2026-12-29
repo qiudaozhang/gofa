@@ -130,7 +130,7 @@ func (tc *typeChecker) ensureConst(d *constant) Type {
 		return Type{}
 	}
 	if tc.constState[d] == 1 {
-		tc.diags.reportCode(d.pos, "E0401", "recursive constant %s", d.name)
+		tc.diags.reportCode(d.pos, CodeSemanticError, "recursive constant %s", d.name)
 		return Type{}
 	}
 	tc.constState[d] = 1
@@ -144,7 +144,7 @@ func (tc *typeChecker) ensureConst(d *constant) Type {
 	}
 	actual := tc.expr(d.value, newTypedScope(nil), declared)
 	if isVoidType(actual) {
-		tc.diags.reportCode(d.value.pos, "E0103", "expression has no value")
+		tc.diags.reportCode(d.value.pos, "gofa.semantic-error", "expression has no value")
 		actual = Type{}
 	}
 	if !declared.IsZero() {
@@ -238,7 +238,7 @@ func (tc *typeChecker) validateTypeSeen(t Type, fallback scanner.Position, seen 
 	}
 	tc.validateTypeConstraints(t, pos, seen)
 	if tc.hasNestedOptional(t, nil, map[string]bool{}, 0) {
-		tc.diags.reportCode(pos, "E0103", "nested optional type %s", t)
+		tc.diags.reportCode(pos, "gofa.semantic-error", "nested optional type %s", t)
 	}
 }
 
@@ -277,7 +277,7 @@ func (tc *typeChecker) validateTypeConstraints(t Type, fallback scanner.Position
 				if argPos.Line == 0 {
 					argPos = pos
 				}
-				tc.diags.reportCode(argPos, "E0103", msg)
+				tc.diags.reportCode(argPos, "gofa.semantic-error", msg)
 			}
 		}
 	case kindOptional, kindList, kindPointer, kindChan:
@@ -442,7 +442,7 @@ func (tc *typeChecker) ensureFunction(f *function) {
 		tc.results[f] = ctx.result
 	}
 	if !ctx.result.IsZero() && flow&flowNormal != 0 {
-		tc.diags.reportCode(f.pos, "E0103", "missing return in %s", f.name)
+		tc.diags.reportCode(f.pos, "gofa.semantic-error", "missing return in %s", f.name)
 	}
 	tc.state[f] = 2
 }
@@ -456,7 +456,7 @@ func (tc *typeChecker) resultOfCall(f *function, callPos scanner.Position, b bin
 		tc.ensureFunction(f)
 	case 1:
 		if callPos.Line > 0 {
-			tc.diags.reportCode(f.pos, "E0103", "recursive inference requires an explicit return type for %s", f.name)
+			tc.diags.reportCode(f.pos, "gofa.semantic-error", "recursive inference requires an explicit return type for %s", f.name)
 		}
 		return Type{}
 	}
@@ -530,7 +530,7 @@ func (tc *typeChecker) blockWithYield(body []statement, scope *typedScope, yield
 		s := &body[i]
 		reachable := out&flowNormal != 0
 		if !reachable {
-			tc.diags.reportCode(s.pos, "E0103", "unreachable statement")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "unreachable statement")
 		}
 		if !yield.IsZero() && i == len(body)-1 && s.kind == "expr" {
 			actual := tc.expr(s.value, scope, yield)
@@ -584,13 +584,13 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		return flowReturn
 	case "assert":
 		if tc.current == nil || !tc.current.test {
-			tc.diags.reportCode(s.pos, "E0103", "assert outside test")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "assert outside test")
 		}
 		actual := tc.expr(s.value, scope, typeBasic("bool"))
 		tc.require(s.value, actual, typeBasic("bool"), " in assert")
 	case "defer":
 		if s.value == nil || s.value.args == nil || s.value.kind != "" {
-			tc.diags.reportCode(s.pos, "E0103", "defer requires a call")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "defer requires a call")
 			break
 		}
 		s.value.deferred = true
@@ -604,14 +604,14 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		}
 	case "go":
 		if s.value == nil || s.value.args == nil || s.value.kind != "" {
-			tc.diags.reportCode(s.pos, "E0103", "go requires a call")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "go requires a call")
 			break
 		}
 		s.value.async = true
 		tc.expr(s.value, scope, Type{})
 	case "discard":
 		if s.value == nil || s.value.args == nil {
-			tc.diags.reportCode(s.pos, "E0103", "expected function call")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected function call")
 			break
 		}
 		prev := tc.discardCall
@@ -620,7 +620,7 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		tc.discardCall = prev
 	case "expr":
 		if s.value == nil || s.value.args == nil && !(tc.c.probe != nil && s.value.base != nil && s.value.atom == "_gofaProbe") {
-			tc.diags.reportCode(s.pos, "E0103", "expected function call")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected function call")
 			break
 		}
 		prev := tc.statementCall
@@ -629,16 +629,16 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		tc.statementCall = prev
 	case "break":
 		if tc.cleanup > 0 {
-			tc.diags.reportCode(s.pos, "E0103", "break inside deferred cleanup")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "break inside deferred cleanup")
 		} else if tc.loopDepth == 0 {
-			tc.diags.reportCode(s.pos, "E0103", "expected loop")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected loop")
 		}
 		return flowBreak
 	case "continue":
 		if tc.cleanup > 0 {
-			tc.diags.reportCode(s.pos, "E0103", "continue inside deferred cleanup")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "continue inside deferred cleanup")
 		} else if tc.loopDepth == 0 {
-			tc.diags.reportCode(s.pos, "E0103", "expected loop")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected loop")
 		}
 		return flowContinue
 	}
@@ -651,7 +651,7 @@ func (tc *typeChecker) checkThrow(pos scanner.Position) {
 		name = tc.current.f.name
 	}
 	if tc.current == nil || !tc.current.throws || tc.cleanup > 0 {
-		tc.diags.reportCode(pos, "E0103", "throw requires throws on %s", name)
+		tc.diags.reportCode(pos, "gofa.semantic-error", "throw requires throws on %s", name)
 	}
 }
 
@@ -669,7 +669,7 @@ func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
 		tc.validateTypeSeen(s.typ, s.pos, map[string]bool{})
 		actual := tc.expr(s.value, scope, s.typ)
 		if isVoidType(actual) {
-			tc.diags.reportCode(s.value.pos, "E0103", "expression has no value")
+			tc.diags.reportCode(s.value.pos, "gofa.semantic-error", "expression has no value")
 		} else {
 			tc.require(s.value, actual, s.typ, " in declaration of "+name)
 		}
@@ -679,12 +679,12 @@ func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
 	}
 	actual := tc.expr(s.value, scope, Type{})
 	if isVoidType(actual) {
-		tc.diags.reportCode(s.value.pos, "E0103", "expression has no value")
+		tc.diags.reportCode(s.value.pos, "gofa.semantic-error", "expression has no value")
 		scope.declare(name, Type{}, s.mutable)
 		return
 	}
 	if actual.kind == kindTuple {
-		tc.diags.reportCode(s.value.pos, "E0103", "tuple values require destructuring")
+		tc.diags.reportCode(s.value.pos, "gofa.semantic-error", "tuple values require destructuring")
 		scope.declare(name, Type{}, s.mutable)
 		return
 	}
@@ -698,7 +698,7 @@ func (tc *typeChecker) checkLetRecord(s *statement, scope *typedScope) {
 	}
 	actual := tc.expr(s.value, scope, s.typ)
 	if isVoidType(actual) {
-		tc.diags.reportCode(s.value.pos, "E0103", "expression has no value")
+		tc.diags.reportCode(s.value.pos, "gofa.semantic-error", "expression has no value")
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
@@ -711,7 +711,7 @@ func (tc *typeChecker) checkLetRecord(s *statement, scope *typedScope) {
 	}
 	rec, binding := tc.c.recordType(actual)
 	if rec == nil {
-		tc.diags.reportCode(s.pos, "E0103", "record destructuring requires struct, got %s", actual)
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "record destructuring requires struct, got %s", actual)
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
@@ -729,7 +729,7 @@ func (tc *typeChecker) checkLetRecord(s *statement, scope *typedScope) {
 		}
 		pos := s.fieldPos[i]
 		if !ok || seen[name] {
-			tc.diags.reportCode(pos, "E0103", "unknown or repeated field %s on %s", name, rec.name)
+			tc.diags.reportCode(pos, "gofa.semantic-error", "unknown or repeated field %s on %s", name, rec.name)
 			if s.names[i] != "_" {
 				scope.declare(s.names[i], Type{}, s.mutable)
 			}
@@ -738,7 +738,7 @@ func (tc *typeChecker) checkLetRecord(s *statement, scope *typedScope) {
 		seen[name] = true
 		plan.fields[i] = found
 		if strings.Contains(rec.name, ".") && !found.public {
-			tc.diags.reportCode(pos, "E0103", "private field %s", found.name)
+			tc.diags.reportCode(pos, "gofa.semantic-error", "private field %s", found.name)
 			if s.names[i] != "_" {
 				scope.declare(s.names[i], Type{}, s.mutable)
 			}
@@ -777,7 +777,7 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 		k, v, ok := base.MapKeyVal()
 		if !ok {
 			if !base.IsZero() {
-				tc.diags.reportCode(e.pos, "E0103", "getEntry requires Map")
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "getEntry requires Map")
 			}
 			tc.expr(e.args[0], scope, Type{})
 			tc.declareInvalid(scope, s.names, s.mutable)
@@ -794,7 +794,7 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 		actual := tc.expr(e, scope, Type{})
 		if actual.kind == kindTuple {
 			if len(actual.args) != len(s.names) {
-				tc.diags.reportCode(e.pos, "E0103", "wrong number of bindings")
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "wrong number of bindings")
 			}
 			for i, name := range s.names {
 				var typ Type
@@ -805,12 +805,12 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 			}
 			return
 		}
-		tc.diags.reportCode(s.pos, "E0103", "expected Go multi-result function")
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected Go multi-result function")
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
 	if !tc.isPackageExpr(e.base, scope) || e.args == nil || e.attempt {
-		tc.diags.reportCode(s.pos, "E0103", "expected Go multi-result function")
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected Go multi-result function")
 		if e.args != nil {
 			for _, a := range e.args {
 				tc.expr(a, scope, Type{})
@@ -821,7 +821,7 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 	}
 	pkg := e.base.atom
 	if tc.c.local[pkg] {
-		tc.diags.reportCode(e.pos, "E0103", "expected Go multi-result function")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected Go multi-result function")
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
@@ -832,7 +832,7 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 	}
 	obj, ok := p.Scope().Lookup(e.atom).(*types.Func)
 	if !ok || !obj.Exported() {
-		tc.diags.reportCode(e.pos, "E0103", "unknown Go function %s.%s", pkg, e.atom)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "unknown Go function %s.%s", pkg, e.atom)
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
@@ -855,9 +855,9 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 	call.goSig = sig
 	results := sig.Results()
 	if results.Len() != len(s.names) {
-		tc.diags.reportCode(e.pos, "E0103", "wrong number of bindings")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "wrong number of bindings")
 	} else if endsInError(results) {
-		tc.diags.reportCode(e.pos, "E0103", "cannot destructure unhandled error")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot destructure unhandled error")
 	}
 	tc.checkGoArgsWith(e, scope, sig, pkg+"."+e.atom, false, prechecked)
 	for i, name := range s.names {
@@ -872,7 +872,7 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 func (tc *typeChecker) rawDestructure(s *statement, scope *typedScope) {
 	e := s.value
 	if e == nil || e.base == nil || e.args == nil || e.attempt {
-		tc.diags.reportCode(s.pos, "E0103", "raw requires a direct Go call")
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "raw requires a direct Go call")
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
@@ -883,7 +883,7 @@ func (tc *typeChecker) rawDestructure(s *statement, scope *typedScope) {
 		kind = callGoFunc
 		pkg := e.base.atom
 		if tc.c.local[pkg] {
-			tc.diags.reportCode(e.pos, "E0103", "raw requires a Go call")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "raw requires a Go call")
 			tc.declareInvalid(scope, s.names, s.mutable)
 			return
 		}
@@ -902,7 +902,7 @@ func (tc *typeChecker) rawDestructure(s *statement, scope *typedScope) {
 	}
 	call := tc.resolveCall(e, kind)
 	if fn == nil || !endsInError(fn.Results()) || fn.Results().Len() != len(s.names) {
-		tc.diags.reportCode(e.pos, "E0103", "raw requires matching Go results ending in error")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "raw requires matching Go results ending in error")
 		if e.args != nil {
 			for _, a := range e.args {
 				tc.expr(a, scope, Type{})
@@ -944,12 +944,12 @@ func (tc *typeChecker) checkReceive(s *statement, scope *typedScope) {
 	ch := tc.expr(s.value, scope, Type{})
 	dir, elem, ok := ch.ChanInfo()
 	if !ch.IsZero() && (!ok || dir == chanSend) {
-		tc.diags.reportCode(s.pos, "E0103", "receive requires a readable channel")
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "receive requires a readable channel")
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
 	if len(s.names) != 2 {
-		tc.diags.reportCode(s.pos, "E0103", "receive requires (value, ok)")
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "receive requires (value, ok)")
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
@@ -961,7 +961,7 @@ func (tc *typeChecker) checkSend(s *statement, scope *typedScope) {
 	ch := tc.expr(s.target, scope, Type{})
 	dir, elem, ok := ch.ChanInfo()
 	if !ch.IsZero() && (!ok || dir == chanRecv) {
-		tc.diags.reportCode(s.pos, "E0103", "send requires a writable channel")
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "send requires a writable channel")
 		tc.expr(s.value, scope, Type{})
 		return
 	}
@@ -985,7 +985,7 @@ func (tc *typeChecker) checkSelect(s *statement, scope *typedScope) controlFlow 
 			ch := tc.expr(arm.value, scope, Type{})
 			dir, elem, ok := ch.ChanInfo()
 			if !ch.IsZero() && (!ok || dir == chanSend) {
-				tc.diags.reportCode(arm.pos, "E0103", "receive requires a readable channel")
+				tc.diags.reportCode(arm.pos, "gofa.semantic-error", "receive requires a readable channel")
 			} else if ok && dir != chanSend && len(arm.names) == 2 {
 				child.declare(arm.names[0], elem, false)
 				child.declare(arm.names[1], typeBasic("bool"), false)
@@ -994,7 +994,7 @@ func (tc *typeChecker) checkSelect(s *statement, scope *typedScope) controlFlow 
 			ch := tc.expr(arm.target, scope, Type{})
 			dir, elem, ok := ch.ChanInfo()
 			if !ch.IsZero() && (!ok || dir == chanRecv) {
-				tc.diags.reportCode(arm.pos, "E0103", "send requires a writable channel")
+				tc.diags.reportCode(arm.pos, "gofa.semantic-error", "send requires a writable channel")
 				tc.expr(arm.value, scope, Type{})
 			} else if ok && dir != chanRecv {
 				actual := tc.expr(arm.value, scope, elem)
@@ -1023,7 +1023,7 @@ func (tc *typeChecker) checkIf(s *statement, scope *typedScope) controlFlow {
 			yesScope.declare(s.name, elem, false)
 			recordTypeSpan(tc.c, s.namePos, s.name, elem)
 		} else if !cond.IsZero() && !isVoidType(cond) {
-			tc.diags.reportCode(s.pos, "E0103", "if let requires optional value")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "if let requires optional value")
 		}
 	} else {
 		tc.require(s.value, cond, typeBasic("bool"), " in if condition")
@@ -1039,7 +1039,7 @@ func (tc *typeChecker) checkIf(s *statement, scope *typedScope) controlFlow {
 func (tc *typeChecker) checkFor(s *statement, scope *typedScope) controlFlow {
 	if s.target != nil {
 		if len(s.names) != 1 || s.mutable {
-			tc.diags.reportCode(s.pos, "E0103", "range requires one immutable binding")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "range requires one immutable binding")
 		}
 		start := tc.expr(s.value, scope, Type{})
 		tc.require(s.value, start, typeBasic("int"), " in range start")
@@ -1060,7 +1060,7 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) controlFlow {
 	var v Type
 	if indexed {
 		if len(e.args) != 0 || e.attempt {
-			tc.diags.reportCode(e.pos, "E0103", "invalid enumerated call")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "invalid enumerated call")
 		}
 		v = tc.expr(e.base, scope, Type{})
 	} else {
@@ -1073,14 +1073,14 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) controlFlow {
 	iterKey := ""
 	if dir, elem, ok := v.ChanInfo(); ok && dir != chanSend {
 		if len(s.names) != 1 || indexed || s.mutable {
-			tc.diags.reportCode(s.pos, "E0103", "channel iteration needs one immutable binding")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "channel iteration needs one immutable binding")
 		}
 		if len(s.names) == 1 {
 			child.declare(s.names[0], elem, false)
 		}
 	} else if elem, ok := v.ListElem(); ok {
 		if len(s.names) != 1 && !indexed || indexed && len(s.names) != 2 {
-			tc.diags.reportCode(s.pos, "E0103", "use two bindings with enumerated() or one without")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "use two bindings with enumerated() or one without")
 		}
 		if indexed {
 			if len(s.names) == 2 {
@@ -1104,7 +1104,7 @@ func (tc *typeChecker) checkFor(s *statement, scope *typedScope) controlFlow {
 		child.declare(s.names[0], k, false)
 		child.declare(s.names[1], t, false)
 	} else if !v.IsZero() && !isVoidType(v) {
-		tc.diags.reportCode(s.pos, "E0103", "expected List or key/value Map iteration")
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected List or key/value Map iteration")
 	}
 	if iterKey != "" {
 		if tc.iterating == nil {
@@ -1133,12 +1133,12 @@ func (tc *typeChecker) checkAssign(s *statement, scope *typedScope) {
 		targetType = tc.expr(s.target, scope, Type{})
 	}
 	if key := collectionPath(s.target); key != "" && tc.iterating[key] {
-		tc.diags.reportCode(s.pos, "E0103", "cannot replace list during mutable iteration")
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "cannot replace list during mutable iteration")
 	}
 	var rhs Type
 	if s.op == "+=" || s.op == "-=" {
 		if !targetType.IsZero() && !isVoidType(targetType) && !tc.isNumericType(targetType) && !(s.op == "+=" && tc.isStringType(targetType)) {
-			tc.diags.reportCode(s.pos, "E0103", "operator %s not defined on %s", s.op, targetType)
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "operator %s not defined on %s", s.op, targetType)
 		}
 		if !targetType.IsZero() {
 			rhs = tc.expr(s.value, scope, targetType)
@@ -1158,7 +1158,7 @@ func (tc *typeChecker) checkReturn(s *statement, scope *typedScope) {
 		return
 	}
 	if tc.cleanup > 0 {
-		tc.diags.reportCode(s.pos, "E0103", "return inside deferred cleanup")
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "return inside deferred cleanup")
 		if s.value != nil {
 			tc.expr(s.value, scope, Type{})
 		}
@@ -1167,7 +1167,7 @@ func (tc *typeChecker) checkReturn(s *statement, scope *typedScope) {
 	if s.value == nil {
 		if ctx.resultKnown {
 			if !ctx.result.IsZero() {
-				tc.diags.reportCode(s.pos, "E0103", "inconsistent return in %s", ctx.f.name)
+				tc.diags.reportCode(s.pos, "gofa.semantic-error", "inconsistent return in %s", ctx.f.name)
 			}
 		} else {
 			ctx.result = Type{}
@@ -1182,11 +1182,11 @@ func (tc *typeChecker) checkReturn(s *statement, scope *typedScope) {
 				if s.kind == "arrow" {
 					return
 				}
-				tc.diags.reportCode(s.pos, "E0103", "expression has no value")
+				tc.diags.reportCode(s.pos, "gofa.semantic-error", "expression has no value")
 				return
 			}
 			if !actual.IsZero() {
-				tc.diags.reportCode(s.pos, "E0103", "inconsistent return in %s", ctx.f.name)
+				tc.diags.reportCode(s.pos, "gofa.semantic-error", "inconsistent return in %s", ctx.f.name)
 			}
 			return
 		}
@@ -1201,7 +1201,7 @@ func (tc *typeChecker) checkReturn(s *statement, scope *typedScope) {
 			ctx.resultKnown = true
 			return
 		}
-		tc.diags.reportCode(s.pos, "E0103", "expression has no value")
+		tc.diags.reportCode(s.pos, "gofa.semantic-error", "expression has no value")
 		ctx.result = Type{}
 		ctx.resultKnown = true
 		return
@@ -1292,7 +1292,7 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 		if want.IsOptional() || tc.isGoNilable(want) {
 			return want
 		}
-		tc.diags.reportCode(e.pos, "E0103", "nil requires an optional or Go pointer/interface type")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional or Go pointer/interface type")
 		return Type{}
 	}
 	if strings.HasPrefix(atom, "\"") {
@@ -1331,7 +1331,7 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 		e.constDecl = d
 		return tc.ensureConst(d)
 	}
-	tc.diags.reportCode(e.pos, "E0102", "unknown value %s", atom)
+	tc.diags.reportCode(e.pos, "gofa.unknown-name", "unknown value %s", atom)
 	return Type{}
 }
 
@@ -1361,7 +1361,7 @@ func (tc *typeChecker) contextualBasic(want, fallback Type, kind string) Type {
 func (tc *typeChecker) interpolationExpr(e *expr, scope *typedScope) Type {
 	for _, part := range e.stringParts() {
 		if part.value != nil && isVoidType(tc.expr(part.value, scope, Type{})) {
-			tc.diags.reportCode(e.pos, "E0103", "expression has no value")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expression has no value")
 		}
 	}
 	return typeBasic("string")
@@ -1374,17 +1374,17 @@ func (tc *typeChecker) enumExpr(e *expr, scope *typedScope, d *enumeration) Type
 	v := d.find(e.atom)
 	e.enumVariant = v
 	if v.tag == 0 {
-		tc.diags.reportCode(e.pos, "E0103", "unknown variant %s.%s", d.name, e.atom)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "unknown variant %s.%s", d.name, e.atom)
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
 		}
 		return Type{}
 	}
 	if len(e.args) != len(v.fields) {
-		tc.diags.reportCode(e.pos, "E0103", "%s.%s requires %d values", d.name, e.atom, len(v.fields))
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "%s.%s requires %d values", d.name, e.atom, len(v.fields))
 	}
 	if e.attempt {
-		tc.diags.reportCode(e.pos, "E0103", "enum construction does not throw")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "enum construction does not throw")
 	}
 	for i, a := range e.args {
 		if i >= len(v.fields) {
@@ -1399,11 +1399,11 @@ func (tc *typeChecker) enumExpr(e *expr, scope *typedScope, d *enumeration) Type
 
 func (tc *typeChecker) tupleExpr(e *expr, scope *typedScope, want Type) Type {
 	if !want.IsZero() && want.kind != kindTuple {
-		tc.diags.reportCode(e.pos, "E0103", "tuple value requires a tuple result or destructuring, got %s", want)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "tuple value requires a tuple result or destructuring, got %s", want)
 		want = Type{}
 	}
 	if want.kind == kindTuple && len(want.args) != len(e.args) {
-		tc.diags.reportCode(e.pos, "E0103", "wrong number of tuple elements: got %d, want %d", len(e.args), len(want.args))
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "wrong number of tuple elements: got %d, want %d", len(e.args), len(want.args))
 	}
 	elems := make([]Type, len(e.args))
 	for i, a := range e.args {
@@ -1413,7 +1413,7 @@ func (tc *typeChecker) tupleExpr(e *expr, scope *typedScope, want Type) Type {
 		}
 		actual := tc.expr(a, scope, expected)
 		if isVoidType(actual) {
-			tc.diags.reportCode(a.pos, "E0103", "expression has no value")
+			tc.diags.reportCode(a.pos, "gofa.semantic-error", "expression has no value")
 			continue
 		}
 		if !expected.IsZero() {
@@ -1437,7 +1437,7 @@ func (tc *typeChecker) listExpr(e *expr, scope *typedScope, want Type) Type {
 	if !target.IsZero() {
 		elem, ok := target.ListElem()
 		if !ok {
-			tc.diags.reportCode(e.pos, "E0103", "expected List type")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected List type")
 			for _, a := range e.args {
 				tc.expr(a, scope, Type{})
 			}
@@ -1446,7 +1446,7 @@ func (tc *typeChecker) listExpr(e *expr, scope *typedScope, want Type) Type {
 		for _, a := range e.args {
 			actual := tc.expr(a, scope, elem)
 			if isVoidType(actual) {
-				tc.diags.reportCode(a.pos, "E0103", "expression has no value")
+				tc.diags.reportCode(a.pos, "gofa.semantic-error", "expression has no value")
 				continue
 			}
 			tc.require(a, actual, elem, " in list literal")
@@ -1458,7 +1458,7 @@ func (tc *typeChecker) listExpr(e *expr, scope *typedScope, want Type) Type {
 		return res
 	}
 	if len(e.args) == 0 {
-		tc.diags.reportCode(e.pos, "E0103", "empty list needs a type")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "empty list needs a type")
 		return Type{}
 	}
 	startErrors := len(tc.diags.items)
@@ -1467,7 +1467,7 @@ func (tc *typeChecker) listExpr(e *expr, scope *typedScope, want Type) Type {
 		if i == 0 {
 			actual := tc.expr(a, scope, Type{})
 			if isVoidType(actual) {
-				tc.diags.reportCode(a.pos, "E0103", "expression has no value")
+				tc.diags.reportCode(a.pos, "gofa.semantic-error", "expression has no value")
 				continue
 			}
 			if !actual.IsZero() {
@@ -1481,14 +1481,14 @@ func (tc *typeChecker) listExpr(e *expr, scope *typedScope, want Type) Type {
 		}
 		actual := tc.expr(a, scope, elem)
 		if isVoidType(actual) {
-			tc.diags.reportCode(a.pos, "E0103", "expression has no value")
+			tc.diags.reportCode(a.pos, "gofa.semantic-error", "expression has no value")
 			continue
 		}
 		tc.require(a, actual, elem, " in list literal")
 	}
 	if elem.IsZero() {
 		if len(tc.diags.items) == startErrors {
-			tc.diags.reportCode(e.pos, "E0103", "empty list needs a type")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "empty list needs a type")
 		}
 		return Type{}
 	}
@@ -1503,7 +1503,7 @@ func (tc *typeChecker) mapExpr(e *expr, scope *typedScope, want Type) Type {
 	if !target.IsZero() {
 		key, val, ok := target.MapKeyVal()
 		if !ok {
-			tc.diags.reportCode(e.pos, "E0103", "expected Map type")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected Map type")
 			for _, a := range e.args {
 				tc.expr(a, scope, Type{})
 			}
@@ -1512,24 +1512,24 @@ func (tc *typeChecker) mapExpr(e *expr, scope *typedScope, want Type) Type {
 		for i := 0; i+1 < len(e.args); i += 2 {
 			k := tc.expr(e.args[i], scope, key)
 			if isVoidType(k) {
-				tc.diags.reportCode(e.args[i].pos, "E0103", "expression has no value")
+				tc.diags.reportCode(e.args[i].pos, "gofa.semantic-error", "expression has no value")
 			} else {
 				tc.require(e.args[i], k, key, " in map key")
 			}
 			v := tc.expr(e.args[i+1], scope, val)
 			if isVoidType(v) {
-				tc.diags.reportCode(e.args[i+1].pos, "E0103", "expression has no value")
+				tc.diags.reportCode(e.args[i+1].pos, "gofa.semantic-error", "expression has no value")
 			} else {
 				tc.require(e.args[i+1], v, val, " in map value")
 			}
 		}
 		if !key.IsZero() && !tc.isComparable(key) {
-			tc.diags.reportCode(e.pos, "E0103", "map key type %s is not comparable", key)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "map key type %s is not comparable", key)
 		}
 		return typeMap(key, val)
 	}
 	if len(e.args) == 0 {
-		tc.diags.reportCode(e.pos, "E0103", "empty map needs a type")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "empty map needs a type")
 		return Type{}
 	}
 	var key, val Type
@@ -1539,10 +1539,10 @@ func (tc *typeChecker) mapExpr(e *expr, scope *typedScope, want Type) Type {
 			k := tc.expr(e.args[i], scope, Type{})
 			v := tc.expr(e.args[i+1], scope, Type{})
 			if isVoidType(k) {
-				tc.diags.reportCode(e.args[i].pos, "E0103", "expression has no value")
+				tc.diags.reportCode(e.args[i].pos, "gofa.semantic-error", "expression has no value")
 			}
 			if isVoidType(v) {
-				tc.diags.reportCode(e.args[i+1].pos, "E0103", "expression has no value")
+				tc.diags.reportCode(e.args[i+1].pos, "gofa.semantic-error", "expression has no value")
 			}
 			if !k.IsZero() && !isVoidType(k) && !v.IsZero() && !isVoidType(v) {
 				key, val = k, v
@@ -1551,25 +1551,25 @@ func (tc *typeChecker) mapExpr(e *expr, scope *typedScope, want Type) Type {
 		}
 		k := tc.expr(e.args[i], scope, key)
 		if isVoidType(k) {
-			tc.diags.reportCode(e.args[i].pos, "E0103", "expression has no value")
+			tc.diags.reportCode(e.args[i].pos, "gofa.semantic-error", "expression has no value")
 		} else {
 			tc.require(e.args[i], k, key, " in map key")
 		}
 		v := tc.expr(e.args[i+1], scope, val)
 		if isVoidType(v) {
-			tc.diags.reportCode(e.args[i+1].pos, "E0103", "expression has no value")
+			tc.diags.reportCode(e.args[i+1].pos, "gofa.semantic-error", "expression has no value")
 		} else {
 			tc.require(e.args[i+1], v, val, " in map value")
 		}
 	}
 	if key.IsZero() || val.IsZero() {
 		if len(tc.diags.items) == startErrors {
-			tc.diags.reportCode(e.pos, "E0103", "empty map needs a type")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "empty map needs a type")
 		}
 		return Type{}
 	}
 	if !tc.isComparable(key) {
-		tc.diags.reportCode(e.pos, "E0103", "map key type %s is not comparable", key)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "map key type %s is not comparable", key)
 	}
 	return typeMap(key, val)
 }
@@ -1577,7 +1577,7 @@ func (tc *typeChecker) mapExpr(e *expr, scope *typedScope, want Type) Type {
 func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 	rec := tc.c.syms.lookupRecord(e.atom)
 	if rec == nil || len(e.types) != len(rec.generic) {
-		tc.diags.reportCode(e.pos, "E0103", "unknown struct or wrong type arguments for %s", e.atom)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "unknown struct or wrong type arguments for %s", e.atom)
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
 		}
@@ -1586,7 +1586,7 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 	if strings.Contains(rec.name, ".") {
 		for _, f := range rec.fields {
 			if !f.public {
-				tc.diags.reportCode(e.pos, "E0103", "cannot construct type with private field %s", f.name)
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot construct type with private field %s", f.name)
 				for _, a := range e.args {
 					tc.expr(a, scope, Type{})
 				}
@@ -1608,7 +1608,7 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 	for i, name := range e.names {
 		f, ok := fields[name]
 		if !ok || provided[name] {
-			tc.diags.reportCode(e.pos, "E0103", "unknown or repeated field %s", name)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "unknown or repeated field %s", name)
 			if i < len(e.args) {
 				tc.expr(e.args[i], scope, Type{})
 			}
@@ -1625,7 +1625,7 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 		want := b.apply(f.typ)
 		actual := tc.expr(e.args[i], scope, want)
 		if isVoidType(actual) {
-			tc.diags.reportCode(e.args[i].pos, "E0103", "expression has no value")
+			tc.diags.reportCode(e.args[i].pos, "gofa.semantic-error", "expression has no value")
 			continue
 		}
 		tc.require(e.args[i], actual, want, " in field "+name)
@@ -1638,7 +1638,7 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 			plan.defaults = append(plan.defaults, f)
 			continue
 		}
-		tc.diags.reportCode(e.pos, "E0103", "missing field %s", f.name)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "missing field %s", f.name)
 	}
 	e.recordPlan = plan
 	return typeNamed(rec.name, e.types)
@@ -1652,13 +1652,13 @@ func (tc *typeChecker) blockValue(body []statement, scope *typedScope, want Type
 		s := &body[i]
 		reachable := out&flowNormal != 0
 		if !reachable {
-			tc.diags.reportCode(s.pos, "E0103", "unreachable statement")
+			tc.diags.reportCode(s.pos, "gofa.semantic-error", "unreachable statement")
 		}
 		if i == len(body)-1 && s.kind == "expr" {
 			actual := tc.expr(s.value, scope, want)
 			if reachable {
 				if isVoidType(actual) {
-					tc.diags.reportCode(s.value.pos, "E0103", "expression has no value")
+					tc.diags.reportCode(s.value.pos, "gofa.semantic-error", "expression has no value")
 				}
 				result = actual
 				if want.IsOptional() && tc.assignable(actual, want) {
@@ -1674,7 +1674,7 @@ func (tc *typeChecker) blockValue(body []statement, scope *typedScope, want Type
 		}
 	}
 	if out&flowNormal != 0 && !yielded {
-		tc.diags.reportCode(pos, "E0103", "if expression branch must yield a value")
+		tc.diags.reportCode(pos, "gofa.semantic-error", "if expression branch must yield a value")
 	}
 	return result, out
 }
@@ -1705,7 +1705,7 @@ func (tc *typeChecker) ifExpr(e *expr, scope *typedScope, want Type) Type {
 		return elseType
 	}
 	if !thenType.Equal(elseType) {
-		tc.diags.reportCode(e.pos, "E0103", "cannot use %s as %s in if expression", elseType, thenType)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot use %s as %s in if expression", elseType, thenType)
 	}
 	return thenType
 }
@@ -1722,17 +1722,17 @@ func lambdaParamNames(e *expr) []string {
 
 func (tc *typeChecker) lambdaExpr(e *expr, scope *typedScope, want Type) Type {
 	if want.IsOptional() {
-		tc.diags.reportCode(e.pos, "E0103", "lambda requires a matching fn type")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "lambda requires a matching fn type")
 		return Type{}
 	}
 	params, result, ok := want.Func()
 	if !ok {
-		tc.diags.reportCode(e.pos, "E0103", "lambda requires a matching fn type")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "lambda requires a matching fn type")
 		return Type{}
 	}
 	names := lambdaParamNames(e)
 	if len(names) != len(params) {
-		tc.diags.reportCode(e.pos, "E0103", "lambda requires a matching fn type")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "lambda requires a matching fn type")
 		return Type{}
 	}
 	child := newTypedScope(scope)
@@ -1745,10 +1745,10 @@ func (tc *typeChecker) lambdaExpr(e *expr, scope *typedScope, want Type) Type {
 	})
 	if result.IsZero() {
 		if !actual.IsZero() && !isVoidType(actual) {
-			tc.diags.reportCode(e.right.pos, "E0103", "cannot use %s as () in lambda", actual)
+			tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "cannot use %s as () in lambda", actual)
 		}
 	} else if isVoidType(actual) {
-		tc.diags.reportCode(e.right.pos, "E0103", "expression has no value")
+		tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "expression has no value")
 	} else {
 		tc.require(e.right, actual, result, " in lambda")
 	}
@@ -1758,7 +1758,7 @@ func (tc *typeChecker) lambdaExpr(e *expr, scope *typedScope, want Type) Type {
 func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 	subject := tc.expr(e.base, scope, Type{})
 	if len(e.arms) == 0 {
-		tc.diags.reportCode(e.pos, "E0103", "empty match")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "empty match")
 		return want
 	}
 	var enum *enumeration
@@ -1788,23 +1788,23 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 			child.declare(arm.binding, Type{}, false)
 		}
 		if exhaustive {
-			tc.diags.reportCode(arm.pos, "E0103", "unreachable match arm")
+			tc.diags.reportCode(arm.pos, "gofa.semantic-error", "unreachable match arm")
 		}
 		switch {
 		case arm.owner != "":
 			if !subject.IsZero() {
 				if enum == nil || arm.owner != subject.String() {
-					tc.diags.reportCode(arm.pos, "E0103", "expected pattern for %s", subject)
+					tc.diags.reportCode(arm.pos, "gofa.semantic-error", "expected pattern for %s", subject)
 					patternError = true
 				} else {
 					v := enum.find(arm.variant)
 					arm.resolvedVariant = v
 					if v.tag == 0 || len(v.fields) != len(arm.names) {
-						tc.diags.reportCode(arm.pos, "E0103", "invalid pattern %s.%s", enum.name, arm.variant)
+						tc.diags.reportCode(arm.pos, "gofa.semantic-error", "invalid pattern %s.%s", enum.name, arm.variant)
 						patternError = true
 					} else {
 						if !exhaustive && seen[arm.variant] {
-							tc.diags.reportCode(arm.pos, "E0103", "unreachable variant %s", arm.variant)
+							tc.diags.reportCode(arm.pos, "gofa.semantic-error", "unreachable variant %s", arm.variant)
 						}
 						if !exhaustive && arm.guard == nil {
 							seen[arm.variant] = true
@@ -1819,11 +1819,11 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 			}
 		case arm.nilPattern:
 			if !subject.IsZero() && !optional {
-				tc.diags.reportCode(arm.pos, "E0103", "nil pattern requires optional value, got %s", subject)
+				tc.diags.reportCode(arm.pos, "gofa.semantic-error", "nil pattern requires optional value, got %s", subject)
 				patternError = true
 			} else if optional {
 				if !exhaustive && seenNil {
-					tc.diags.reportCode(arm.pos, "E0103", "unreachable pattern nil")
+					tc.diags.reportCode(arm.pos, "gofa.semantic-error", "unreachable pattern nil")
 				}
 				if !exhaustive && arm.guard == nil {
 					seenNil = true
@@ -1831,11 +1831,11 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 			}
 		case arm.somePattern:
 			if !subject.IsZero() && !optional {
-				tc.diags.reportCode(arm.pos, "E0103", "Some pattern requires optional value, got %s", subject)
+				tc.diags.reportCode(arm.pos, "gofa.semantic-error", "Some pattern requires optional value, got %s", subject)
 				patternError = true
 			} else if optional {
 				if !exhaustive && seenSome {
-					tc.diags.reportCode(arm.pos, "E0103", "unreachable pattern Some")
+					tc.diags.reportCode(arm.pos, "gofa.semantic-error", "unreachable pattern Some")
 				}
 				if !exhaustive && arm.guard == nil {
 					seenSome = true
@@ -1851,7 +1851,7 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 				for _, lit := range arm.literals {
 					lt := literalPatternType(lit)
 					if !tc.patternCompatible(lt, subject) {
-						tc.diags.reportCode(arm.pos, "E0103", "cannot use %s as %s in match pattern", lt, subject)
+						tc.diags.reportCode(arm.pos, "gofa.semantic-error", "cannot use %s as %s in match pattern", lt, subject)
 					}
 				}
 			}
@@ -1875,7 +1875,7 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 		} else {
 			actual := tc.expr(arm.result, child, result)
 			if isVoidType(actual) {
-				tc.diags.reportCode(arm.result.pos, "E0103", "expression has no value")
+				tc.diags.reportCode(arm.result.pos, "gofa.semantic-error", "expression has no value")
 			} else {
 				tc.require(arm.result, actual, result, " in match arm")
 			}
@@ -1898,10 +1898,10 @@ func (tc *typeChecker) matchExpr(e *expr, scope *typedScope, want Type) Type {
 				}
 			}
 		default:
-			tc.diags.reportCode(e.pos, "E0401", "non-exhaustive match: missing _")
+			tc.diags.reportCode(e.pos, "gofa.non-exhaustive-match", "non-exhaustive match: missing _")
 		}
 		if len(missing) > 0 {
-			tc.diags.reportCode(e.pos, "E0401", "non-exhaustive match: missing %s", strings.Join(missing, ", "))
+			tc.diags.reportCode(e.pos, "gofa.non-exhaustive-match", "non-exhaustive match: missing %s", strings.Join(missing, ", "))
 		}
 	}
 	return result
@@ -1949,7 +1949,7 @@ func (tc *typeChecker) sliceExpr(e *expr, scope *typedScope) Type {
 	base := tc.expr(e.base, scope, Type{})
 	valid := tc.isSliceable(base)
 	if !base.IsZero() && !valid {
-		tc.diags.reportCode(e.pos, "E0103", "cannot slice %s", base)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot slice %s", base)
 	}
 	if e.index != nil {
 		lo := tc.expr(e.index, scope, Type{})
@@ -2005,13 +2005,13 @@ func (tc *typeChecker) indexExpr(e *expr, scope *typedScope, want Type, write bo
 			return val
 		}
 		if _, nested := val.OptionalElem(); nested {
-			tc.diags.reportCode(e.pos, "E0103", "use getEntry for optional map values")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "use getEntry for optional map values")
 			return Type{}
 		}
 		return typeOptional(val)
 	}
 	tc.expr(e.index, scope, Type{})
-	tc.diags.reportCode(e.pos, "E0103", "index requires List or Map")
+	tc.diags.reportCode(e.pos, "gofa.semantic-error", "index requires List or Map")
 	return Type{}
 }
 
@@ -2042,12 +2042,12 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 			}
 			if rt.IsZero() || isVoidType(rt) {
 				if isVoidType(rt) {
-					tc.diags.reportCode(e.right.pos, "E0103", "expression has no value")
+					tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "expression has no value")
 				}
 				return Type{}
 			}
 			if !tc.isNumericType(rt) {
-				tc.diags.reportCode(e.pos, "E0103", "operator - not defined on %s", rt)
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "operator - not defined on %s", rt)
 				return Type{}
 			}
 			if tc.isNumericType(target) && isNumericLiteralExpr(e.right) && rt.Equal(target) {
@@ -2071,13 +2071,13 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 			return Type{}
 		}
 		if isVoidType(lt) {
-			tc.diags.reportCode(e.left.pos, "E0103", "expression has no value")
+			tc.diags.reportCode(e.left.pos, "gofa.semantic-error", "expression has no value")
 			tc.expr(e.right, scope, Type{})
 			return Type{}
 		}
 		elem, ok := lt.OptionalElem()
 		if !ok {
-			tc.diags.reportCode(e.pos, "E0103", "?? requires optional value")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "?? requires optional value")
 			tc.expr(e.right, scope, Type{})
 			return Type{}
 		}
@@ -2087,7 +2087,7 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 		}
 		rt := tc.expr(e.right, scope, elem)
 		if isVoidType(rt) {
-			tc.diags.reportCode(e.right.pos, "E0103", "expression has no value")
+			tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "expression has no value")
 		} else {
 			tc.require(e.right, rt, elem, " in ??")
 		}
@@ -2096,63 +2096,63 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 		if isNilExpr(e.right) {
 			lt := tc.expr(e.left, scope, Type{})
 			if !lt.IsOptional() && !tc.isGoNilable(lt) && !lt.IsZero() {
-				tc.diags.reportCode(e.pos, "E0103", "nil requires an optional or Go pointer/interface type")
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional or Go pointer/interface type")
 			}
 			return typeBasic("bool")
 		}
 		if isNilExpr(e.left) {
 			rt := tc.expr(e.right, scope, Type{})
 			if !rt.IsOptional() && !tc.isGoNilable(rt) && !rt.IsZero() {
-				tc.diags.reportCode(e.pos, "E0103", "nil requires an optional or Go pointer/interface type")
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional or Go pointer/interface type")
 			}
 			return typeBasic("bool")
 		}
 		lt, rt := tc.binaryOperands(e, scope)
 		if lt.IsZero() || rt.IsZero() || isVoidType(lt) || isVoidType(rt) {
 			if isVoidType(lt) || isVoidType(rt) {
-				tc.diags.reportCode(e.pos, "E0103", "expression has no value")
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "expression has no value")
 			}
 			return typeBasic("bool")
 		}
 		if !tc.comparableOperands(lt, rt) {
-			tc.diags.reportCode(e.pos, "E0103", "cannot compare %s and %s with %s", lt, rt, op)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot compare %s and %s with %s", lt, rt, op)
 		}
 		return typeBasic("bool")
 	case "<", "<=", ">", ">=":
 		lt, rt := tc.binaryOperands(e, scope)
 		if lt.IsZero() || rt.IsZero() || isVoidType(lt) || isVoidType(rt) {
 			if isVoidType(lt) || isVoidType(rt) {
-				tc.diags.reportCode(e.pos, "E0103", "expression has no value")
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "expression has no value")
 			}
 			return typeBasic("bool")
 		}
 		if !lt.Equal(rt) || !tc.isOrderedType(lt) {
-			tc.diags.reportCode(e.pos, "E0103", "cannot compare %s and %s with %s", lt, rt, op)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot compare %s and %s with %s", lt, rt, op)
 		}
 		return typeBasic("bool")
 	case "+", "-", "*", "/", "%":
 		lt, rt := tc.binaryOperands(e, scope)
 		if lt.IsZero() || rt.IsZero() || isVoidType(lt) || isVoidType(rt) {
 			if isVoidType(lt) || isVoidType(rt) {
-				tc.diags.reportCode(e.pos, "E0103", "expression has no value")
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "expression has no value")
 			}
 			return Type{}
 		}
 		if op == "+" && tc.isStringType(lt) && tc.isStringType(rt) {
 			if !lt.Equal(rt) {
-				tc.diags.reportCode(e.pos, "E0103", "cannot use %s as %s in +", rt, lt)
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot use %s as %s in +", rt, lt)
 				return Type{}
 			}
 			return lt
 		}
 		if tc.isNumericType(lt) && tc.isNumericType(rt) {
 			if !lt.Equal(rt) {
-				tc.diags.reportCode(e.pos, "E0103", "cannot use %s as %s in %s", rt, lt, op)
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot use %s as %s in %s", rt, lt, op)
 				return Type{}
 			}
 			return lt
 		}
-		tc.diags.reportCode(e.pos, "E0103", "cannot use %s as %s in %s", rt, lt, op)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot use %s as %s in %s", rt, lt, op)
 		return Type{}
 	}
 	return Type{}
@@ -2268,7 +2268,7 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 			if f := tc.c.syms.lookupFunction(full); f != nil {
 				return tc.callGofaFree(e, scope, f)
 			}
-			tc.diags.reportCode(e.pos, "E0102", "unknown function %s", full)
+			tc.diags.reportCode(e.pos, "gofa.unknown-name", "unknown function %s", full)
 			for _, a := range e.args {
 				tc.expr(a, scope, Type{})
 			}
@@ -2295,13 +2295,13 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 		return tc.builtinCall(e, scope)
 	}
 	if b, ok := scope.lookup(e.atom); ok {
-		tc.diags.reportCode(e.pos, "E0103", "cannot call non-function %s of type %s", e.atom, b.typ)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot call non-function %s of type %s", e.atom, b.typ)
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
 		}
 		return Type{}
 	}
-	tc.diags.reportCode(e.pos, "E0102", "unknown function %s", e.atom)
+	tc.diags.reportCode(e.pos, "gofa.unknown-name", "unknown function %s", e.atom)
 	for _, a := range e.args {
 		tc.expr(a, scope, Type{})
 	}
@@ -2311,10 +2311,10 @@ func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
 func (tc *typeChecker) callFunctionValue(e *expr, scope *typedScope, params []Type, result Type) Type {
 	tc.resolveCall(e, callFunctionValue)
 	if len(e.types) > 0 {
-		tc.diags.reportCode(e.pos, "E0103", "not a generic function")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "not a generic function")
 	}
 	if len(e.args) != len(params) {
-		tc.diags.reportCode(e.pos, "E0103", "expected %d arguments for %s", len(params), e.atom)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected %d arguments for %s", len(params), e.atom)
 	}
 	for i, a := range e.args {
 		if i >= len(params) {
@@ -2324,7 +2324,7 @@ func (tc *typeChecker) callFunctionValue(e *expr, scope *typedScope, params []Ty
 		tc.planCallArg(e, i, params[i], argValue)
 		actual := tc.expr(a, scope, params[i])
 		if isVoidType(actual) {
-			tc.diags.reportCode(a.pos, "E0103", "expression has no value")
+			tc.diags.reportCode(a.pos, "gofa.semantic-error", "expression has no value")
 			continue
 		}
 		tc.require(a, actual, params[i], " in argument to "+e.atom)
@@ -2355,10 +2355,10 @@ func (tc *typeChecker) singleGoErrorIsStatement(e *expr) bool {
 func (tc *typeChecker) callGoValue(e *expr, scope *typedScope, fn *types.Signature, name string) Type {
 	tc.resolveCall(e, callGoValue)
 	if len(e.types) > 0 {
-		tc.diags.reportCode(e.pos, "E0103", "not a generic function")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "not a generic function")
 	}
 	if tparams := fn.TypeParams(); tparams != nil && tparams.Len() > 0 {
-		tc.diags.reportCode(e.pos, "E0103", "generic Go function values are not supported")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "generic Go function values are not supported")
 		return Type{}
 	}
 	if e.call == nil {
@@ -2376,7 +2376,7 @@ func (tc *typeChecker) callGoValue(e *expr, scope *typedScope, fn *types.Signatu
 		count--
 	}
 	if count > 1 {
-		tc.diags.reportCode(e.pos, "E0103", "multiple value results require destructuring: %s", name)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "multiple value results require destructuring: %s", name)
 		return Type{}
 	}
 	result := Type{}
@@ -2401,7 +2401,7 @@ func (tc *typeChecker) callGofaFree(e *expr, scope *typedScope, f *function) Typ
 		return tc.callGeneric(e, scope, f)
 	}
 	if len(e.types) > 0 {
-		tc.diags.reportCode(e.pos, "E0103", "not a generic function")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "not a generic function")
 	}
 	tc.checkFixedArgs(e, scope, f.params, f.name)
 	result := tc.resultOfCall(f, e.pos, bindings{})
@@ -2410,7 +2410,7 @@ func (tc *typeChecker) callGofaFree(e *expr, scope *typedScope, f *function) Typ
 
 func (tc *typeChecker) checkFixedArgs(e *expr, scope *typedScope, params []param, name string) {
 	if len(e.args) != len(params) {
-		tc.diags.reportCode(e.pos, "E0103", "expected %d arguments for %s", len(params), name)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected %d arguments for %s", len(params), name)
 	}
 	for i, a := range e.args {
 		if i >= len(params) {
@@ -2424,11 +2424,11 @@ func (tc *typeChecker) checkFixedArgs(e *expr, scope *typedScope, params []param
 		}
 		tc.planCallArg(e, i, p.typ, mode)
 		if p.mutable != a.mutable {
-			tc.diags.reportCode(a.pos, "E0103", "mut argument must match mut parameter")
+			tc.diags.reportCode(a.pos, "gofa.semantic-error", "mut argument must match mut parameter")
 		}
 		actual := tc.expr(a, scope, p.typ)
 		if isVoidType(actual) {
-			tc.diags.reportCode(a.pos, "E0103", "expression has no value")
+			tc.diags.reportCode(a.pos, "gofa.semantic-error", "expression has no value")
 		} else {
 			tc.require(a, actual, p.typ, " in argument to "+name)
 		}
@@ -2449,7 +2449,7 @@ func (tc *typeChecker) hasUnresolved(want Type, b bindings) bool {
 
 func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type {
 	if len(e.types) > 0 && len(e.types) != len(f.generic) {
-		tc.diags.reportCode(e.pos, "E0103", "wrong type argument count for %s", f.name)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "wrong type argument count for %s", f.name)
 	}
 	validated := map[string]bool{}
 	for _, arg := range e.types {
@@ -2464,7 +2464,7 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 		}
 	}
 	if len(e.args) != len(f.params) {
-		tc.diags.reportCode(e.pos, "E0103", "expected %d arguments for %s", len(f.params), f.name)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected %d arguments for %s", len(f.params), f.name)
 	}
 	startErrors := len(tc.diags.items)
 	for i, a := range e.args {
@@ -2474,7 +2474,7 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 		}
 		p := f.params[i]
 		if p.mutable != a.mutable {
-			tc.diags.reportCode(a.pos, "E0103", "mut argument must match mut parameter")
+			tc.diags.reportCode(a.pos, "gofa.semantic-error", "mut argument must match mut parameter")
 		}
 		want := b.apply(p.typ)
 		if tc.hasUnresolved(want, b) {
@@ -2482,7 +2482,7 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 		}
 		actual := tc.expr(a, scope, want)
 		if isVoidType(actual) {
-			tc.diags.reportCode(a.pos, "E0103", "expression has no value")
+			tc.diags.reportCode(a.pos, "gofa.semantic-error", "expression has no value")
 		} else {
 			tc.require(a, actual, want, " in argument to "+f.name)
 		}
@@ -2498,7 +2498,7 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 			concrete := b[tp.name]
 			if concrete.IsZero() {
 				if len(tc.diags.items) == startErrors {
-					tc.diags.reportCode(e.pos, "E0103", "cannot infer %s; provide explicit type arguments", tp.name)
+					tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot infer %s; provide explicit type arguments", tp.name)
 				}
 				continue
 			}
@@ -2508,7 +2508,7 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 				if reason != "" {
 					msg += " (" + reason + ")"
 				}
-				tc.diags.reportCode(e.pos, "E0103", msg)
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", msg)
 			}
 		}
 	}
@@ -2547,12 +2547,12 @@ func (tc *typeChecker) finishCall(e *expr, scope *typedScope, result Type, throw
 	}
 	if e.async {
 		if throws || !noResult {
-			tc.diags.reportCode(e.pos, "E0103", "go requires a non-throwing function without results")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "go requires a non-throwing function without results")
 			return typeVoid()
 		}
 	}
 	if e.attempt && !throws {
-		tc.diags.reportCode(e.pos, "E0103", "%s does not throw", name)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "%s does not throw", name)
 	}
 	if throws {
 		funcName := "function"
@@ -2561,10 +2561,10 @@ func (tc *typeChecker) finishCall(e *expr, scope *typedScope, result Type, throw
 		}
 		canThrow := tc.current != nil && tc.current.throws
 		if e.attempt && e.handler == "" && (!canThrow || tc.cleanup > 0 || e.deferred) {
-			tc.diags.reportCode(e.pos, "E0103", "try requires throws on %s or a catch block", funcName)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "try requires throws on %s or a catch block", funcName)
 		}
 		if !e.attempt && !e.async && e != tc.discardCall {
-			tc.diags.reportCode(e.pos, "E0201", "unhandled error from %s; use try, try ... catch or discard", name)
+			tc.diags.reportCode(e.pos, "gofa.unhandled-error", "unhandled error from %s; use try, try ... catch or discard", name)
 		}
 	}
 	if e.handler != "" {
@@ -2592,7 +2592,7 @@ func (tc *typeChecker) recovery(e *expr, scope *typedScope, yield Type) {
 	flow, yielded := tc.blockWithYield(e.recovery, child, yield)
 	tc.cleanup = prevCleanup
 	if !yield.IsZero() && !yielded && flow != flowReturn {
-		tc.diags.reportCode(e.pos, "E0103", "catch must yield a value or exit the function")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "catch must yield a value or exit the function")
 	}
 }
 
@@ -2610,7 +2610,7 @@ func (tc *typeChecker) callGoSignature(e *expr, scope *typedScope, fn *types.Sig
 		}
 		fn = inst
 	} else if len(e.types) > 0 {
-		tc.diags.reportCode(e.pos, "E0103", "not a generic function")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "not a generic function")
 	}
 	if e.call == nil {
 		e.call = &callResolution{}
@@ -2627,7 +2627,7 @@ func (tc *typeChecker) callGoSignature(e *expr, scope *typedScope, fn *types.Sig
 		count--
 	}
 	if count > 1 {
-		tc.diags.reportCode(e.pos, "E0103", "multiple value results require destructuring: %s", name)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "multiple value results require destructuring: %s", name)
 		return Type{}
 	}
 	result := Type{}
@@ -2695,10 +2695,10 @@ func (tc *typeChecker) checkGoArgsWith(e *expr, scope *typedScope, fn *types.Sig
 	variadic := fn.Variadic()
 	if variadic {
 		if len(e.args) < nparams-1 {
-			tc.diags.reportCode(e.pos, "E0103", "expected at least %d arguments for %s", nparams-1, name)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected at least %d arguments for %s", nparams-1, name)
 		}
 	} else if len(e.args) != nparams {
-		tc.diags.reportCode(e.pos, "E0103", "expected %d arguments for %s", nparams, name)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected %d arguments for %s", nparams, name)
 	}
 	var variadicElem types.Type
 	if variadic && nparams > 0 {
@@ -2735,7 +2735,7 @@ func (tc *typeChecker) checkGoArgsWith(e *expr, scope *typedScope, fn *types.Sig
 				continue
 			}
 			if !tc.goAssignableToTarget(typePointer(actual), targetGo) {
-				tc.diags.reportCode(a.pos, "E0103", "cannot use *%s as %s in argument to %s", actual, tc.c.convertGoType(targetGo), name)
+				tc.diags.reportCode(a.pos, "gofa.semantic-error", "cannot use *%s as %s in argument to %s", actual, tc.c.convertGoType(targetGo), name)
 			}
 			continue
 		}
@@ -2748,7 +2748,7 @@ func (tc *typeChecker) checkGoArgsWith(e *expr, scope *typedScope, fn *types.Sig
 				tc.planCallArg(e, i, tc.c.convertGoType(targetGo), argValue)
 				continue
 			}
-			tc.diags.reportCode(a.pos, "E0103", "cannot use nil as %s in argument to %s", tc.c.convertGoType(targetGo), name)
+			tc.diags.reportCode(a.pos, "gofa.semantic-error", "cannot use nil as %s in argument to %s", tc.c.convertGoType(targetGo), name)
 			continue
 		}
 		if isEmptyInterfaceType(targetGo) {
@@ -2766,12 +2766,12 @@ func (tc *typeChecker) checkGoArgsWith(e *expr, scope *typedScope, fn *types.Sig
 		}
 		if actual.IsZero() || isVoidType(actual) {
 			if isVoidType(actual) {
-				tc.diags.reportCode(a.pos, "E0103", "expression has no value")
+				tc.diags.reportCode(a.pos, "gofa.semantic-error", "expression has no value")
 			}
 			continue
 		}
 		if !tc.goAssignableToTarget(actual, targetGo) {
-			tc.diags.reportCode(a.pos, "E0103", "cannot use %s as %s in argument to %s", actual, expected, name)
+			tc.diags.reportCode(a.pos, "gofa.semantic-error", "cannot use %s as %s in argument to %s", actual, expected, name)
 		}
 	}
 }
@@ -2850,7 +2850,7 @@ func (tc *typeChecker) typeParamSatisfiesGo(actual Type, iface *types.Interface)
 func (tc *typeChecker) channelCall(e *expr, scope *typedScope) Type {
 	call := tc.resolveCall(e, callChannel)
 	if len(e.types) != 1 || len(e.args) > 1 || e.attempt || e.async || e.deferred {
-		tc.diags.reportCode(e.pos, "E0103", "expected channel<T>(capacity)")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected channel<T>(capacity)")
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
 		}
@@ -2875,7 +2875,7 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 	tc.resolveCall(e, callBuiltin)
 	if target, ok := numericConversionName(e.atom); ok {
 		if len(e.args) != 1 {
-			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for %s", e.atom)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected 1 argument for %s", e.atom)
 		}
 		for _, a := range e.args {
 			actual := tc.expr(a, scope, Type{})
@@ -2883,7 +2883,7 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 				continue
 			}
 			if !tc.isNumericType(actual) {
-				tc.diags.reportCode(a.pos, "E0103", "cannot convert %s to %s", actual, e.atom)
+				tc.diags.reportCode(a.pos, "gofa.semantic-error", "cannot convert %s to %s", actual, e.atom)
 			}
 		}
 		return tc.finishCall(e, scope, typeBasic(target), false, e.atom)
@@ -2895,27 +2895,27 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 		for _, a := range e.args {
 			actual := tc.expr(a, scope, Type{})
 			if isVoidType(actual) {
-				tc.diags.reportCode(a.pos, "E0103", "expression has no value")
+				tc.diags.reportCode(a.pos, "gofa.semantic-error", "expression has no value")
 			}
 		}
 		return tc.finishCall(e, scope, Type{}, false, "println")
 	case "close":
 		if len(e.args) != 1 {
-			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for close")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected 1 argument for close")
 		}
 		for _, a := range e.args {
 			actual := tc.expr(a, scope, Type{})
 			if len(e.args) == 1 {
 				dir, _, ok := actual.ChanInfo()
 				if !actual.IsZero() && (!ok || dir == chanRecv) {
-					tc.diags.reportCode(a.pos, "E0103", "close requires a writable channel")
+					tc.diags.reportCode(a.pos, "gofa.semantic-error", "close requires a writable channel")
 				}
 			}
 		}
 		return tc.finishCall(e, scope, Type{}, false, "close")
 	case "error":
 		if len(e.args) != 1 {
-			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for error")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected 1 argument for error")
 		}
 		for _, a := range e.args {
 			actual := tc.expr(a, scope, typeBasic("string"))
@@ -2924,7 +2924,7 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 		return tc.finishCall(e, scope, typeBasic("error"), false, "error")
 	case "wrap":
 		if len(e.args) != 2 {
-			tc.diags.reportCode(e.pos, "E0103", "expected 2 arguments for wrap")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected 2 arguments for wrap")
 		}
 		for i, a := range e.args {
 			if i == 0 {
@@ -2940,7 +2940,7 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 		return tc.finishCall(e, scope, typeBasic("error"), false, "wrap")
 	case "bytes":
 		if len(e.args) != 1 {
-			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for bytes")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected 1 argument for bytes")
 		}
 		for _, a := range e.args {
 			actual := tc.expr(a, scope, Type{})
@@ -2954,13 +2954,13 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 				ok = true
 			}
 			if !ok {
-				tc.diags.reportCode(a.pos, "E0103", "cannot convert %s to bytes", actual)
+				tc.diags.reportCode(a.pos, "gofa.semantic-error", "cannot convert %s to bytes", actual)
 			}
 		}
 		return tc.finishCall(e, scope, typeList(typeBasic("byte")), false, "bytes")
 	case "string":
 		if len(e.args) != 1 {
-			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for string")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected 1 argument for string")
 		}
 		for _, a := range e.args {
 			actual := tc.expr(a, scope, Type{})
@@ -2975,13 +2975,13 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 				ok = true
 			}
 			if !ok {
-				tc.diags.reportCode(a.pos, "E0103", "cannot convert %s to string", actual)
+				tc.diags.reportCode(a.pos, "gofa.semantic-error", "cannot convert %s to string", actual)
 			}
 		}
 		return tc.finishCall(e, scope, typeBasic("string"), false, "string")
 	case "bool":
 		if len(e.args) != 1 {
-			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for bool")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected 1 argument for bool")
 		}
 		for _, a := range e.args {
 			actual := tc.expr(a, scope, Type{})
@@ -2989,13 +2989,13 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 				continue
 			}
 			if !tc.isBoolType(actual) {
-				tc.diags.reportCode(a.pos, "E0103", "cannot convert %s to bool", actual)
+				tc.diags.reportCode(a.pos, "gofa.semantic-error", "cannot convert %s to bool", actual)
 			}
 		}
 		return tc.finishCall(e, scope, typeBasic("bool"), false, "bool")
 	case "len":
 		if len(e.args) != 1 {
-			tc.diags.reportCode(e.pos, "E0103", "expected 1 argument for len")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected 1 argument for len")
 		}
 		for _, a := range e.args {
 			actual := tc.expr(a, scope, Type{})
@@ -3003,12 +3003,12 @@ func (tc *typeChecker) builtinCall(e *expr, scope *typedScope) Type {
 				continue
 			}
 			if !tc.lenSupported(actual) {
-				tc.diags.reportCode(a.pos, "E0103", "invalid argument to len: %s", actual)
+				tc.diags.reportCode(a.pos, "gofa.semantic-error", "invalid argument to len: %s", actual)
 			}
 		}
 		return tc.finishCall(e, scope, typeBasic("int"), false, "len")
 	}
-	tc.diags.reportCode(e.pos, "E0102", "unknown function %s", e.atom)
+	tc.diags.reportCode(e.pos, "gofa.unknown-name", "unknown function %s", e.atom)
 	return Type{}
 }
 
@@ -3071,13 +3071,13 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 			if tc.c.syms.lookupRecord(full) != nil || tc.c.syms.lookupEnum(full) != nil {
 				return Type{}
 			}
-			tc.diags.reportCode(e.pos, "E0102", "unknown symbol %s", full)
+			tc.diags.reportCode(e.pos, "gofa.unknown-name", "unknown symbol %s", full)
 			return Type{}
 		}
 		if p := tc.c.packages[pkg]; p != nil {
 			obj := p.Scope().Lookup(e.atom)
 			if obj == nil || !obj.Exported() {
-				tc.diags.reportCode(e.pos, "E0102", "unknown Go symbol %s.%s", pkg, e.atom)
+				tc.diags.reportCode(e.pos, "gofa.unknown-name", "unknown Go symbol %s.%s", pkg, e.atom)
 				return Type{}
 			}
 			return tc.c.goType(obj.Type())
@@ -3133,7 +3133,7 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 	if e.safe {
 		elem, ok := base.OptionalElem()
 		if !ok {
-			tc.diags.reportCode(e.pos, "E0103", "?. requires optional receiver")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "?. requires optional receiver")
 			return Type{}
 		}
 		base = elem
@@ -3149,7 +3149,7 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 					tc.c.use(f.name, FieldSymbol, f.pos, site, f.public, false)
 				}
 				if strings.Contains(rec.name, ".") && !f.public {
-					tc.diags.reportCode(e.pos, "E0103", "private field %s", f.name)
+					tc.diags.reportCode(e.pos, "gofa.semantic-error", "private field %s", f.name)
 					return Type{}
 				}
 				ft := b.apply(f.typ)
@@ -3168,7 +3168,7 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 			}
 		}
 	}
-	tc.diags.reportCode(e.pos, "E0103", "unknown field %s on %s", e.atom, base)
+	tc.diags.reportCode(e.pos, "gofa.semantic-error", "unknown field %s on %s", e.atom, base)
 	return Type{}
 }
 
@@ -3233,7 +3233,7 @@ func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
 		tc.c.use(e.atom, MethodSymbol, f.namePos, site, f.public, false)
 		tc.resolveCall(e, callGofaMethod)
 		if len(e.types) > 0 {
-			tc.diags.reportCode(e.pos, "E0103", "not a generic function")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "not a generic function")
 		}
 		if f.mutable {
 			tc.requireMutable(e.base, scope)
@@ -3278,7 +3278,7 @@ func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
 		tc.planCollectionArgs(e, receiver)
 		return result
 	}
-	tc.diags.reportCode(e.pos, "E0103", "unknown method %s on %s", e.atom, receiver)
+	tc.diags.reportCode(e.pos, "gofa.semantic-error", "unknown method %s on %s", e.atom, receiver)
 	for _, a := range e.args {
 		tc.expr(a, scope, Type{})
 	}
@@ -3308,7 +3308,7 @@ func (tc *typeChecker) callbackLambda(e *expr, elem Type, scope *typedScope, wan
 		if e != nil {
 			pos = e.pos
 		}
-		tc.diags.reportCode(pos, "E0103", "expected arrow lambda")
+		tc.diags.reportCode(pos, "gofa.semantic-error", "expected arrow lambda")
 		if e != nil {
 			tc.expr(e, scope, Type{})
 		}
@@ -3316,7 +3316,7 @@ func (tc *typeChecker) callbackLambda(e *expr, elem Type, scope *typedScope, wan
 	}
 	names := lambdaParamNames(e)
 	if len(names) != 1 {
-		tc.diags.reportCode(e.pos, "E0103", "expected arrow lambda")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected arrow lambda")
 		return Type{}
 	}
 	child := newTypedScope(scope)
@@ -3327,7 +3327,7 @@ func (tc *typeChecker) callbackLambda(e *expr, elem Type, scope *typedScope, wan
 	})
 	if !want.IsZero() {
 		if isVoidType(actual) {
-			tc.diags.reportCode(e.right.pos, "E0103", "expression has no value")
+			tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "expression has no value")
 		} else {
 			tc.require(e.right, actual, want, " in lambda")
 		}
@@ -3353,21 +3353,21 @@ func (tc *typeChecker) planCollectionArgs(e *expr, receiver Type) {
 
 func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type) (Type, bool) {
 	if e.async {
-		tc.diags.reportCode(e.pos, "E0103", "go requires a void function")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "go requires a void function")
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
 		}
 		return Type{}, true
 	}
 	if e.deferred {
-		tc.diags.reportCode(e.pos, "E0103", "cannot defer a collection operation")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot defer a collection operation")
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
 		}
 		return Type{}, true
 	}
 	if e.attempt || e.safe {
-		tc.diags.reportCode(e.pos, "E0103", "invalid collection call")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "invalid collection call")
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
 		}
@@ -3378,7 +3378,7 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		arity = 0
 	}
 	if len(e.args) != arity {
-		tc.diags.reportCode(e.pos, "E0103", "invalid arguments for %s", e.atom)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "invalid arguments for %s", e.atom)
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
 		}
@@ -3393,7 +3393,7 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		key, _, _ := receiver.MapKeyVal()
 		actual := tc.expr(e.args[0], scope, key)
 		tc.require(e.args[0], actual, key, " in getEntry")
-		tc.diags.reportCode(e.pos, "E0103", "getEntry requires destructuring: let (value, ok) = map.getEntry(key)")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "getEntry requires destructuring: let (value, ok) = map.getEntry(key)")
 		return Type{}, true
 	}
 	if tc.isStringType(receiver) {
@@ -3405,7 +3405,7 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		case "runes":
 			return typeList(typeBasic("rune")), true
 		default:
-			tc.diags.reportCode(e.pos, "E0103", "unknown method %s on %s", e.atom, receiver)
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "unknown method %s on %s", e.atom, receiver)
 			return Type{}, true
 		}
 	}
@@ -3421,14 +3421,14 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 	case isMap && e.atom == "clone":
 		return receiver, true
 	case !list:
-		tc.diags.reportCode(e.pos, "E0103", "unknown method %s on %s", e.atom, receiver)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "unknown method %s on %s", e.atom, receiver)
 		return Type{}, true
 	}
 	switch e.atom {
 	case "push":
 		tc.requireMutable(e.base, scope)
 		if key := collectionPath(e.base); key != "" && tc.iterating[key] {
-			tc.diags.reportCode(e.pos, "E0103", "cannot push during mutable iteration")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot push during mutable iteration")
 		}
 		actual := tc.expr(e.args[0], scope, elem)
 		tc.require(e.args[0], actual, elem, " in push")
@@ -3437,7 +3437,7 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		return receiver, true
 	case "get":
 		if _, nested := elem.OptionalElem(); nested {
-			tc.diags.reportCode(e.pos, "E0103", "nested optional value")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "nested optional value")
 		}
 		actual := tc.expr(e.args[0], scope, typeBasic("int"))
 		tc.require(e.args[0], actual, typeBasic("int"), " in get")
@@ -3459,7 +3459,7 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		}
 		return typeList(result), true
 	default:
-		tc.diags.reportCode(e.pos, "E0103", "unknown list method %s", e.atom)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "unknown list method %s", e.atom)
 		return Type{}, true
 	}
 }
@@ -3483,13 +3483,13 @@ func (tc *typeChecker) requireMutable(e *expr, scope *typedScope) {
 	}
 	for e.base != nil {
 		if e.args != nil || e.safe {
-			tc.diags.reportCode(e.pos, "E0103", "expected mutable target")
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected mutable target")
 			return
 		}
 		e = e.base
 	}
 	if e.args != nil || e.kind != "" || !scope.isMutable(e.atom) {
-		tc.diags.reportCode(e.pos, "E0103", "expected mutable target, use var or mut for %s", e.atom)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected mutable target, use var or mut for %s", e.atom)
 	}
 }
 
@@ -3527,7 +3527,7 @@ func (tc *typeChecker) checkValue(pos scanner.Position, actual, want Type, conte
 		return true
 	}
 	if isVoidType(actual) {
-		tc.diags.reportCode(pos, "E0103", "cannot use () as %s%s", want, context)
+		tc.diags.reportCode(pos, "gofa.semantic-error", "cannot use () as %s%s", want, context)
 		return false
 	}
 	if isVoidType(want) {
@@ -3542,11 +3542,11 @@ func (tc *typeChecker) checkValue(pos scanner.Position, actual, want Type, conte
 			if missing != "" {
 				suffix = " (missing method " + missing + ")"
 			}
-			tc.diags.reportCode(pos, "E0103", "cannot use %s as %s%s: %s does not implement %s%s", actual, want, context, actual, want, suffix)
+			tc.diags.reportCode(pos, "gofa.semantic-error", "cannot use %s as %s%s: %s does not implement %s%s", actual, want, context, actual, want, suffix)
 			return false
 		}
 	}
-	tc.diags.reportCode(pos, "E0103", "cannot use %s as %s%s", actual, want, context)
+	tc.diags.reportCode(pos, "gofa.semantic-error", "cannot use %s as %s%s", actual, want, context)
 	return false
 }
 

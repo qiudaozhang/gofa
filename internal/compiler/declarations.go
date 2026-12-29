@@ -15,7 +15,7 @@ func (v *validator) declarations(prog program) {
 		v.c.useType(rec.name, "struct", rec.pos, rec.pos, rec.public)
 		v.typeBindings(rec.generic)
 		if rec.public && !startsUpper(rec.name) {
-			v.diags.reportCode(rec.pos, "E0103", "public struct %s must start with an uppercase letter", rec.name)
+			v.diags.reportCode(rec.pos, "gofa.semantic-error", "public struct %s must start with an uppercase letter", rec.name)
 		}
 		generics := map[string]Type{}
 		for _, gp := range rec.generic {
@@ -28,7 +28,7 @@ func (v *validator) declarations(prog program) {
 		for _, f := range rec.fields {
 			v.c.use(f.name, FieldSymbol, f.pos, f.pos, f.public, false)
 			if _, exists := fields[f.name]; exists {
-				v.diags.reportCode(f.pos, "E0104", "duplicate field %s", f.name)
+				v.diags.reportCode(f.pos, "gofa.duplicate-declaration", "duplicate field %s", f.name)
 			} else {
 				fields[f.name] = f.pos
 			}
@@ -48,7 +48,7 @@ func (v *validator) declarations(prog program) {
 	for _, d := range prog.enums {
 		v.c.useType(d.name, "enum", d.pos, d.pos, d.public)
 		if d.public && !startsUpper(d.name) {
-			v.diags.reportCode(d.pos, "E0103", "public enum %s must start with an uppercase letter", d.name)
+			v.diags.reportCode(d.pos, "gofa.semantic-error", "public enum %s must start with an uppercase letter", d.name)
 		}
 		for _, variant := range d.variants {
 			for _, f := range variant.fields {
@@ -60,7 +60,7 @@ func (v *validator) declarations(prog program) {
 	for _, name := range slices.Sorted(maps.Keys(prog.interfaces)) {
 		v.c.useType(name, "interface", prog.interfacePos[name], prog.interfacePos[name], prog.publicInterfaces[name])
 		if prog.publicInterfaces[name] && !startsUpper(name) {
-			v.diags.reportCode(prog.interfacePos[name], "E0103", "public interface %s must start with an uppercase letter", name)
+			v.diags.reportCode(prog.interfacePos[name], "gofa.semantic-error", "public interface %s must start with an uppercase letter", name)
 		}
 		for _, m := range prog.interfaces[name] {
 			v.c.use(m.name, MethodSymbol, m.namePos, m.namePos, m.public, false)
@@ -86,7 +86,7 @@ func (v *validator) declarations(prog program) {
 				}
 				for _, field := range rec.fields {
 					if field.goName() == f.goName() {
-						v.diags.reportCode(f.pos, "E0104", "duplicate field or method name %s on %s", f.name, rec.name)
+						v.diags.reportCode(f.pos, "gofa.duplicate-declaration", "duplicate field or method name %s on %s", f.name, rec.name)
 						break
 					}
 				}
@@ -102,7 +102,7 @@ func (v *validator) declarations(prog program) {
 			v.checkType(f.result, f.result.pos, generics)
 		}
 		if f.throws && f.result.kind == kindTuple {
-			v.diags.reportCode(f.result.pos, "E0103", "tuple result cannot be throws")
+			v.diags.reportCode(f.result.pos, "gofa.semantic-error", "tuple result cannot be throws")
 		}
 	}
 }
@@ -127,7 +127,7 @@ func (v *validator) constraint(gp param, generics map[string]Type) {
 		return
 	}
 	if !v.isInterfaceType(t) {
-		v.diags.reportCode(pos, "E0103", "invalid constraint %s for type parameter %s: expected any, comparable, or an interface", t, gp.name)
+		v.diags.reportCode(pos, "gofa.semantic-error", "invalid constraint %s for type parameter %s: expected any, comparable, or an interface", t, gp.name)
 	}
 }
 
@@ -162,66 +162,66 @@ func (v *validator) checkType(t Type, fallback scanner.Position, generics map[st
 		name := t.name
 		if _, exists := generics[name]; exists {
 			if len(t.args) > 0 {
-				v.diags.reportCode(pos, "E0103", "type parameter %s cannot take type arguments", name)
+				v.diags.reportCode(pos, "gofa.semantic-error", "type parameter %s cannot take type arguments", name)
 			}
 			return
 		}
 		if name == "any" || name == "error" {
 			if len(t.args) > 0 {
-				v.diags.reportCode(pos, "E0103", "%s is not a generic type", name)
+				v.diags.reportCode(pos, "gofa.semantic-error", "%s is not a generic type", name)
 			}
 			return
 		}
 		if _, ok := goBasicKinds[name]; ok {
 			if len(t.args) > 0 {
-				v.diags.reportCode(pos, "E0103", "%s is not a generic type", name)
+				v.diags.reportCode(pos, "gofa.semantic-error", "%s is not a generic type", name)
 			}
 			return
 		}
 		if name == "comparable" {
-			v.diags.reportCode(pos, "E0103", "comparable is only valid as a type constraint")
+			v.diags.reportCode(pos, "gofa.semantic-error", "comparable is only valid as a type constraint")
 			return
 		}
 		if rec := v.c.syms.lookupRecord(name); rec != nil {
 			if len(t.args) != len(rec.generic) {
-				v.diags.reportCode(pos, "E0103", "wrong number of type arguments for %s: got %d, want %d", name, len(t.args), len(rec.generic))
+				v.diags.reportCode(pos, "gofa.semantic-error", "wrong number of type arguments for %s: got %d, want %d", name, len(t.args), len(rec.generic))
 			}
 			return
 		}
 		if v.c.syms.lookupEnum(name) != nil {
 			if len(t.args) > 0 {
-				v.diags.reportCode(pos, "E0103", "%s is not a generic type", name)
+				v.diags.reportCode(pos, "gofa.semantic-error", "%s is not a generic type", name)
 			}
 			return
 		}
 		if _, exists := v.c.syms.interfaces[name]; exists {
 			if len(t.args) > 0 {
-				v.diags.reportCode(pos, "E0103", "%s is not a generic type", name)
+				v.diags.reportCode(pos, "gofa.semantic-error", "%s is not a generic type", name)
 			}
 			return
 		}
 		pkg, member, qualified := strings.Cut(name, ".")
 		if !qualified {
-			v.diags.reportCode(pos, "E0102", "unknown type %s", name)
+			v.diags.reportCode(pos, "gofa.unknown-name", "unknown type %s", name)
 			return
 		}
 		if v.c.local[pkg] {
-			v.diags.reportCode(pos, "E0102", "unknown type %s", name)
+			v.diags.reportCode(pos, "gofa.unknown-name", "unknown type %s", name)
 			return
 		}
 		p := v.c.packages[pkg]
 		if p == nil {
-			v.diags.reportCode(pos, "E0102", "unknown type %s", name)
+			v.diags.reportCode(pos, "gofa.unknown-name", "unknown type %s", name)
 			return
 		}
 		obj := p.Scope().Lookup(member)
 		tn, ok := obj.(*types.TypeName)
 		if !ok || !tn.Exported() {
-			v.diags.reportCode(pos, "E0102", "unknown type %s", name)
+			v.diags.reportCode(pos, "gofa.unknown-name", "unknown type %s", name)
 			return
 		}
 		if want := goTypeParamCount(tn.Type()); len(t.args) != want {
-			v.diags.reportCode(pos, "E0103", "wrong number of type arguments for %s: got %d, want %d", name, len(t.args), want)
+			v.diags.reportCode(pos, "gofa.semantic-error", "wrong number of type arguments for %s: got %d, want %d", name, len(t.args), want)
 		}
 	case kindOptional, kindList, kindPointer:
 		if t.elem != nil {
@@ -239,7 +239,7 @@ func (v *validator) checkType(t Type, fallback scanner.Position, generics map[st
 			if keyPos.Line == 0 {
 				keyPos = pos
 			}
-			v.diags.reportCode(keyPos, "E0103", "map key type %s is not comparable", t.key)
+			v.diags.reportCode(keyPos, "gofa.semantic-error", "map key type %s is not comparable", t.key)
 		}
 	case kindChan:
 		if t.elem != nil {

@@ -60,7 +60,7 @@ func TestOrderExampleDetectsNewOutcomeBranch(t *testing.T) {
 		t.Fatal("expected missing SubmitOutcome.Suspended diagnostic")
 	}
 	text := Explain(err)
-	if !strings.Contains(text, "E0401") || !strings.Contains(text, "SubmitOutcome.Suspended") || !strings.Contains(text, "handler.gofa") {
+	if !strings.Contains(text, "error: non-exhaustive match") || !strings.Contains(text, "SubmitOutcome.Suspended") || !strings.Contains(text, "handler.gofa") || strings.Contains(text, "gofa.") {
 		t.Fatalf("unexpected missing-branch diagnostic:\n%s", text)
 	}
 }
@@ -138,7 +138,7 @@ func TestGetEntryRequiresDestructuringDiagnostic(t *testing.T) {
 	}
 }
 
-func TestMissingLocalGofaImportReportsE0301(t *testing.T) {
+func TestMissingLocalGofaImportReportsCode(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/badimport\n\ngo 1.23\n")
 	put(t, filepath.Join(root, "main.gofa"), "import gofa \"missing\"\nfn main() {}\n")
@@ -151,9 +151,15 @@ func TestMissingLocalGofaImportReportsE0301(t *testing.T) {
 		t.Fatal("expected missing import error")
 	}
 	text := Explain(err)
-	for _, want := range []string{"E0301", "main.gofa", "missing"} {
+	for _, want := range []string{"error: cannot resolve local Gofa package", "main.gofa", "missing"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in diagnostic:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "gofa.import-unresolved") {
+		t.Fatalf("CLI explanation leaked machine code:\n%s", text)
+	}
+	if problems := Diagnostics(err); len(problems) != 1 || problems[0].Code != CodeImportUnresolved {
+		t.Fatalf("machine diagnostic code = %+v", problems)
 	}
 }

@@ -315,9 +315,9 @@ fn main() {
 
 func TestStandardLibraryDiagnostics(t *testing.T) {
 	for _, tc := range []struct{ src, want, code string }{
-		{`import std "missing" fn main() {}`, "unknown standard library package", "E0102"},
-		{`import std "text" fn main() { text.missing() }`, "unknown function text.missing", "E0102"},
-		{`import std "text" fn main() { text.parseInt("1") }`, "unhandled error from parseInt", "E0201"},
+		{`import std "missing" fn main() {}`, "unknown standard library package", "gofa.unknown-name"},
+		{`import std "text" fn main() { text.missing() }`, "unknown function text.missing", "gofa.unknown-name"},
+		{`import std "text" fn main() { text.parseInt("1") }`, "unhandled error from parseInt", "gofa.unhandled-error"},
 	} {
 		msg := compileErrorMessage(t, tc.src)
 		if !strings.Contains(msg, tc.want) || !strings.Contains(msg, tc.code) {

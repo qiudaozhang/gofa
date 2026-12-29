@@ -17,14 +17,14 @@ func TestGenericConstraintValidation(t *testing.T) {
 struct Box<T: Named> { value: T }
 fn use(b: Box<int>) {}
 fn main() {}`,
-			"int does not satisfy Named", "E0103",
+			"int does not satisfy Named", "gofa.semantic-error",
 		},
 		{
 			"comparable record constraint",
 			`struct Pair<T: comparable> { first: T second: T }
 fn use(p: Pair<List<int>>) {}
 fn main() {}`,
-			"[]int does not satisfy comparable", "E0103",
+			"[]int does not satisfy comparable", "gofa.semantic-error",
 		},
 		{
 			"record field propagates constraint",
@@ -32,7 +32,7 @@ fn main() {}`,
 struct Box<T: Named> { value: T }
 struct Wrap<T> { box: Box<T> }
 fn main() {}`,
-			"T does not satisfy Named", "E0103",
+			"T does not satisfy Named", "gofa.semantic-error",
 		},
 		{
 			"generic result record constraint",
@@ -40,14 +40,14 @@ fn main() {}`,
 struct Box<T: Named> { value: T }
 fn make<T>(x: T) -> Box<T> => Box<T> { value: x }
 fn main() {}`,
-			"T does not satisfy Named", "E0103",
+			"T does not satisfy Named", "gofa.semantic-error",
 		},
 		{
 			"local annotation record constraint",
 			`interface Named { fn name() -> string }
 struct Box<T: Named> { value: T }
 fn main() { let b: Box<int> = Box<int> { value: 1 } }`,
-			"int does not satisfy Named", "E0103",
+			"int does not satisfy Named", "gofa.semantic-error",
 		},
 		{
 			"enum payload record constraint",
@@ -55,7 +55,7 @@ fn main() { let b: Box<int> = Box<int> { value: 1 } }`,
 struct Box<T: Named> { value: T }
 enum Bad { Value(box: Box<int>) }
 fn main() {}`,
-			"int does not satisfy Named", "E0103",
+			"int does not satisfy Named", "gofa.semantic-error",
 		},
 		{
 			"interface signature record constraint",
@@ -63,14 +63,14 @@ fn main() {}`,
 struct Box<T: Named> { value: T }
 interface Holder { fn box(b: Box<int>) -> Box<int> }
 fn main() {}`,
-			"int does not satisfy Named", "E0103",
+			"int does not satisfy Named", "gofa.semantic-error",
 		},
 		{
 			"channel type argument constraint",
 			`interface Named { fn name() -> string }
 struct Box<T: Named> { value: T }
 fn main() { let ch = channel<Box<int>>(1) println(ch) }`,
-			"int does not satisfy Named", "E0103",
+			"int does not satisfy Named", "gofa.semantic-error",
 		},
 		{
 			"nested generic argument constraint",
@@ -79,7 +79,7 @@ struct Box<T: Named> { value: T }
 struct Pair<T: comparable> { first: T second: T }
 fn use(p: Pair<Box<int>>) {}
 fn main() {}`,
-			"int does not satisfy Named", "E0103",
+			"int does not satisfy Named", "gofa.semantic-error",
 		},
 		{
 			"interface constrained type parameter is not comparable",
@@ -87,14 +87,14 @@ fn main() {}`,
 struct Pair<T: comparable> { first: T second: T }
 fn use<T: Named>(p: Pair<T>) {}
 fn main() {}`,
-			"T does not satisfy comparable", "E0103",
+			"T does not satisfy comparable", "gofa.semantic-error",
 		},
 		{
 			"interface constrained generic map key",
 			`interface Named { fn name() -> string }
 fn use<T: Named>(m: Map<T, string>) {}
 fn main() {}`,
-			"map key type T is not comparable", "E0103",
+			"map key type T is not comparable", "gofa.semantic-error",
 		},
 		{
 			"concrete interface type is comparable",
@@ -169,8 +169,8 @@ fn main() {}`
 		t.Fatalf("got %d problems: %v", len(problems), problems)
 	}
 	for i, p := range problems {
-		if !strings.Contains(p.Message, want[i]) || p.Code != "E0103" || p.Line == 0 {
-			t.Errorf("problem %d = %+v, want %q with E0103 and position", i, p, want[i])
+		if !strings.Contains(p.Message, want[i]) || p.Code != "gofa.semantic-error" || p.Line == 0 {
+			t.Errorf("problem %d = %+v, want %q with gofa.semantic-error and position", i, p, want[i])
 		}
 	}
 }
@@ -209,7 +209,7 @@ fn main() {}`,
 				t.Fatalf("got %v, want nested optional diagnostic", err)
 			}
 			for _, p := range Diagnostics(err) {
-				if p.Code != "E0103" || p.Line == 0 {
+				if p.Code != "gofa.semantic-error" || p.Line == 0 {
 					t.Fatalf("unexpected diagnostic metadata: %+v", p)
 				}
 			}
@@ -317,7 +317,7 @@ fn main() {}
 		t.Fatalf("got %v, want imported constraint diagnostic", err)
 	}
 	for _, d := range Diagnostics(err) {
-		if d.Code != "E0103" || !strings.Contains(d.File, "main.gofa") {
+		if d.Code != "gofa.semantic-error" || !strings.Contains(d.File, "main.gofa") {
 			t.Fatalf("unexpected diagnostic: %+v", d)
 		}
 	}

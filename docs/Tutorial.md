@@ -63,7 +63,7 @@ Gofa: 41
 
 ## 3. 错误处理：`throws`、`try`、`catch`、`throw`、`wrap`
 
-会失败的操作在签名中写 `throws`。调用 `throws` 函数时，必须用 `try` 向上传播、用 `try ... catch` 就地恢复、用 `discard` 明确忽略，或捕获到错误变量后重新 `throw`。遗漏处理会得到 `E0201` 诊断。
+会失败的操作在签名中写 `throws`。调用 `throws` 函数时，必须用 `try` 向上传播、用 `try ... catch` 就地恢复、用 `discard` 明确忽略，或捕获到错误变量后重新 `throw`。遗漏处理会得到 `gofa.unhandled-error` 诊断。
 
 ```gofa runnable
 import "strconv"
@@ -140,7 +140,7 @@ none
 
 ## 5. 结构体、枚举与模式匹配
 
-结构体用 `struct` 声明，通过 `Type { field: value }` 构造，可用按字段名解构 `let { field } = value`。枚举支持带载荷分支，`match` 要求穷尽所有分支（缺失时报告 `E0401`）。
+结构体用 `struct` 声明，通过 `Type { field: value }` 构造，可用按字段名解构 `let { field } = value`。枚举支持带载荷分支，`match` 要求穷尽所有分支（缺失时报告 `gofa.non-exhaustive-match`）。
 
 ```gofa runnable
 enum Status {
@@ -254,6 +254,6 @@ test "answer" {
 ## 8. 编辑器、诊断与下一步
 
 - VS Code 扩展提供语法高亮、补全、诊断、悬停、定义/引用、重命名、格式化与错误快速修复；安装和限制见[编辑器说明](../editors/vscode/README.md)。
-- 诊断格式、错误码、`try`/`discard` 快速修复、运行时堆栈与生成 Go 的对应关系见[诊断手册](Diagnostics.md)。
+- 诊断格式、符号标识、`try`/`discard` 快速修复、运行时堆栈与生成 Go 的对应关系见[诊断手册](Diagnostics.md)。
 - 从 Go 迁移时先阅读 [Go 迁移对照](Go-Migration.md)；完整语法速查见[语言参考](Language-Reference.md)。
 - 可运行示例位于 [examples](../examples)：`tasks.gofa`、`orderreport.gofa`、`inventory`、`api`、`orders`、`issueboard`、`pipeline` 等。

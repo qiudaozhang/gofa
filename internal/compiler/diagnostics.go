@@ -11,14 +11,38 @@ import (
 	"unicode"
 )
 
-// Diagnostic carries a source position, a stable error code and a message.
+// Stable machine-readable diagnostic identifiers sent to editors/LSP.
+// The command-line output intentionally omits these identifiers and relies on
+// the source position, message and optional hint.
+const (
+	CodeUnknownName          = "gofa.unknown-name"
+	CodeSemanticError        = "gofa.semantic-error"
+	CodeDuplicateDeclaration = "gofa.duplicate-declaration"
+	CodeUnhandledError       = "gofa.unhandled-error"
+	CodeImportUnresolved     = "gofa.import-unresolved"
+	CodeNonExhaustiveMatch   = "gofa.non-exhaustive-match"
+)
+
+var diagnosticCodes = []string{
+	CodeUnknownName,
+	CodeSemanticError,
+	CodeDuplicateDeclaration,
+	CodeUnhandledError,
+	CodeImportUnresolved,
+	CodeNonExhaustiveMatch,
+}
+
+// Diagnostic carries a source position, a symbolic identifier and a message.
 // Compiler-generated diagnostics use this type directly; diagnostics that
 // originate in generated Go are converted at the codegen boundary.
 type Diagnostic struct {
 	Pos     scanner.Position
 	Code    string
 	Message string
+	cause   error
 }
+
+func (d *Diagnostic) Unwrap() error { return d.cause }
 
 func (d *Diagnostic) Error() string {
 	body := d.Message
@@ -63,32 +87,33 @@ func newDiagnostic(pos scanner.Position, message string) *Diagnostic {
 }
 
 func splitCode(message string) (string, string) {
-	if len(message) >= 7 && message[0] == 'E' && message[5] == ':' &&
-		message[1] >= '0' && message[1] <= '9' &&
-		message[2] >= '0' && message[2] <= '9' &&
-		message[3] >= '0' && message[3] <= '9' &&
-		message[4] >= '0' && message[4] <= '9' {
-		return message[:5], strings.TrimSpace(message[6:])
+	for _, code := range diagnosticCodes {
+		prefix := code + ":"
+		if strings.HasPrefix(message, prefix) {
+			return code, strings.TrimSpace(message[len(prefix):])
+		}
 	}
 	return "", message
 }
 
 func classifyCode(message string) string {
 	switch {
-	case strings.HasPrefix(message, "E0201:"):
-		return "E0201"
-	case strings.HasPrefix(message, "E0301:"):
-		return "E0301"
+	case strings.Contains(message, "unhandled error"):
+		return CodeUnhandledError
 	case strings.Contains(message, "non-exhaustive"):
-		return "E0401"
+		return CodeNonExhaustiveMatch
+	case strings.Contains(message, "go list") || strings.Contains(message, "go work") ||
+		strings.Contains(message, "go.work") || strings.Contains(message, "GOWORK") ||
+		strings.Contains(message, "cannot resolve") || strings.Contains(message, "go.mod"):
+		return CodeImportUnresolved
 	case strings.Contains(message, "undefined:") || strings.Contains(message, "unknown "):
-		return "E0102"
-	case strings.Contains(message, "cannot use"), strings.Contains(message, "overflows"):
-		return "E0103"
+		return CodeUnknownName
 	case strings.Contains(message, "duplicate "):
-		return "E0104"
+		return CodeDuplicateDeclaration
+	case strings.Contains(message, "cannot use"), strings.Contains(message, "overflows"):
+		return CodeSemanticError
 	default:
-		return "E0100"
+		return ""
 	}
 }
 
@@ -245,12 +270,19 @@ func Extent(line string, column int) int {
 	}
 }
 
-func explainProblem(p Problem) string {
-	if p.File == "" {
-		if p.Code != "" && !strings.HasPrefix(p.Message, p.Code+": ") {
-			return p.Code + ": " + p.Message
+func displayMessage(p Problem) string {
+	for _, code := range diagnosticCodes {
+		if strings.HasPrefix(p.Message, code+": ") {
+			return strings.TrimPrefix(p.Message, code+": ")
 		}
-		return p.Message
+	}
+	return p.Message
+}
+
+func explainProblem(p Problem) string {
+	msg := displayMessage(p)
+	if p.File == "" {
+		return "error: " + msg
 	}
 	b, readErr := os.ReadFile(p.File)
 	if readErr != nil {
@@ -268,18 +300,17 @@ func explainProblem(p Problem) string {
 			indent[i] = ' '
 		}
 	}
-	msg := strings.TrimPrefix(p.Message, p.Code+": ")
 	width := Extent(line, p.Column)
-	out := fmt.Sprintf("%s:%d:%d: %s: %s\n  %s\n  %s%s", p.File, p.Line, p.Column, p.Code, msg, line, string(indent), strings.Repeat("^", width))
-	if p.Code == "E0201" {
+	out := fmt.Sprintf("%s:%d:%d: error: %s\n  %s\n  %s%s", p.File, p.Line, p.Column, msg, line, string(indent), strings.Repeat("^", width))
+	if p.Code == CodeUnhandledError {
 		out += "\n  提示：在调用前添加 try（当前函数需声明 throws），或使用 discard 明确忽略结果与错误。"
 	}
 	return out
 }
 
 func formatProblem(p Problem) string {
-	if p.Code != "" {
-		return fmt.Sprintf("%s:%d:%d: %s: %s", p.File, p.Line, p.Column, p.Code, strings.TrimPrefix(p.Message, p.Code+": "))
+	if p.File != "" {
+		return fmt.Sprintf("%s:%d:%d: error: %s", p.File, p.Line, p.Column, displayMessage(p))
 	}
-	return fmt.Sprintf("%s:%d:%d: %s", p.File, p.Line, p.Column, p.Message)
+	return "error: " + displayMessage(p)
 }

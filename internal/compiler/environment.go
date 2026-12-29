@@ -151,7 +151,7 @@ var goWorkCache = struct {
 func loadWorkspaceFile(ctx context.Context, workPath string) (*workspaceInfo, error) {
 	data, err := os.ReadFile(workPath)
 	if err != nil {
-		return nil, fmt.Errorf("E0301: read go.work: %w", err)
+		return nil, fmt.Errorf("gofa.import-unresolved: read go.work: %w", err)
 	}
 	content := string(data)
 	goWorkCache.Lock()
@@ -188,10 +188,10 @@ func parseWorkspaceFile(ctx context.Context, workPath, content string) (*workspa
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
-		return nil, fmt.Errorf("E0301: go work edit: %w", ctx.Err())
+		return nil, fmt.Errorf("gofa.import-unresolved: go work edit: %w", ctx.Err())
 	}
 	if err != nil {
-		return nil, fmt.Errorf("E0301: go work edit -json: %s (%w)", strings.TrimSpace(stderr.String()), err)
+		return nil, fmt.Errorf("gofa.import-unresolved: go work edit -json: %s (%w)", strings.TrimSpace(stderr.String()), err)
 	}
 	var meta struct {
 		Go  string
@@ -205,7 +205,7 @@ func parseWorkspaceFile(ctx context.Context, workPath, content string) (*workspa
 		}
 	}
 	if err := json.Unmarshal(out, &meta); err != nil {
-		return nil, fmt.Errorf("E0301: decode go.work: %w", err)
+		return nil, fmt.Errorf("gofa.import-unresolved: decode go.work: %w", err)
 	}
 	if meta.Go == "" {
 		meta.Go = "1.23"
@@ -266,7 +266,7 @@ func detectGoEnvironment(ctx context.Context, dir string) (goEnvironment, error)
 	if workPath != "" && hasModule {
 		if _, err := os.Stat(workPath); err != nil {
 			if explicitWork != "" {
-				return env, fmt.Errorf("E0301: GOWORK %s: %w", workPath, err)
+				return env, fmt.Errorf("gofa.import-unresolved: GOWORK %s: %w", workPath, err)
 			}
 		} else {
 			ws, err := loadWorkspaceFile(ctx, workPath)
@@ -274,7 +274,7 @@ func detectGoEnvironment(ctx context.Context, dir string) (goEnvironment, error)
 				return env, err
 			}
 			if !ws.containsModule(moduleRoot) {
-				return env, fmt.Errorf("E0301: module %s is not listed in workspace %s; run 'go work use %s'", moduleRoot, ws.Path, moduleRoot)
+				return env, fmt.Errorf("gofa.import-unresolved: module %s is not listed in workspace %s; run 'go work use %s'", moduleRoot, ws.Path, moduleRoot)
 			}
 			env.Workspace = ws
 		}

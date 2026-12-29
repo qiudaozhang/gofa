@@ -5,6 +5,6 @@
   {"name":"partial_read","since":"M11","output":"2 true\n"},
   {"name":"sharing","since":"M11","output":"9 1\n"},
   {"name":"generic","since":"M11","output":"7 ok\n"},
-  {"name":"exhaustive","since":"M11","code":"E0401","line":4,"column":13},
+  {"name":"exhaustive","since":"M11","code":"gofa.non-exhaustive-match","line":4,"column":13},
   {"name":"cancel","since":"M11","output":"false false\n"}
 ]

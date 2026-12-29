@@ -94,9 +94,9 @@ func Example() {
 
 func TestResolvedCallDiagnosticsRetained(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
-		{`import "strconv" fn main() { strconv.Atoi("x") }`, "E0201"},
+		{`import "strconv" fn main() { strconv.Atoi("x") }`, "gofa.unhandled-error"},
 		{`struct B { n: int mut fn set(v: int) { self.n = v } } fn main() { let b = B { n: 1 } b.set(2) }`, "expected mutable target"},
-		{`struct B { fn fail() throws {} } fn main() { let b = B {} b.fail() }`, "E0201"},
+		{`struct B { fn fail() throws {} } fn main() { let b = B {} b.fail() }`, "gofa.unhandled-error"},
 	} {
 		_, err := Compile("bad.gofa", strings.NewReader(tc.src))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

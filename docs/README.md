@@ -9,7 +9,7 @@
 3. [入门教程](Tutorial.md)：安装、第一个程序、错误/可选值、结构体/枚举、标准库、项目与测试。
 4. [语言参考](Language-Reference.md)：当前实现语法、类型、控制流、Go 互操作与工具速查。
 5. [Go 迁移对照](Go-Migration.md)：Go 写法与 Gofa 对照、互操作与迁移步骤。
-6. [诊断与故障排查手册](Diagnostics.md)：错误码、快速修复、取消恢复与运行时堆栈定位。
+6. [诊断与故障排查手册](Diagnostics.md)：诊断格式与符号标识、快速修复、取消恢复与运行时堆栈定位。
 7. [语言设计草案](Gofa-Design-v0.1.md)：目标语言规范、完整示例、语法与设计取舍；其中包含尚未实现的提案语法。
 8. [标准库预览](Standard-Library.md)：`import std` 命名空间、M17/M18 公开 API、失败语义、复制/共享规则与 Go 对应关系。
 9. [工程里程碑记录](#工程里程碑记录)：各阶段验收内容、设计决定和测试覆盖。
@@ -56,7 +56,7 @@
 | [M17](Engineering-M17.md) | 标准库最小闭环 | 内嵌 `import std` 命名空间与版本决议、首批文本/字节/集合/文件/路径/流/错误 API、离线与冲突演示、tasks 标准库对照与基线 |
 | [M18](Engineering-M18.md) | 日常应用与 Go 互操作 | 时间/环境/进程参数/JSON/协作取消 API、可取消 I/O、订单统计报告验收、标准库传递导入、可选值跨包转换、Go 函数值与接口约束修复、双向互操作测试 |
 | [M19](Engineering-M19.md) | 项目、依赖与可安装工具链 | `init`/`version`/`tidy`/`vendor`、跨模块 `import gofa` 与离线 vendor、开发占位版本对应与 CI 矩阵、本地校验安装包与生命周期测试 |
-| [M20](Engineering-M20.md) | 诊断、编辑器、调试与学习路径 | token 诊断范围与 `E0201` 快速修复、增量符号索引、取消恢复与过期诊断保护、五步协议测试、运行时堆栈到 Gofa 源与 `emit --lines`、教程/语言参考/迁移/诊断手册及可运行文档示例；完整 DAP 待负责人选择 |
+| [M20](Engineering-M20.md) | 诊断、编辑器、调试与学习路径 | token 诊断范围与 `gofa.unhandled-error` 快速修复、增量符号索引、取消恢复与过期诊断保护、五步协议测试、运行时堆栈到 Gofa 源与 `emit --lines`、教程/语言参考/迁移/诊断手册及可运行文档示例；完整 DAP 待负责人选择 |
 | [M21](Engineering-M21.md) | 真实工作负载与 Beta | inventory 批量数据 CLI、订单分支遗漏检测、Issueboard 生命周期/幂等提交/超时取消、Pipeline 超时/并发取消/关闭传播、M11/候选/手写 Go 性能对照、独立文档试用与问题修正 |
 | [Beta-Candidate.md](Beta-Candidate.md) | Beta 候选冻结清单 | 候选语法、标准库公开 API、CLI/生成 Go 边界与已知限制 |
 | [Versioning.md](Versioning.md) | 版本对应与本地安装包 | 编译器/标准库/LSP/VSIX 版本对应（当前开发占位）、Go 最低版本与 SQLite/平台矩阵、本地打包安装与回退 |

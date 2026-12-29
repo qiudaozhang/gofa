@@ -4,7 +4,7 @@
 
 Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清晰 Go 互操作**的实验性静态语言。Gofa 源码经过独立解析、语义检查、lowering/IR 与 Go 后端渲染后生成可读的 Go 代码，由 Go 工具链构建、测试和运行。
 
-当前实现覆盖 M1 至 M21：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、统一组件版本对应（当前 `0.0.0-dev` 开发占位，不预设发布号）与 CI 矩阵和带校验值的本地安装包；M20 增加完整 token 诊断范围与 `E0201` 快速修复、增量符号索引、请求取消/恢复与过期诊断保护、运行时堆栈到 `.gofa` 源码与 `gofa emit --lines` 生成 Go 的定位，以及教程/语言参考/迁移对照/诊断手册和 CI 执行的可运行文档示例；M21 通过 inventory 批量 CLI、订单库与服务、Issueboard/Pipeline 并发和固定 M11/手写 Go 性能对照验证真实工作负载，完成 Beta 候选冻结清单与独立文档试用，并补齐幂等提交、请求超时/取消、Issueboard 初始化与请求生命周期分离及 Pipeline 超时/并发取消/关闭传播测试。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
+当前实现覆盖 M1 至 M21：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、统一组件版本对应（当前 `0.0.0-dev` 开发占位，不预设发布号）与 CI 矩阵和带校验值的本地安装包；M20 增加完整 token 诊断范围与 `gofa.unhandled-error` 快速修复、增量符号索引、请求取消/恢复与过期诊断保护、运行时堆栈到 `.gofa` 源码与 `gofa emit --lines` 生成 Go 的定位，以及教程/语言参考/迁移对照/诊断手册和 CI 执行的可运行文档示例；M21 通过 inventory 批量 CLI、订单库与服务、Issueboard/Pipeline 并发和固定 M11/手写 Go 性能对照验证真实工作负载，完成 Beta 候选冻结清单与独立文档试用，并补齐幂等提交、请求超时/取消、Issueboard 初始化与请求生命周期分离及 Pipeline 超时/并发取消/关闭传播测试。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
 
 开发计划见 [Gofa 发展路线图](docs/Roadmap.md)。其中列出 M11 之后的开发顺序、待选设计和 1.0 验收条件。
 
@@ -22,7 +22,7 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 
 ### 显式错误与缺值
 
-- `throws`、`try`、`try ... catch`、`throw`、`wrap` 把错误路径写进函数签名；遗漏错误处理会触发 `E0201` 诊断。
+- `throws`、`try`、`try ... catch`、`throw`、`wrap` 把错误路径写进函数签名；遗漏错误处理会触发 `gofa.unhandled-error` 诊断。
 - `T?`、`nil`、`if let`、`?.` 与惰性求值 `??` 区分“有效零值”和“缺失值”，禁止嵌套可选被静默压平；Go 返回的指针/接口保留 Go nil 语义，不自动包装为 `T?`。
 - `raw` 不会丢弃同时返回的有效数据与底层 `error`，适合文件和网络等 Go API；Go 单 `error` 返回在值/`throw` 上下文作为 `error` 值，在语句/`try` 上下文保留 `throws` 检查。
 - 迁移友好的语言便利项：顶层 `const`、rune 字面量、字符串 `.bytes()`/`.runes()`、开放切片、元组返回/解构、插值内嵌字符串字面量与 `defer discard f()`。
@@ -50,7 +50,7 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 - CLI 提供 `check`、`fmt`、`emit`、`build`、`run`、`test`、`lsp`、`init`、`version`、`tidy`、`vendor`、`cache`。
 - 编译器、内嵌标准库、LSP 与 VS Code 扩展的统一版本对应由 `internal/version` 提供，当前使用 `0.0.0-dev` 开发占位号；版本号长期停留在 `0.0.x`，只有经真实使用验证且负责人有把握时才提升第二位（次版本号）；`gofa version --json` 输出对应关系，`scripts/local_toolchain.py` 生成本地安装包并验证安装、升级、回退和卸载。详见[版本对应与本地安装](docs/Versioning.md)。
 - 生成后仍执行 `go/types` 最终校验，主要示例保留 golden Go 快照。
-- LSP 支持增量包缓存（包含失败诊断）、按文件内容增量符号索引、类型感知补全、hover 推导类型、完整 token 范围的诊断、`E0201` 快速修复、取消恢复与过期诊断保护、符号导航、重命名与格式化。
+- LSP 支持增量包缓存（包含失败诊断）、按文件内容增量符号索引、类型感知补全、hover 推导类型、完整 token 范围的诊断、`gofa.unhandled-error` 快速修复、取消恢复与过期诊断保护、符号导航、重命名与格式化。
 - 运行时堆栈通过生成 Go 的 `//line` 映射定位到 Gofa 源码；`gofa emit --lines` 输出带源映射的生成 Go，默认 `emit` 仍保持无本地路径的可移植输出。
 - `build`/`run` 使用磁盘二进制缓存，LSP 复用包级编译结果与 Go 导出信息。
 - 仓库自带 HTTP API、SQLite 工单服务、表达式/并发示例、竞态测试和 VS Code 扩展 bridge 测试。
@@ -284,7 +284,7 @@ cd examples/issueboard
 - [入门教程](docs/Tutorial.md)：安装、第一个程序、错误/可选值、结构体/枚举、标准库、项目与测试
 - [语言参考](docs/Language-Reference.md)：当前已实现语法、类型、控制流、互操作与工具速查
 - [Go 迁移对照](docs/Go-Migration.md)：Go 与 Gofa 写法对照、互操作与迁移步骤
-- [诊断与故障排查手册](docs/Diagnostics.md)：错误码、快速修复、取消恢复、运行时堆栈与生成 Go 定位
+- [诊断与故障排查手册](docs/Diagnostics.md)：诊断格式、快速修复、取消恢复、运行时堆栈与生成 Go 定位
 - [语言设计草案](docs/Gofa-Design-v0.1.md)：目标语言规范、语法示例与设计取舍
 - 工程里程碑记录：
   - [M5 工程化验收](docs/Engineering-M5.md)

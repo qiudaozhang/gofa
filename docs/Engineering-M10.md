@@ -7,7 +7,7 @@
 M9 之前编译器只按最近的 `go.mod` 解释依赖，并在所有 Go 工具链调用中强制 `GOWORK=off`、`-mod=readonly`。M10 补齐真实 Go 项目的模块环境，使检查、LSP、构建、测试和二进制缓存使用与 Go 工具链一致的依赖视图：
 
 - 自动发现当前模块所属的 `go.work` 工作区；支持显式的 `GOWORK=<path>` 与 `GOWORK=off`；
-- 加载工作区 `use` 的其他 Go 模块，以及 `go.work` 中的 `replace`；模块必须列在工作区中，否则返回带修复建议的 `E0301` 诊断；
+- 加载工作区 `use` 的其他 Go 模块，以及 `go.work` 中的 `replace`；模块必须列在工作区中，否则返回带修复建议的 `gofa.import-unresolved` 诊断；
 - 支持工作区级 vendor（`go work vendor` 生成的 `<workspace>/vendor`）与普通模块级 vendor（`<module>/vendor`），优先使用 `-mod=vendor`；
 - 为生成 Go 代码创建的临时模块保留工作区布局、工作区 `replace` 与 vendor 目录；
 - 把 `go.work`、vendor 清单和工作区模块内容纳入 LSP 清单失效与磁盘二进制缓存键；
@@ -40,7 +40,7 @@ M9 之前编译器只按最近的 `go.mod` 解释依赖，并在所有 Go 工具
 
 ## 诊断与边界
 
-常见环境诊断使用 `E0301`：
+常见环境诊断使用 `gofa.import-unresolved`：
 
 - `module <dir> is not listed in workspace <go.work>; run 'go work use <dir>'`：当前模块不在活动工作区 `use` 列表中；
 - `GOWORK <path>: ...`：显式指定但无法读取的工作区文件；

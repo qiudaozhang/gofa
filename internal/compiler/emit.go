@@ -255,7 +255,18 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	c.syms = syms
 	c.importSites = map[string]scanner.Position{}
 	if err := imp.prepare(prog.imports); err != nil {
-		return nil, fmt.Errorf("%s:1:1: %w", file, err)
+		msg := err.Error()
+		for _, code := range diagnosticCodes {
+			msg = strings.TrimPrefix(msg, code+": ")
+		}
+		pos := scanner.Position{}
+		for _, spec := range prog.imports {
+			if !spec.local && !spec.stdlib && spec.pathPos.IsValid() {
+				pos = spec.pathPos
+				break
+			}
+		}
+		return nil, &Diagnostic{Pos: pos, Code: CodeImportUnresolved, Message: msg, cause: err}
 	}
 	var importBlock strings.Builder
 	generatedImports := map[int]scanner.Position{}
@@ -283,7 +294,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 			stdName := path
 			stdLib, err = compileStdlibSpec(r, &spec)
 			if err != nil {
-				return nil, &Diagnostic{Pos: spec.pathPos, Code: "E0102", Message: fmt.Sprintf("%s", err)}
+				return nil, &Diagnostic{Pos: spec.pathPos, Code: "gofa.unknown-name", Message: fmt.Sprintf("%s", err)}
 			}
 			path = r.stdlibImportPath(stdName)
 			quoted = strconv.Quote(path)

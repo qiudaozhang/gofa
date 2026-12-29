@@ -72,7 +72,7 @@ func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 		t.Fatalf("diagnostics = %s", diag.Raw)
 	}
 	d := diag.Diagnostics[0]
-	if d.Code != "E0201" || !strings.Contains(d.Message, "unhandled error") {
+	if d.Code != "gofa.unhandled-error" || !strings.Contains(d.Message, "unhandled error") {
 		t.Fatalf("diagnostic = %+v", d)
 	}
 	if d.Range != (span{position{2, 4}, position{2, 9}}) {
@@ -135,7 +135,7 @@ func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 		Context: struct {
 			IncludeDeclaration bool
 			Diagnostics        []diagnosticInfo
-		}{Diagnostics: []diagnosticInfo{{Code: "E0201", Message: "unhandled error from risky; use try, try ... catch or discard", Range: span{position{2, 4}, position{2, 9}}}}},
+		}{Diagnostics: []diagnosticInfo{{Code: "gofa.unhandled-error", Message: "unhandled error from risky; use try, try ... catch or discard", Range: span{position{2, 4}, position{2, 9}}}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -431,7 +431,7 @@ func TestFiveStepProjectProtocol(t *testing.T) {
 	depDiag := s.waitNewDiagnostic(uriOf(mainFile), marker, func(d publishedDiagnostic) bool {
 		return strings.Contains(string(d.Raw), "cannot use")
 	})
-	if len(depDiag.Diagnostics) == 0 || !strings.Contains(string(depDiag.Raw), "E0103") {
+	if len(depDiag.Diagnostics) == 0 || !strings.Contains(string(depDiag.Raw), "gofa.semantic-error") {
 		t.Fatalf("external dependency diagnostic: %s", depDiag.Raw)
 	}
 
@@ -442,8 +442,8 @@ func TestFiveStepProjectProtocol(t *testing.T) {
 	if len(v3.Diagnostics) < 2 || !strings.Contains(string(v3.Raw), "broken") && !strings.Contains(string(v3.Raw), "cannot use") {
 		t.Fatalf("type error diagnostics: %s", v3.Raw)
 	}
-	if !strings.Contains(string(v3.Raw), "E0103") {
-		t.Fatalf("missing E0103 diagnostic: %s", v3.Raw)
+	if !strings.Contains(string(v3.Raw), "gofa.semantic-error") {
+		t.Fatalf("missing gofa.semantic-error diagnostic: %s", v3.Raw)
 	}
 
 	// Step 5: fix the dependency and overlay, then compile and run the project.

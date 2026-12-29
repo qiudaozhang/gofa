@@ -183,10 +183,10 @@ func (p *Project) ensureGofaModules() (err error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
-		return fmt.Errorf("E0301: go list -m: %w", ctx.Err())
+		return fmt.Errorf("gofa.import-unresolved: go list -m: %w", ctx.Err())
 	}
 	if err != nil {
-		return fmt.Errorf("E0301: go list -m: %s (%w)", strings.TrimSpace(stderr.String()), err)
+		return fmt.Errorf("gofa.import-unresolved: go list -m: %s (%w)", strings.TrimSpace(stderr.String()), err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for {
@@ -199,7 +199,7 @@ func (p *Project) ensureGofaModules() (err error) {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			return fmt.Errorf("E0301: decode go list -m: %w", err)
+			return fmt.Errorf("gofa.import-unresolved: decode go list -m: %w", err)
 		}
 		dir := m.Dir
 		version := m.Version

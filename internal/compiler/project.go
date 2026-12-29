@@ -281,7 +281,7 @@ func (p *Project) Load(rel string) error {
 				if target.main {
 					dir := filepath.Join(p.Root, filepath.FromSlash(target.rel))
 					if _, statErr := os.Stat(dir); statErr != nil {
-						return &Diagnostic{Pos: spec.pathPos, Code: "E0301", Message: fmt.Sprintf("cannot resolve local Gofa package %q: %v", dep, statErr)}
+						return &Diagnostic{Pos: spec.pathPos, Code: "gofa.import-unresolved", Message: fmt.Sprintf("cannot resolve local Gofa package %q: %v", dep, statErr)}
 					}
 					if err = p.Load(target.rel); err != nil {
 						return err

@@ -15,7 +15,7 @@ Gofa 以 Go 为编译目标，不需要重写运行时或放弃 Go 工具链、�
 | 多返回值与错误 | `v, err := g()` | Go 多用 `let (v, err) = raw g()` 或 `let v = try goCall()`；Gofa 函数可用 `-> (A, B)` 与 `let (a, b) = f()` |
 | “没有值” | `(T, bool)`、指针、哨兵错误 | Go 指针/接口保持 Go nil 语义；Gofa 业务缺值用 `T?` + `if let` / `?.` / `??` / `match ... nil, Some(x)` |
 | 结构体 | `type T struct { ... }` + 方法接收者 | `struct T { field: T }` + 结构体内 `fn method() -> R`（`self`） |
-| 枚举/状态 | `const` + `switch` | `enum` + `match`，穷尽检查缺失分支（`E0401`）；常量可写顶层 `const MAX = ...` |
+| 枚举/状态 | `const` + `switch` | `enum` + `match`，穷尽检查缺失分支（`gofa.non-exhaustive-match`）；常量可写顶层 `const MAX = ...` |
 | 接口 | 隐式实现 | 显式方法集满足接口；多方法约束用 `struct` 方法实现 |
 | 泛型 | `func F[T any](v T) T` | `fn F<T>(v: T) -> T`；可作为 Go 泛型实参 |
 | 集合 | `[]T`、`map[K]V` | `List<T>`、`Map<K, V>`（浅共享，下标读取返回 `V?`） |
@@ -73,7 +73,7 @@ value none
 
 要点：
 
-- `try` 必须出现，错误不会静默丢弃；未处理得到 `E0201`。`try expr catch err { ... }` 的 catch 分支需产生与成功结果兼容的值，或 `return`/`throw` 退出。
+- `try` 必须出现，错误不会静默丢弃；未处理得到 `gofa.unhandled-error`。`try expr catch err { ... }` 的 catch 分支需产生与成功结果兼容的值，或 `return`/`throw` 退出。
 - 字符串支持 `.bytes()`/`.runes()`/`.byteLen()` 与开放切片 `s[i..]`/`s[..]`；rune 字面量写作 `'a'`；插值内可直接嵌套字符串字面量。
 - 清理调用可写 `defer discard f()` 显式丢弃结果与错误，或 `defer try f() catch err {}` 处理错误。
 - `wrap(err, "parse")` 使用 `%w` 语义，保留 Go 错误链。
@@ -119,7 +119,7 @@ next queued
 
 - 继续使用 `go.mod`：`import "example.org/mod/pkg"` 调用 Go 包，别名 `import "example.org/mod/pkg" as p`。
 - Go 的 `(T, error)` 通过 `throws` 映射为 `T`；需要保留有效数据与底层 `error` 时用 `raw call()` 解构。
-- Go 单 `error` 返回在 `let e = helper.Err()`、`throw helper.Err()` 中作为 `error` 值；`try helper.Close()`、`discard` 与直接语句继续按 `throws` 检查，未处理报 `E0201`。
+- Go 单 `error` 返回在 `let e = helper.Err()`、`throw helper.Err()` 中作为 `error` 值；`try helper.Close()`、`discard` 与直接语句继续按 `throws` 检查，未处理报 `gofa.unhandled-error`。
 - Go 的指针、接口、通道和函数返回值保留 Go nil 语义，不自动包装成 `T?`；可直接 `== nil` / 赋 `nil`，指针参数可写 `*T`。需要空指针保护时写显式检查，不要添加 `?? throw`。
 - 从 Go 调用推断出的类型（如 `context.Context`）会在生成代码使用它的成员时自动导入对应包；`gofa test` 的失败位置映射回 `_test.gofa` 源行。
 - Go 函数值、结构体回调字段、单方法接口（`http.Handler` 等）可直接调用或由函数/Lambda 适配；Gofa 结构体方法值（如 `app.handle`）也可直接作为 Go 回调；多方法 Go 接口需要显式结构体方法。

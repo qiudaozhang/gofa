@@ -30,7 +30,7 @@ pub fn submit(order: Order, today: int, inventory: Inventory, repo: Repository) 
 - 成功、库存不足、过期、限购是业务结果，由枚举载荷携带；调用方用 `match` 穷尽处理。
 - 数据库故障保留 Go `error`，沿现有 `throws`/`try` 传播，不在业务枚举中伪装成成功值；测试通过 `errors.Is(err, fake.ErrDatabase)` 确认底层错误仍可识别。
 - 库存预留按订单 ID 幂等：数据库保存失败后重试不会重复扣减库存（测试断言预留 3 件后库存从 10 变为 7，重试后仍为 7）。
-- 新增限购分支需要修改四处：枚举新增 `OverLimit`、服务层新增校验与结果构造、处理函数新增映射分支、测试新增路径。临时移除处理函数的 `OverLimit` 分支时，`gofa check` 在 `handler.gofa:11:12` 报 `E0401: non-exhaustive match: missing domain.SubmitOutcome.OverLimit`；这验证了缺失业务分支能被现有穷尽检查发现。
+- 新增限购分支需要修改四处：枚举新增 `OverLimit`、服务层新增校验与结果构造、处理函数新增映射分支、测试新增路径。临时移除处理函数的 `OverLimit` 分支时，`gofa check` 在 `handler.gofa:11:12` 报 `error: non-exhaustive match: missing domain.SubmitOutcome.OverLimit`（LSP 标识 `gofa.non-exhaustive-match`）；这验证了缺失业务分支能被现有穷尽检查发现。
 - 统计：处理函数 `match` 嵌套深度为 1；服务层用两个顺序校验和两次 `try` 传播；接口、服务与处理函数共 4 处显式 `throws` 标注。生成 Go 边界保持普通公开函数与 `(结果, error)` 返回，业务枚举不引入新的运行时包装。
 
 ## 方案 B · 带类型的错误评估

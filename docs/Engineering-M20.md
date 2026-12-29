@@ -4,9 +4,9 @@
 
 ## 20.1 诊断位置与修复建议
 
-- **完整 token 范围**　[`internal/compiler/diagnostics.go`](../internal/compiler/diagnostics.go) 新增 `Extent`：从诊断起始列扫描标识符、数字、带引号字符串或单个运算符，CLI 下划线覆盖整个 token，LSP 诊断范围使用 UTF-16 长度并覆盖完整 token（多字节字符和插值文本保持正确）。`Explain` 对 `E0201` 追加 `try`/`discard` 提示。
-- **LSP 快速修复**　[`internal/lsp/server.go`](../internal/lsp/server.go) 声明 `codeActionProvider` 并实现 `textDocument/codeAction`：对 `E0201` 返回 `quickfix`，在诊断起点插入 `try ` 或 `discard `，附带原诊断信息与精确 `WorkspaceEdit`；未知或不安全推导的修复不返回。VS Code 扩展注册 `CodeActionProvider` 并转换为 `WorkspaceEdit`；桥接测试验证应用快速修复。
-- **诊断文档**　新增[诊断与故障排查手册](Diagnostics.md)，列出 `E0100`/`E0102`/`E0103`/`E0104`/`E0201`/`E0301`/`E0401` 的典型原因、修复示例，以及运行时堆栈和生成 Go 的定位流程。
+- **完整 token 范围**　[`internal/compiler/diagnostics.go`](../internal/compiler/diagnostics.go) 新增 `Extent`：从诊断起始列扫描标识符、数字、带引号字符串或单个运算符，CLI 下划线覆盖整个 token，LSP 诊断范围使用 UTF-16 长度并覆盖完整 token（多字节字符和插值文本保持正确）。`Explain` 对 `gofa.unhandled-error` 追加 `try`/`discard` 提示。
+- **LSP 快速修复**　[`internal/lsp/server.go`](../internal/lsp/server.go) 声明 `codeActionProvider` 并实现 `textDocument/codeAction`：对 `gofa.unhandled-error` 返回 `quickfix`，在诊断起点插入 `try ` 或 `discard `，附带原诊断信息与精确 `WorkspaceEdit`；未知或不安全推导的修复不返回。VS Code 扩展注册 `CodeActionProvider` 并转换为 `WorkspaceEdit`；桥接测试验证应用快速修复。
+- **诊断文档**　新增[诊断与故障排查手册](Diagnostics.md)，列出常见诊断类型、LSP 符号标识、修复示例，以及运行时堆栈和生成 Go 的定位流程。
 - **增量符号索引**　[`internal/lsp/symbols.go`](../internal/lsp/symbols.go) 的 `scanCached` 以路径、模块根和内容 SHA-256 缓存词法扫描结果；未修改文件（含未保存 overlay）在后续请求中复用，只重新扫描被修改的文档或磁盘文件。`workspace/didChangeWatchedFiles` 清空缓存。测试 `TestIndexRescansOnlyChangedFile` 断言首次扫描 3 个文件、未改动请求 0 次重扫、修改 overlay 与磁盘文件各只重扫 1 个文件。
 
 ## 20.2 取消、恢复与五步协议测试
@@ -18,7 +18,7 @@
   2. 新版本得到 `missingValue` 诊断，取消不影响后续编辑处理；
   3. 修复后版本得到空诊断；悬浮仅存在于未保存 overlay 中的局部变量返回 `int`，证明 overlay 保留；
   4. 较早版本的 `didChange` 不再发布诊断，且版本 4 之后没有更旧版本诊断被发布。
-- **五步录制协议测试**　`TestFiveStepProjectProtocol` 在真实协议上串起：新建两包与外部 Go 模块项目 → 跨包重命名（应用 `WorkspaceEdit` 到两个未保存文档）→ 修改外部依赖并发送 watched-files 通知得到 `E0103` → 在 overlay 引入第二个类型错误并收到 `E0103` → 修复依赖与 overlay、保存后 `go run` 得到期望输出 `9`。
+- **五步录制协议测试**　`TestFiveStepProjectProtocol` 在真实协议上串起：新建两包与外部 Go 模块项目 → 跨包重命名（应用 `WorkspaceEdit` 到两个未保存文档）→ 修改外部依赖并发送 watched-files 通知得到 `gofa.semantic-error` → 在 overlay 引入第二个类型错误并收到 `gofa.semantic-error` → 修复依赖与 overlay、保存后 `go run` 得到期望输出 `9`。
 
 ## 20.3 运行时堆栈与生成 Go 定位
 
@@ -34,7 +34,7 @@
 - [入门教程](Tutorial.md)：安装、第一个程序、变量/函数/类型、错误处理、可选值、结构体/枚举/模式匹配、集合与标准库、项目测试、编辑器与后续阅读。
 - [语言参考](Language-Reference.md)：当前实现的导入、声明、类型、表达式、控制流、错误/可选值、泛型/接口、集合方法、Go 互操作、命令工具及未实现清单。
 - [Go 迁移对照](Go-Migration.md)：Go/Gofa 语法与语义映射表、错误处理与可选值对照、结构体/枚举/匹配示例、Go 互操作与迁移步骤。
-- [诊断与故障排查手册](Diagnostics.md)：诊断格式、错误码表、常见错误修复、LSP 快速修复、取消/恢复行为、运行时堆栈与 `emit --lines` 使用、数据安全说明。
+- [诊断与故障排查手册](Diagnostics.md)：诊断格式、符号标识表、常见错误修复、LSP 快速修复、取消/恢复行为、运行时堆栈与 `emit --lines` 使用、数据安全说明。
 - 标准库索引继续由[标准库预览](Standard-Library.md)承担，已从教程、语言参考和诊断文档交叉链接。
 
 `internal/compiler/docs_test.go` 的 `TestDocumentedRunnableExamples` 扫描 `docs/*.md` 中所有 ` ```gofa runnable ` 代码块，使用真实编译器与 Go 工具链编译运行，并与紧随的 ` ```text runnable-output ` 块逐字节比较；当前覆盖教程、语言参考和 Go 迁移对照共 10 个完整示例。文档维护约定已写入 [docs/README.md](README.md)。CI 的常规 `go test ./...`（含最低 Go 1.23 短测试、跨平台短测试与稳定版全量回归）都会执行该测试。
@@ -55,7 +55,7 @@ M20 已交付最低调试路径：运行时 panic 堆栈定位 `.gofa` 源码，
 真实项目试用在 Go 互操作、诊断定位和语言细节上暴露了 9 类问题。本轮修复并固定以下语义：
 
 - **Go 边界保留 Go nil 语义**：Go 返回的指针、接口、通道和函数值不再自动包装成 Gofa `T?`；`T?` 只表达 Gofa 自身显式可选值。Go 指针/接口可与 `nil` 比较或赋值，`?? throw` 不再用于 Go 指针返回值。理由：桥接包装会让真实项目大量 `?? throw` 与 Go nil 检查失效，且 `*sql.DB` 等跨包类型身份与 nil 行为应直接沿用 Go。迁移：删除 Go 指针/接口返回值上的 `?? throw`，需要空指针保护时写显式 `== nil` 检查。
-- **Go 单 `error` 返回按上下文区分**：`let e = helper.Err()`、`throw fmt.Errorf(...)` 等值/`throw` 上下文把单 `error` 结果作为 `error` 值；`try helper.Close()`、`discard` 及直接语句继续按 `throws` 规则检查，未处理仍报 `E0201`。理由：单 `error` API 经常用于构造错误对象，同时保留语句调用的显式失败检查。
+- **Go 单 `error` 返回按上下文区分**：`let e = helper.Err()`、`throw fmt.Errorf(...)` 等值/`throw` 上下文把单 `error` 结果作为 `error` 值；`try helper.Close()`、`discard` 及直接语句继续按 `throws` 规则检查，未处理仍报 `gofa.unhandled-error`。理由：单 `error` API 经常用于构造错误对象，同时保留语句调用的显式失败检查。
 - **类型与语法**：支持 `*T` 指针类型；Go 外部类型递归登记并跨包共享身份（修复 `*sql.DB` 参数类型不匹配）。
 - **自动导入**：调用返回的 Go 类型只在实际生成文本引用其限定名时自动导入（避免为中间表达式导入未使用的 `net/url`）。
 - **诊断与测试定位**：生成 Go 的未使用导入错误映射回 `.gofa` 导入位置；`gofa test` wrapper 的 `//line` 映射让测试 `throw`/panic 直接显示 `_test.gofa` 行号。

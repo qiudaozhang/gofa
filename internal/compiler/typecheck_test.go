@@ -49,8 +49,8 @@ fn main() {
 		if !strings.Contains(p.Message, want[i]) {
 			t.Errorf("problem %d = %q, want %q", i, p.Message, want[i])
 		}
-		if p.Code != "E0103" {
-			t.Errorf("problem %d code = %q, want E0103", i, p.Code)
+		if p.Code != "gofa.semantic-error" {
+			t.Errorf("problem %d code = %q, want gofa.semantic-error", i, p.Code)
 		}
 		if p.File == "" || p.Line == 0 {
 			t.Errorf("problem %d has no source position: %+v", i, p)
@@ -123,8 +123,8 @@ func TestTypeCheckDiagnostics(t *testing.T) {
 			for _, p := range Diagnostics(err) {
 				if strings.Contains(p.Message, tc.want) {
 					found = true
-					if p.Code != "E0103" {
-						t.Fatalf("diagnostic %q code = %q, want E0103", p.Message, p.Code)
+					if p.Code != "gofa.semantic-error" {
+						t.Fatalf("diagnostic %q code = %q, want gofa.semantic-error", p.Message, p.Code)
 					}
 					if p.Line == 0 || p.Column == 0 {
 						t.Fatalf("diagnostic %q has no position: %+v", p.Message, p)

@@ -10,7 +10,7 @@
 - **导入**：`import "Go 包"`（含 `as`、`_`）、`import gofa "相对包或模块路径"`（含 `as`、`_`）、`import std "包名"`（含 `as`）。
 - **声明**：`fn`（`-> R`、`throws`、`=> expr`、泛型 `<T: Constraint>`）、`pub`、`const`（可 `pub`）、`struct`（字段与方法，`pub` 字段/方法，`mut fn`）、`enum`（带载荷变体）、`interface`、`test "名称" { ... }` 与 `assert`。
 - **类型**：`int`、`i64`、`bool`、`string`、`byte`、`rune`，定宽整数/浮点及短别名（`int8`…`uint64`、`i8`/`u8`/`i16`/`u16`/`i32`/`u32`/`i64`/`u64`、`float32`/`float64`、`f32`/`f64`）；`List<T>`、`Map<K, V>`、`T?`、`*T`、函数类型 `fn(...) -> R`、通道 `Send<T>`/`Recv<T>`/`channel<T>()`、泛型实例。
-- **字面量与表达式**：整数/浮点/rune `'a'`/字符串与插值 `"${expr}"`/原始字符串反引号、列表与 Map 字面量、记录字面量、Lambda（`x => expr`、`(a, b) => expr`、`() => expr`，仅表达式体）、范围 `a..<b`/`a..=b`、开放切片 `xs[i..<j]`/`xs[i..]`/`xs[..<j]`/`xs[..]`、可选访问 `?.`/`??`、`if/else` 表达式、`match`（枚举/字面量/`|`/守卫/`_`/`nil`/`Some`，穷尽检查 `E0401`）。
+- **字面量与表达式**：整数/浮点/rune `'a'`/字符串与插值 `"${expr}"`/原始字符串反引号、列表与 Map 字面量、记录字面量、Lambda（`x => expr`、`(a, b) => expr`、`() => expr`，仅表达式体）、范围 `a..<b`/`a..=b`、开放切片 `xs[i..<j]`/`xs[i..]`/`xs[..<j]`/`xs[..]`、可选访问 `?.`/`??`、`if/else` 表达式、`match`（枚举/字面量/`|`/守卫/`_`/`nil`/`Some`，穷尽检查 `gofa.non-exhaustive-match`）。
 - **语句与控制流**：`let`/`var`、元组解构与 `_`、结构体按字段名解构、`if`/`if let`、`for` 区间/集合/`.enumerated()`/通道、`loop`、`return`、`defer`/`defer discard`、`go`、`select` 与 `default`；`break`/`continue` 仅在 `loop` 内可用。
 - **错误与可选值**：`throws`、`try`、`try ... catch err`、`throw`、`wrap`、`raw`、`error(...)`、`discard`、`T?`/`nil`/`if let`/`?.`/`??`；Go 单 `error` 上下文规则与 Go nil 语义（见[语言参考](Language-Reference.md)）。
 - **字符串与集合内建方法**：`string.len`/`byteLen`/`bytes`/`runes`；`List.len`/`push`/`get`/`filter`/`map`/`sortedBy`/`take`/`clone`；`Map` 下标、`let (value, ok) = map.getEntry(key)`（仅两变量解构，`value` 为普通 `V`）、`len`、`remove`、`clone`；Map 字面量为 `{ key: value }` 并由类型上下文推断类型。
@@ -38,7 +38,7 @@
 
 ## 3. CLI 与生成 Go 边界
 
-- **命令**：`check [--tests]`、`fmt [--check]`、`emit [--lines]`、`run`、`build [-o out] [-no-cache]`、`test [-race]`、`lsp`、`cache clean`、`init [--module path]`、`tidy [--dry-run]`、`vendor [--dry-run]`、`version [--json]`；`./...` 递归用于 `check`/`fmt`/`test`。错误统一写标准错误并以非零退出；`run`/`test` 透传被运行程序的失败退出码。
+- **命令**：`check [--tests]`、`fmt [--check]`、`emit [--lines]`、`run`、`build [-o out] [-no-cache]`、`test [-race]`、`lsp`、`cache clean`、`init [--module path]`、`tidy [--dry-run]`、`vendor [--dry-run]`、`version [--json]`；`./...` 递归用于 `check`/`fmt`/`test`。错误统一写标准错误并以非零退出；`run`/`test` 透传被运行程序的失败退出码。诊断 CLI 格式为 `文件:行:列: error: 信息`（不显示数字编号）；LSP 诊断附带符号 `code`（如 `gofa.unhandled-error`）。
 - **模块布局**：`go.mod` 最低 `go 1.23`；SQLite Issueboard 示例要求 Go 1.26+；内嵌标准库生成到 `__gofa_std/<name>`，跨模块 Gofa 源码生成到 `__gofa_deps/<导入路径>`，vendor 源码清单为 `vendor/gofa-modules.json`，用户不得直接导入保留目录。
 - **生成 Go**：干净输出不包含本地路径与 `//line`；`emit --lines`/运行时映射使用 `.gofa` 源码位置。公开 Gofa 函数/结构体/枚举/方法生成可调用的 Go 导出 API；可选值跨 Gofa 包边界使用 `GofaUnwrap`/`GofaMakeOption`/`__gofaOption[T]`。内部 IR、临时变量名、生成文件具体排版与私有辅助函数不作为稳定契约，允许在 Beta 修复中调整。
 - **工具链事实来源**：当前统一开发占位版本 `0.0.0-dev`，组件版本来自 `internal/version`；不承诺按包标准库版本或独立升级。

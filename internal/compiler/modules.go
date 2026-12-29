@@ -87,10 +87,10 @@ func (r *resolver) loadExports(paths []string) error {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
-		return fmt.Errorf("E0301: go list: %w", ctx.Err())
+		return fmt.Errorf("gofa.import-unresolved: go list: %w", ctx.Err())
 	}
 	if err != nil {
-		return fmt.Errorf("E0301: go list: %s (%w)", strings.TrimSpace(stderr.String()), err)
+		return fmt.Errorf("gofa.import-unresolved: go list: %s (%w)", strings.TrimSpace(stderr.String()), err)
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		key, file, ok := strings.Cut(line, "\t")

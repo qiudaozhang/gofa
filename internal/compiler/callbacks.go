@@ -76,7 +76,7 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 		return Type{}, false
 	}
 	reject := func(format string, args ...any) (Type, bool) {
-		tc.diags.reportCode(e.pos, "E0103", format, args...)
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", format, args...)
 		return Type{}, true
 	}
 	if !iface.IsMethodSet() {

@@ -47,7 +47,7 @@
 - 字符串插值 `"文本 ${expr}"` 内可直接写嵌套字符串字面量、原始字符串、花括号与注释；反引号 `\`...\`` 为原始字符串。
 - 字符串方法：`len()` / `byteLen()` 返回字节长度，`bytes() -> List<byte>`、`runes() -> List<rune>` 返回拷贝。
 - `if cond { ... } else { ... }` 可作有值表达式，两个分支须产生兼容类型；有值 `if` 表达式可连续写 `else if`，语句级 `if` 需嵌套 `else { if ... }`（不支持语句级 `else if` 简写）。
-- `match subject { pattern => expr, ... }`：支持枚举变体、字面量、`|` 备选、守卫 `if`、`_` 通配、`nil`/`Some(x)`、`Some(x) if cond`；要求穷尽（否则 `E0401`）。`match` 只能作表达式（赋值、`return`、函数表达式体等），不能作独立语句；分支结果不能直接写 `throw`，错误分支用语句级 `if`/`throw` 或辅助函数。
+- `match subject { pattern => expr, ... }`：支持枚举变体、字面量、`|` 备选、守卫 `if`、`_` 通配、`nil`/`Some(x)`、`Some(x) if cond`；要求穷尽（否则 `gofa.non-exhaustive-match`）。`match` 只能作表达式（赋值、`return`、函数表达式体等），不能作独立语句；分支结果不能直接写 `throw`，错误分支用语句级 `if`/`throw` 或辅助函数。
 - Lambda：`x => x * 2`、`(a, b) => a + b`、`() => expr`（表达式体，参数类型由上下文提供；不支持带块 Lambda）。
 - 列表/Map 字面量：`[1, 2, 3]`、`{ 1: "a" }`；Map 字面量不写 `Map<K, V>` 前缀，由类型标注或上下文确定键值类型；空字面量需要类型上下文。
 
@@ -142,7 +142,7 @@ fn main() {
 - 直接调用 Go 包函数、方法、字段、常量、变量和泛型；`as` 别名避免冲突。
 - `mut` 参数对应 Go 指针/引用修改；Go 返回的指针和回调签名确定的引用参数保留底层引用，指针参数可写 `*T`。
 - Go 返回的指针、接口、通道和函数值保留 Go nil 语义，不自动包装为 `T?`；需要缺值语义时用显式 `T?`，空引用检查用 `== nil`。
-- 三值解构、多返回值与 error 可交给 `raw`；`?? throw error(...)` 用于把 Gofa 可选值转换为显式错误。Go 单 `error` 返回在 `let`/`throw` 上下文作为 `error` 值，在 `try`/`discard`/直接语句上下文按 `throws` 检查（`E0201`）。
+- 三值解构、多返回值与 error 可交给 `raw`；`?? throw error(...)` 用于把 Gofa 可选值转换为显式错误。Go 单 `error` 返回在 `let`/`throw` 上下文作为 `error` 值，在 `try`/`discard`/直接语句上下文按 `throws` 检查（`gofa.unhandled-error`）。
 - 推断得到的 Go 类型若在生成代码中使用，会自动导入对应 Go 包；Gofa 结构体方法值可传给 Go 回调。
 - 公开的 Gofa 结构体、枚举、方法和函数生成对应 Go 导出 API；跨包可选值通过 `GofaUnwrap`/`GofaMakeOption` 在边界转换。
 - 多方法 Go 接口需要显式结构体方法；单方法接口可由函数/Lambda 适配；复杂 Go 泛型约束由 `go/types` 最终校验。

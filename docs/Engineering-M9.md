@@ -56,7 +56,7 @@ func (a __gofaAdapter1) ServeHTTP(__gofaArg0 http.ResponseWriter, __gofaArg1 *ht
 
 ## 诊断
 
-以下情况会返回带源码位置的 `E0103` 诊断，而不会静默生成无效 Go 代码：
+以下情况会返回带源码位置的 `gofa.semantic-error` 诊断，而不会静默生成无效 Go 代码：
 
 - 目标 Go 接口有多个方法或包含类型约束；
 - 接口方法未导出或为可变参数；
