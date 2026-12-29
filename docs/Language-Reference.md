@@ -43,7 +43,7 @@
 - 算术/比较/逻辑：`+ - * / % == != < <= > >= && || !`；`&&`/`||` 短路；字符串 `+` 与 `${expr}` 插值。
 - 基本类型：布尔运算强制求值顺序；函数实参、二元运算、记录字面量、集合字面量按源码从左到右求值一次。
 - 区间：`a..<b`（不含上界）与 `a..=b`（含上界）；切片支持 `xs[i..<j]`、`xs[i..]`、`xs[..<j]`、`xs[..]`（适用于 `string` 与 `List<T>`）。
-- 可选访问：`value?.field`、`index ?? fallback`（右侧惰性求值；`??` 优先级最低且右结合，比较时写 `(value ?? 0) == 1`）、`match opt { nil => ... Some(x) => ... }`、`if let x = opt { ... }`。
+- 可选访问：`value?.field`（只支持字段，不支持 `value?.method()`）、`index ?? fallback`（右侧惰性求值；`??` 优先级最低且右结合，比较时写 `(value ?? 0) == 1`）、`match opt { nil => ... Some(x) => ... }`、`if let x = opt { ... }`。
 - 字符串插值 `"文本 ${expr}"` 内可直接写嵌套字符串字面量、原始字符串、花括号与注释；反引号 `\`...\`` 为原始字符串。
 - 字符串方法：`len()` / `byteLen()` 返回字节长度，`bytes() -> List<byte>`、`runes() -> List<rune>` 返回拷贝。
 - `if cond { ... } else { ... }` 可作有值表达式，两个分支须产生兼容类型；有值 `if` 表达式可连续写 `else if`，语句级 `if` 需嵌套 `else { if ... }`（不支持语句级 `else if` 简写）。
@@ -133,7 +133,7 @@ fn main() {
 
 - `List<T>`：`len()`、`push(x)`、`get(i) -> T?`、`filter(fn)`、`map(fn)`、`sortedBy(fn)`、`take(n)`、`clone()`；下标越界 panic，`get` 返回可选值；列表/Map 没有 `==` 结构比较，需逐项比较。
 - `string` 上也可调用 `bytes()`/`runes()`/`byteLen()`，与 `std/text` 的文本函数配合。
-- `Map<K, V>`：下标读取返回 `V?`；`let (value, ok) = map.getEntry(key)` 区分缺失与有效空值（`getEntry` 仅支持两变量解构，不能作一等值或单独赋值）；`len()`、`remove(key)`、`clone()`；键必须可比较。
+- `Map<K, V>`：下标读取返回 `V?`；`let (value, ok) = map.getEntry(key)` 区分缺失与有效空值，`value` 的类型是普通 `V`（不是 `V?`；缺失时为零值且 `ok == false`）；`getEntry` 仅支持两变量解构，不能作一等值或单独赋值；`len()`、`remove(key)`、`clone()`；键必须可比较。
 - `for` 迭代 Map 的顺序不保证；需要稳定顺序请先排序；集合回调对空集合不调用。
 - 详细标准库 API（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`、`time`、`env`、`os`、`json`、`context`）见[标准库索引](Standard-Library.md)。
 

@@ -137,3 +137,23 @@ func TestGetEntryRequiresDestructuringDiagnostic(t *testing.T) {
 		t.Fatalf("expected destructuring diagnostic, got %v", err)
 	}
 }
+
+func TestMissingLocalGofaImportReportsE0301(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "go.mod"), "module example.org/badimport\n\ngo 1.23\n")
+	put(t, filepath.Join(root, "main.gofa"), "import gofa \"missing\"\nfn main() {}\n")
+	p, err := NewProject(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.Load(p.Target)
+	if err == nil {
+		t.Fatal("expected missing import error")
+	}
+	text := Explain(err)
+	for _, want := range []string{"E0301", "main.gofa", "missing"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in diagnostic:\n%s", want, text)
+		}
+	}
+}

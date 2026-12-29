@@ -13,9 +13,9 @@
 - **字面量与表达式**：整数/浮点/rune `'a'`/字符串与插值 `"${expr}"`/原始字符串反引号、列表与 Map 字面量、记录字面量、Lambda（`x => expr`、`(a, b) => expr`、`() => expr`，仅表达式体）、范围 `a..<b`/`a..=b`、开放切片 `xs[i..<j]`/`xs[i..]`/`xs[..<j]`/`xs[..]`、可选访问 `?.`/`??`、`if/else` 表达式、`match`（枚举/字面量/`|`/守卫/`_`/`nil`/`Some`，穷尽检查 `E0401`）。
 - **语句与控制流**：`let`/`var`、元组解构与 `_`、结构体按字段名解构、`if`/`if let`、`for` 区间/集合/`.enumerated()`/通道、`loop`、`return`、`defer`/`defer discard`、`go`、`select` 与 `default`；`break`/`continue` 仅在 `loop` 内可用。
 - **错误与可选值**：`throws`、`try`、`try ... catch err`、`throw`、`wrap`、`raw`、`error(...)`、`discard`、`T?`/`nil`/`if let`/`?.`/`??`；Go 单 `error` 上下文规则与 Go nil 语义（见[语言参考](Language-Reference.md)）。
-- **字符串与集合内建方法**：`string.len`/`byteLen`/`bytes`/`runes`；`List.len`/`push`/`get`/`filter`/`map`/`sortedBy`/`take`/`clone`；`Map` 下标、`let (value, ok) = map.getEntry(key)`（仅两变量解构）、`len`、`remove`、`clone`；Map 字面量为 `{ key: value }` 并由类型上下文推断类型。
+- **字符串与集合内建方法**：`string.len`/`byteLen`/`bytes`/`runes`；`List.len`/`push`/`get`/`filter`/`map`/`sortedBy`/`take`/`clone`；`Map` 下标、`let (value, ok) = map.getEntry(key)`（仅两变量解构，`value` 为普通 `V`）、`len`、`remove`、`clone`；Map 字面量为 `{ key: value }` 并由类型上下文推断类型。
 - **Go 互操作**：Go 函数/方法/字段/常量/变量/泛型调用，`as` 别名，`*T` 指针，单方法接口函数/Lambda 适配，显式结构体方法实现多方法 Go 接口，Go 函数值与回调，`mut` 引用修改，公开 Gofa API 生成 Go 导出形式与可选值边界 `GofaUnwrap`/`GofaMakeOption`。
-- **明确不在候选内**：语句级 `else if`（有值 `if` 表达式支持）、`while`、默认参数、命名实参、带块/可失败 Lambda、嵌套模式、`any` 到具体类型动态转换、完整 DAP 调试器、结构体 JSON 反射/标签、标准库独立版本、列表/Map 结构相等比较、`match` 独立语句与分支内直接 `throw`。
+- **明确不在候选内**：语句级 `else if`（有值 `if` 表达式支持）、`while`、默认参数、命名实参、带块/可失败 Lambda、嵌套模式、`any` 到具体类型动态转换、完整 DAP 调试器、结构体 JSON 反射/标签、标准库独立版本、列表/Map 结构相等比较、`match` 独立语句与分支内直接 `throw`、`?.` 方法调用（仅字段访问）。
 
 ## 2. 候选标准库清单
 
@@ -46,7 +46,7 @@
 ## 4. 已知限制
 
 - 调试采用 M20 方案 A：无 DAP、断点、单步或变量查看；用运行时堆栈与 `gofa emit --lines`/生成 Go 调试。
-- 增量分析为包粒度，无函数级增量；`gofa test` 不缓存测试结果。
+- 增量分析为包粒度，无函数级增量；`gofa test` 不缓存测试结果。M21 固定项目实测见 [M21 工程记录](Engineering-M21.md) 21.2：单文件改动约 196ms、运行时分配约为等价手写 Go 的 1.6–2.8 倍（预览期接受基线，关键路径以 `gofa emit` 与基准为准）。
 - 不支持语句级 `else if`（有值 `if` 表达式支持）、`while`、默认参数、命名实参、带块或可失败 Lambda、嵌套模式、`any` 到具体类型的动态转换；`break`/`continue` 仅在 `loop` 可用；`match` 仅作表达式且分支不能直接 `throw`。
 - `std/json` 为递归 `Value` 树，无结构体反射/标签与流式增量编码；`std/time` 无时区数据库/本地化格式；`std/context` 不暴露 `Value` 或自定义 Deadline 构造，阻塞系统调用只能协作式取消。
 - `std/io`/`std/fs` 的单文件覆盖写不是原子替换；`examples/inventory` 等需要原子替换的调用方自行使用同目录临时文件 + 重命名。批量工具不依赖结构体 JSON 反射。

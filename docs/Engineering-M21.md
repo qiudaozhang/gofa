@@ -72,6 +72,7 @@
 - 运行时分配 M11 与候选完全一致，说明当前性能差异来自生成 Go 中的集合回调/临时变量，而非后续语义检查；候选 ns/op 为手写 Go 的 1.57 倍、B/op 与 allocs/op 约 2.8/1.58 倍，属于明确可观测但可接受的预览期开销，关键路径应先看 `gofa emit`。
 - 诊断延迟候选 P95 略优、p50 略高，峰值内存更低，满足当前交互编辑使用。
 - 依据实测，**暂不投入函数级增量编译、`gofa test` 结果缓存或集合 lowering 重写**：单文件改动已低于 250ms，真正的大头是首次 Go 工具链冷构建（约 2.2s），增量函数级/测试缓存收益不足以覆盖复杂度；若后续真实大项目单文件改动或分配数据显著恶化，再按相同脚本复测并重开评估。
+- **2026-12-29 决定**：项目负责人确认接受上述实测结果作为 Beta 预览性能基线（单文件改动约 196ms、运行时分配约为等价手写 Go 的 1.6–2.8 倍在预览期可接受），当前不投入函数级增量、测试结果缓存或集合 lowering 重写；该基线作为 Beta 已知限制记录，复审条件为真实项目性能反馈或数据显著恶化。
 
 复现命令（需先构建 M11 与候选二进制）：
 
@@ -108,6 +109,18 @@ python3 benchmarks/workloads.py --m11 /tmp/gofa-m11-bin --candidate bin/gofa --s
 
 试用者认为 `Standard-Library.md` 的签名/失败语义/清理指引、`Diagnostics.md` 的错误码与 `E0201` 快速修复、以及 `Go-Migration.md` 的枚举/可选/错误对照最有帮助。上述文档修正与诊断补充已纳入本阶段提交后，常规文档可运行示例测试继续保持通过。
 
+### 第二轮独立试用（冻结后复验）
+
+2026-12-29 在文档修正后，由另一名未参与实现且全新上下文的独立试用者再次只读用户文档从零完成试用（工作区 `/tmp/gofa-beta-trial-2`，未修改仓库）：
+
+- **完成情况**：`gofa init`、根目录与嵌套目录两包 `import gofa`、结构体/枚举 + `match`/`throws`/`try ... catch` 产出成功类型/`wrap`/可选值/列表与 Map（包括 `{ key: value }` 字面量与 `let (value, ok) = getEntry(key)`）/`loop` 与 `break`/`continue`/嵌套字符串插值/开放切片/元组返回解构、`std/text`/`fs`/`json`/`time`/`context`/`errors`、Go `strings`/`strconv` 互操作、`gofa emit`（根包/子包/`--lines`）、`check --tests`、`fmt --check`、`test -race`、`build` 与覆盖保护全部按文档通过；未出现阻塞。
+- **新增低优先级问题与处理**：
+  1. 缺失本地 `import gofa` 目录时返回裸 `E0100: open ...` 而不是文档中的 `E0301`：已在加载阶段返回带导入位置的 `E0301` 诊断（`internal/compiler/project.go`），新增 `TestMissingLocalGofaImportReportsE0301` 回归测试。
+  2. `getEntry` 解构第一项类型是普通 `V` 而非 `V?`（缺失时为零值且 `ok == false`）未写明：语言参考、标准库索引与 Beta 清单已补充。
+  3. `?.` 仅支持字段访问、不支持 `value?.method()`：已在语言参考与 Beta 清单明确限制。
+  4. `for` 内 `break`/`continue` 被拒与第一轮后的文档一致，确认文档准确、限制可接受。
+- 第二份报告确认第一轮文档修正生效：Map 字面量、`getEntry` 解构、`catch` 成功类型、`??` 括号优先级、`match` 表达式位置、`emit` 包粒度和两包导入路径均按修正后的文档工作。
+
 ## 21.5 Windows 运行时堆栈测试修正
 
 Windows CI 的跨平台短测试发现：Windows 上 Go 堆栈会把 `//line` 记录的绝对路径规范化为正斜杠，而测试用 `filepath.Join` 生成反斜杠路径做 `strings.Contains`，导致 `TestRuntimePanicMapsToGofaSource` 与 `TestRuntimeStackLocatesGofaSourceAndEmitLines` 误报。新增测试辅助 `containsSourceLocation`（双方统一 `filepath.ToSlash`，Windows 下忽略大小写）替换精确路径比较；编译器生成的 `//line` 与 `emit --lines` 输出不变。相关测试：[`internal/compiler/platform_test.go`](../internal/compiler/platform_test.go)、[`internal/compiler/m20_test.go`](../internal/compiler/m20_test.go)、[`cmd/gofa/m20_test.go`](../cmd/gofa/m20_test.go)。
@@ -142,3 +155,17 @@ Windows CI 的跨平台短测试发现：Windows 上 Go 堆栈会把 `//line` �
 | `node editors/vscode/bridge.test.js "$PWD/bin/gofa"` | 通过 |
 | `GOOS=windows GOARCH=amd64 go build ./...`、`GOOS=linux GOARCH=arm64 go build ./...` | 通过 |
 | `benchmarks/workloads.py --samples 7` | 通过，数据见 21.2 |
+| GitHub Actions（提交 `d1702a1`） | 全部任务通过，包括最低 Go 1.23、Linux/macOS/Windows 跨平台短测试、SQLite 示例与稳定版全量回归 |
+
+
+## 21.7 Beta 宣布前检查清单
+
+| 条件 | 状态 |
+|---|---|
+| 三类固定工作负载与竞态测试通过 | 已完成（21.1） |
+| 固定项目 M11/候选/手写 Go 性能对照与数据结论 | 已完成（21.2） |
+| 候选语法、标准库、CLI、生成 Go 边界与已知限制冻结 | 已完成（[Beta-Candidate.md](Beta-Candidate.md)） |
+| 独立文档试用至少一次且无阻塞 | 已完成两轮；问题均已关闭或明确限制（21.4） |
+| 性能预算接受 | 已确认 Beta 预览性能基线；不投入函数级增量/测试结果缓存/集合重写（21.2） |
+| CI 最低 Go、Linux/macOS/Windows 跨平台、SQLite 示例与全量回归 | 提交 `d1702a1` 全部通过（21.6）；本轮文档与 `E0301` 诊断补充需在后续提交 CI 再确认 |
+| 公开分发决定 | **待项目负责人明确**：许可证、公开渠道/扩展发布者与版本呈现；当前仅本地校验安装包，不预设发布号 |
