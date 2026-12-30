@@ -81,14 +81,18 @@ func TestCleanOnlyBinaryCache(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("GOFA_CACHE_DIR", root)
 	entry := cachedBinaryPath(strings.Repeat("a", 64))
+	testEntry := cachedTestPath(strings.Repeat("b", 64))
 	other := filepath.Join(root, "aa", "keep.bin")
 	writeTestFile(t, entry, "cached")
+	writeTestFile(t, testEntry, "cached test output")
 	writeTestFile(t, other, "unrelated")
 	if err := execute([]string{"cache", "clean"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(entry); !os.IsNotExist(err) {
-		t.Fatalf("entry remains: %v", err)
+	for _, cached := range []string{entry, testEntry} {
+		if _, err := os.Stat(cached); !os.IsNotExist(err) {
+			t.Fatalf("entry remains: %s: %v", cached, err)
+		}
 	}
 	if data, err := os.ReadFile(other); err != nil || string(data) != "unrelated" {
 		t.Fatalf("removed unrelated file: %v", err)

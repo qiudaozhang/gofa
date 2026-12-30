@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -65,6 +66,119 @@ func writeTestFile(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTestResultCache(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GOFA_CACHE_DIR", filepath.Join(root, "cache"))
+	writeTestFile(t, filepath.Join(root, "go.mod"), "module example.org/testcache\n\ngo 1.23\n")
+	writeTestFile(t, filepath.Join(root, "main.gofa"), `fn main() {}
+fn value() -> int => 1
+`)
+	fixture := filepath.Join(root, "fixture.txt")
+	writeTestFile(t, fixture, "one")
+	counter := filepath.Join(t.TempDir(), "counter.txt")
+	writeTestFile(t, filepath.Join(root, "main_test.gofa"), `import std "fs"
+import std "text"
+test "counter" {
+    let current = fs.readText(`+strconv.Quote(counter)+`) catch err { "0" }
+    let n = text.parseInt(current) catch err { 0 }
+    fs.writeText(`+strconv.Quote(counter)+`, text.formatInt(n + 1))
+}
+test "fixture" {
+    assert text.trimSpace(fs.readText("fixture.txt")) == "one"
+}
+`)
+	readCounter := func() string {
+		t.Helper()
+		data, err := os.ReadFile(counter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	hits, misses := testCacheHits.Load(), testCacheMisses.Load()
+	if err := execute([]string{"test", root}); err != nil {
+		t.Fatal(err)
+	}
+	if testCacheMisses.Load() != misses+1 || testCacheHits.Load() != hits {
+		t.Fatalf("first run counters: hits %d->%d misses %d->%d", hits, testCacheHits.Load(), misses, testCacheMisses.Load())
+	}
+	if got := readCounter(); got != "1" {
+		t.Fatalf("first run counter = %q", got)
+	}
+	if err := execute([]string{"test", root}); err != nil {
+		t.Fatal(err)
+	}
+	if testCacheHits.Load() != hits+1 || testCacheMisses.Load() != misses+1 {
+		t.Fatalf("cached run counters: hits %d->%d misses %d->%d", hits, testCacheHits.Load(), misses, testCacheMisses.Load())
+	}
+	if got := readCounter(); got != "1" {
+		t.Fatalf("cached run executed test: counter = %q", got)
+	}
+	// A fixture change invalidates the cache even though generated Go sources
+	// did not change. The failing fixture assertion is not cached.
+	writeTestFile(t, fixture, "two")
+	if err := execute([]string{"test", root}); err == nil {
+		t.Fatal("fixture change reused stale result")
+	}
+	if testCacheMisses.Load() != misses+2 || testCacheHits.Load() != hits+1 {
+		t.Fatalf("fixture miss counters: hits %d->%d misses %d->%d", hits, testCacheHits.Load(), misses, testCacheMisses.Load())
+	}
+	if got := readCounter(); got != "2" {
+		t.Fatalf("fixture miss did not rerun test: counter = %q", got)
+	}
+	// Restoring the fixture reuses the original successful entry.
+	writeTestFile(t, fixture, "one")
+	if err := execute([]string{"test", root}); err != nil {
+		t.Fatal(err)
+	}
+	if testCacheHits.Load() != hits+2 || testCacheMisses.Load() != misses+2 {
+		t.Fatalf("restored run counters: hits %d->%d misses %d->%d", hits, testCacheHits.Load(), misses, testCacheMisses.Load())
+	}
+	if got := readCounter(); got != "2" {
+		t.Fatalf("restored fixture executed test: counter = %q", got)
+	}
+	// --no-cache bypasses both reading and storing.
+	if err := execute([]string{"test", "--no-cache", root}); err != nil {
+		t.Fatal(err)
+	}
+	if testCacheHits.Load() != hits+2 || testCacheMisses.Load() != misses+2 {
+		t.Fatalf("no-cache changed counters: hits %d->%d misses %d->%d", hits, testCacheHits.Load(), misses, testCacheMisses.Load())
+	}
+	if got := readCounter(); got != "3" {
+		t.Fatalf("no-cache did not run test: counter = %q", got)
+	}
+}
+
+func TestTestResultCacheCLIReplaysOutput(t *testing.T) {
+	root := t.TempDir()
+	bin := buildCLI(t)
+	cacheDir := filepath.Join(root, "cache")
+	writeTestFile(t, filepath.Join(root, "go.mod"), "module example.org/testcachecli\n\ngo 1.23\n")
+	writeTestFile(t, filepath.Join(root, "main.gofa"), "fn main() {}\n")
+	writeTestFile(t, filepath.Join(root, "main_test.gofa"), `test "passes" {
+    assert 1 + 1 == 2
+}
+`)
+	env := []string{"GOFA_CACHE_DIR=" + cacheDir}
+	first, err := runCLI(t, bin, root, env, "test", ".")
+	if err != nil || !strings.Contains(first, "PASS") || !strings.Contains(first, "ok") {
+		t.Fatalf("first test run: %v: %s", err, first)
+	}
+	second, err := runCLI(t, bin, root, env, "test", ".")
+	if err != nil || second != first {
+		t.Fatalf("cached test run: %v: %q want %q", err, second, first)
+	}
+	// Changing test source must miss the cache and update output.
+	writeTestFile(t, filepath.Join(root, "main_test.gofa"), `test "updated" {
+    assert 2 + 2 == 4
+}
+`)
+	third, err := runCLI(t, bin, root, env, "test", ".")
+	if err != nil || !strings.Contains(third, "updated") || third == second {
+		t.Fatalf("updated test run: %v: %s", err, third)
 	}
 }
 

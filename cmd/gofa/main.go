@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"debug/buildinfo"
 	"errors"
 	"flag"
@@ -56,8 +57,8 @@ func execute(args []string) error {
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	var cover, race, check, tests, noCache, lines, replace bool
 	var output string
-	if action == "build" || action == "run" {
-		flags.BoolVar(&noCache, "no-cache", false, "bypass the Gofa binary cache")
+	if action == "build" || action == "run" || action == "test" {
+		flags.BoolVar(&noCache, "no-cache", false, "bypass the Gofa build or test result cache")
 	}
 	switch action {
 	case "build":
@@ -252,7 +253,25 @@ func execute(args []string) error {
 			if recursive {
 				target += "/..."
 			}
-			return runGo(tmp, append(a, target)...)
+			cachePath := ""
+			if !noCache {
+				if key, keyErr := testResultCacheKey(tmp, target, filepath.Join(p.Root, p.Target), cover, race); keyErr == nil {
+					cachePath = cachedTestPath(key)
+					if cachePath != "" {
+						if data, readErr := os.ReadFile(cachePath); readErr == nil {
+							testCacheHits.Add(1)
+							_, _ = os.Stdout.Write(data)
+							return nil
+						}
+					}
+					testCacheMisses.Add(1)
+				}
+			}
+			output, err := runGoCaptured(tmp, append(a, target)...)
+			if err == nil && cachePath != "" {
+				_ = storeTestCache(cachePath, output)
+			}
+			return err
 		}
 		if (action == "run" || action == "build") && !p.Executable() {
 			return errors.New("expected executable package with fn main()")
@@ -386,4 +405,13 @@ func runGo(dir string, args ...string) error {
 	cmd := goCommand(dir, args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+func runGoCaptured(dir string, args ...string) ([]byte, error) {
+	var output bytes.Buffer
+	cmd := goCommand(dir, args...)
+	w := io.MultiWriter(os.Stdout, &output)
+	cmd.Stdout, cmd.Stderr = w, w
+	err := cmd.Run()
+	return output.Bytes(), err
 }

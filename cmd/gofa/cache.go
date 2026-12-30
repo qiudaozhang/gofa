@@ -15,11 +15,17 @@ import (
 	"sync/atomic"
 )
 
-const buildCacheVersion = "gofa-build-cache-v2"
+const (
+	buildCacheVersion = "gofa-build-cache-v2"
+	testCacheVersion  = "gofa-test-cache-v1"
+	maxTestCacheBytes = 16 << 20
+)
 
 var (
 	binaryCacheHits   atomic.Int64
 	binaryCacheMisses atomic.Int64
+	testCacheHits     atomic.Int64
+	testCacheMisses   atomic.Int64
 )
 
 func binaryCacheRoot() string {
@@ -41,13 +47,45 @@ func cachedBinaryPath(key string) string {
 	return filepath.Join(root, key[:2], key+".bin")
 }
 
+func cachedTestPath(key string) string {
+	root := binaryCacheRoot()
+	if root == "" || key == "" {
+		return ""
+	}
+	return filepath.Join(root, key[:2], key+".test")
+}
+
 // binaryCacheKey identifies a compiled binary by the generated module
 // contents, module manifests, selected dependency files, Go toolchain version
 // and target environment. The random temporary build directory is not part of
 // the key.
 func binaryCacheKey(tmp, target string) (string, error) {
+	return cacheKey(buildCacheVersion, tmp, target, "", nil)
+}
+
+// testResultCacheKey also covers the source module tree so fixture and data
+// files read by tests invalidate the cached result.
+func testResultCacheKey(tmp, target, sourceRoot string, cover, race bool) (string, error) {
+	root := binaryCacheRoot()
+	if root != "" && !filepath.IsAbs(root) {
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
+	}
+	tree, err := hashSourceTree(sourceRoot, root)
+	if err != nil {
+		return "", err
+	}
+	extra := fmt.Sprintf("target=%s\x00cover=%t\x00race=%t\x00source=%s\x00", target, cover, race, tree)
+	return cacheKey(testCacheVersion, tmp, target, extra, nil)
+}
+
+func cacheKey(version, tmp, target, extra string, inputs func(io.Writer) error) (string, error) {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00", buildCacheVersion)
+	fmt.Fprintf(h, "%s\x00", version)
+	if extra != "" {
+		fmt.Fprintf(h, "%s\x00", extra)
+	}
 	env := goCommand(tmp, "env", "GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOFLAGS",
 		"GOEXPERIMENT", "GOAMD64", "GOARM", "GOARM64", "GO386", "GOMIPS", "GOMIPS64",
 		"GOPPC64", "GORISCV64", "GOWASM", "CGO_CFLAGS", "CGO_LDFLAGS", "CC", "CXX")
@@ -91,6 +129,60 @@ func binaryCacheKey(tmp, target string) (string, error) {
 	}
 	if err := hashBuildInputs(h, tmp, target); err != nil {
 		return "", err
+	}
+	if inputs != nil {
+		if err := inputs(h); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// hashSourceTree fingerprints regular files under the module root. Git
+// metadata, vendored sources (covered by go list inputs) and the Gofa cache
+// directory itself are excluded.
+func hashSourceTree(root, cacheRoot string) (string, error) {
+	h := sha256.New()
+	root = resolvePath(root)
+	cacheRoot = resolvePath(cacheRoot)
+	var files []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path == root {
+				return nil
+			}
+			name := d.Name()
+			if name == ".git" || name == "vendor" || cacheRoot != "" && resolvePath(path) == cacheRoot {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		files = append(files, rel)
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	sort.Strings(files)
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00", filepath.ToSlash(rel), len(data))
+		if _, err := h.Write(data); err != nil {
+			return "", err
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -187,6 +279,41 @@ func storeBinaryCache(dest, binary string) error {
 	return copyFileAtomic(binary, dest)
 }
 
+func storeTestCache(dest string, output []byte) error {
+	if dest == "" || len(output) > maxTestCacheBytes {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(filepath.Dir(dest), ".gofa-test-*")
+	if err != nil {
+		return err
+	}
+	tmp := out.Name()
+	cleanup := func() {
+		_ = out.Close()
+		_ = os.Remove(tmp)
+	}
+	if _, err = out.Write(output); err != nil {
+		cleanup()
+		return err
+	}
+	if err = out.Chmod(0644); err != nil {
+		cleanup()
+		return err
+	}
+	if err = out.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err = os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 func copyFileAtomic(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -250,6 +377,9 @@ func cleanBinaryCache() error {
 		}
 		for _, file := range files {
 			key, ok := strings.CutSuffix(file.Name(), ".bin")
+			if !ok {
+				key, ok = strings.CutSuffix(file.Name(), ".test")
+			}
 			if !ok || !file.Type().IsRegular() || len(key) != 2*sha256.Size || !strings.HasPrefix(key, shard.Name()) {
 				continue
 			}
