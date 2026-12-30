@@ -4,13 +4,13 @@ Gofa 的 VS Code 扩展提供语法高亮、代码片段、格式化、保存/�
 
 ## 安装
 
-在 VS Code 扩展面板的“…”菜单中选择“从 VSIX 安装”，选择 `gofa-language-0.0.3-beta.vsix`。也可以用命令行安装：
+在 VS Code 扩展面板的“…”菜单中选择“从 VSIX 安装”，选择 `gofa-language-0.0.4-beta.vsix`。也可以用命令行安装：
 
 ```sh
-code --install-extension gofa-language-0.0.3-beta.vsix
+code --install-extension gofa-language-0.0.4-beta.vsix
 ```
 
-可以在仓库根目录运行 `python3 editors/vscode/package.py` 重新生成与 `package.json` 一致的 VSIX（当前为 `0.0.3-beta`，公开 Beta 预览期采用 `0.0.x-beta`）；版本对应关系见[版本对应与本地安装包](../../docs/Versioning.md)。安装或更新扩展后请重新加载窗口。
+可以在仓库根目录运行 `python3 editors/vscode/package.py` 重新生成与 `package.json` 一致的 VSIX（当前为 `0.0.4-beta`，公开 Beta 预览期采用 `0.0.x-beta`）；版本对应关系见[版本对应与本地安装包](../../docs/Versioning.md)。安装或更新扩展后请重新加载窗口。
 
 ## 配置
 

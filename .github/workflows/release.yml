@@ -31,21 +31,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > release-notes.md <<EOF
-          Gofa ${GITHUB_REF_NAME} 公开 Beta 预览。
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          notes="docs/Beta-${version%-beta}.md"
+          if [[ ! -f "$notes" ]]; then
+            echo "::error title=Missing release notes::Expected $notes with summary, changes, migration and upgrade instructions" >&2
+            exit 1
+          fi
+          {
+            cat "$notes"
+            cat <<EOF
 
-          - 下载并校验工具链压缩包：[\`docs/Install.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/Install.md)
+          ---
+
+          ## 发布资产
+
+          - 工具链压缩包：\`gofa-toolchain-${version}-<os>-<arch>.zip\`
+          - 校验文件：\`SHA256SUMS\`（所有平台压缩包合并校验）
           - 支持平台：Linux amd64/arm64、macOS amd64/arm64、Windows amd64
+          - 下载、校验与安装：[\`docs/Install.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/Install.md)
+          - 完整版本说明：[\`${notes}\`](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/${notes})
           - 运行环境：编译生成 Go 需要 Go 1.23+；SQLite 示例需要 Go 1.26+
           - 许可证：MIT
           - 反馈：使用仓库的 Beta feedback issue 模板，附版本、平台和最小复现
           - VS Code Marketplace 发布暂缓；压缩包内附本地 VSIX 供手动体验
           EOF
-          version="${GITHUB_REF_NAME#v}"
-          notes="docs/Beta-${version%-beta}.md"
-          if [[ -f "$notes" ]]; then
-            echo "- [版本变更和迁移说明](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/$notes)" >> release-notes.md
-          fi
+          } > release-notes.md
           assets=()
           while read -r digest archive; do
             assets+=("dist/$archive")
