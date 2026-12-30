@@ -47,29 +47,7 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 		case "receive", "select", "send", "loop":
 			g.concurrent(s)
 		case "assert":
-			if g.f.test == "" {
-				fail(s.pos, "assert outside test")
-			}
-			cond := g.eval(s.value)
-			msg := irLit{strconv.Quote(s.pos.String() + ": assertion failed: " + s.name)}
-			var failure irExpr
-			// Capture both operands before comparing. Only format on failure.
-			if cmp, ok := cond.code.(irBinary); ok && precedence[cmp.op] == 3 && !isNilExpr(s.value.left) && !isNilExpr(s.value.right) {
-				cmp.x = g.snapshot(cmp.x)
-				cmp.y = g.snapshot(cmp.y)
-				cond.code = cmp
-				g.imports["fmt"] = "__gofaFmt"
-				format := "%s\n  left:  %#v\n  right: %#v"
-				if cmp.op == "==" {
-					format = "%s\n  got:  %#v\n  want: %#v"
-				}
-				failure = irCallNamed("__gofaFmt.Errorf", irLit{strconv.Quote(format)}, msg, cmp.x, cmp.y)
-			} else {
-				g.imports["errors"] = "__gofaErrors"
-				failure = irCallNamed("__gofaErrors.New", msg)
-			}
-			ret := irReturn{values: []irExpr{failure}}
-			g.emit(irIf{cond: irUnary{op: "!", x: irParen{cond.code}}, body: []irStmt{ret}})
+			g.emitAssertion(s)
 		case "defer":
 			if s.value.args == nil || s.value.kind != "" || g.cleanup {
 				fail(s.pos, "defer requires a call")

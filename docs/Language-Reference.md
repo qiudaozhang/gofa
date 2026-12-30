@@ -73,7 +73,7 @@
 - `break`、`continue`、`return`；`break`/`continue` 可用于 `loop`、条件 `for` 和集合/区间 `for` 循环；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
 - `go call()` 启动不返回结果的非 `throws` 调用；`select` 支持通道发送/接收与 `default`。
 - `if let x = a && let y = x.next && y.ready { ... }` 从左到右短路。后续条件可引用已绑定的变量，else 分支不可见。可选方法调用在缺失时跳过实参和调用，有值时沿用原有错误传播。普通结果自动包装，可选结果保持一层。无返回值调用可作语句。可变 Gofa 方法、多值结果、raw、defer 和 go 不适用。
-- 测试声明：`test "名称" { ... }`，`assert condition` 和 `expectThrow call()` 仅在测试中可用。后者在调用成功时失败，可接 `catch err { assert ... }` 检查错误。
+- 测试声明：`test "名称" { ... }`，`assert condition` 和 `expectThrow call()` 仅在测试中可用。后者在调用成功时失败，可接 `catch err { assert ... }` 检查错误。`assert` 保持短路求值且每个子表达式只执行一次；比较失败显示 `got`/`want`（有序比较显示 `left`/`right`），`&&`、`||`、`!` 组成的复合条件会指出实际失败的分支子句及对应值。
 
 ## 错误与可选值
 

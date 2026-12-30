@@ -162,6 +162,7 @@ type expr struct {
 	fieldPos                            []scanner.Position
 	fieldLabeled                        []bool
 	atomPos, handlerPos                 scanner.Position
+	text                                string
 	shorthand                           bool
 	parts                               []stringPart
 	arms                                []matchArm
@@ -1378,6 +1379,7 @@ func (p *parser) expression(min int) *expr {
 	p.enter()
 	defer p.leave()
 	pos := p.pos
+	startOffset := p.tokenStart
 	if p.word == "if" {
 		return p.ifExpr(pos)
 	}
@@ -1562,15 +1564,24 @@ func (p *parser) expression(min int) *expr {
 		e.recovery = recovery
 		e.recoveryStart, e.recoveryEnd = span.start, span.end
 	}
+	if e.text == "" && startOffset >= 0 && startOffset <= p.lastEnd && p.lastEnd <= len(p.source) {
+		e.text = strings.TrimSpace(p.source[startOffset:p.lastEnd])
+	}
 	for precedence[p.word] > min {
 		checkChain()
 		op := p.word
 		pos := p.pos
 		p.next()
 		e = &expr{atom: op, pos: pos, left: e, right: p.expression(precedence[op])}
+		if startOffset >= 0 && startOffset <= p.lastEnd && p.lastEnd <= len(p.source) {
+			e.text = strings.TrimSpace(p.source[startOffset:p.lastEnd])
+		}
 	}
 	if min == 0 && p.take("??") {
 		e = &expr{atom: "??", pos: pos, left: e, right: p.expression(0)}
+		if startOffset >= 0 && startOffset <= p.lastEnd && p.lastEnd <= len(p.source) {
+			e.text = strings.TrimSpace(p.source[startOffset:p.lastEnd])
+		}
 	}
 	return e
 }
