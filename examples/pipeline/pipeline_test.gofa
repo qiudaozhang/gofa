@@ -65,7 +65,7 @@ test "缓冲通道与非阻塞选择" {
 }
 
 fn cancelAfter(stop: Send<bool>, milliseconds: i64) {
-    try time.sleepMillis(milliseconds) catch err {}
+    time.sleepMillis(milliseconds) catch err {}
     close(stop)
 }
 

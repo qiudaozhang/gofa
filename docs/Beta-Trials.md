@@ -61,7 +61,7 @@ go test -json -count=1 ./cmd/gofa -run '^(TestRunProgramArguments|TestBuildRepla
 |---|---|---|
 | 14 处 `bridge.Get` 和 9 处 `bridge.IsNull` | 必填数组用 `body["items"] ?? throw ...`，普通字段用 `body[key] ?? nil` 后比较 nil | 前者区分缺键和显式 null，后者按服务原有规则合并处理 |
 | 5 处 `AsList` 和 3 处 `AsMap` | `typeAs<List<any>>(raw)`、`typeAs<Map<string, any>>(item)` | 错误类型与空数组共用校验消息时可用 `?? []`，对象错误仍保留行号 |
-| Go 测试辅助文件中的路径遍历及五种读取函数 | `try json.at(doc, "data.items.0.id")` 后按需读取类型或容器大小 | 标准库严格区分数字、布尔和字符串。旧测试辅助函数曾接受部分跨类型输入，迁移后的断言更严格 |
+| Go 测试辅助文件中的路径遍历及五种读取函数 | `json.at(doc, "data.items.0.id")` 后按需读取类型或容器大小 | 标准库严格区分数字、布尔和字符串。旧测试辅助函数曾接受部分跨类型输入，迁移后的断言更严格 |
 
 迁移补丁涉及 9 个文件，新增 53 行、删除 195 行，其中删除 112 行 Go。保留对 SQL 数值、数字字符串和 0/1 布尔的业务转换，避免改变生产请求规则。
 

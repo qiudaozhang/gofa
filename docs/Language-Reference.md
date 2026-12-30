@@ -23,7 +23,7 @@
 |---|---|
 | `fn name(a: T, mut b: U) -> R throws { ... }` | 函数；`throws` 表示可能失败；`-> ()` 或省略表示无返回值；表达式体可写 `=> expr` |
 | `fn name<T: Constraint>(x: T) -> T` | 泛型函数或方法；约束可以是接口，也可以是 Go 接口约束 |
-| `fn name() -> (A, B)` | 元组结果，支持函数/方法返回与 `let (a, b) = call()` 解构；可同时声明 `throws`，此时 `try call()` 按元组解构并传播错误 |
+| `fn name() -> (A, B)` | 元组结果，支持函数/方法返回与 `let (a, b) = call()` 解构；可同时声明 `throws`，此时 `call()` 按元组解构并传播错误 |
 | `const name = expr` / `const name: T = expr` | 顶层常量；支持 `pub const` 与常量间引用 |
 | `struct Name { field: T ... }` | 记录；字段默认私有，`pub field: T` 公开；方法可写在 struct 体内，也可写在 `impl Name { ... }` 块中（允许拆分多个块） |
 | `enum Name { A B(x: T) C(x: T, y: U) }` | 枚举；变体可带载荷；可与 `match` 穷尽检查配合 |
@@ -53,7 +53,8 @@
 - 字符串插值 `"文本 ${expr}"` 内可直接写嵌套字符串字面量、原始字符串、花括号与注释；反引号 `\`...\`` 为原始字符串。
 - 字符串方法：`len()` / `byteLen()` 返回字节长度，`bytes() -> List<byte>`、`runes() -> List<rune>` 返回拷贝。
 - `if cond { ... } else { ... }` 可作有值表达式，两个分支须产生兼容类型；有值和语句级 `if` 都支持连续 `else if`。
-- `match subject { pattern => expr, ... }`：支持枚举变体、字面量、`|` 备选、守卫 `if`、`_` 通配、`nil`/`Some(x)`、`Some(x) if cond`；要求穷尽（否则 `gofa.non-exhaustive-match`）。在语句位置可写语句级 `match`，分支写成 `pattern => { ... }` 代码块或单个语句（如 `pattern => label = "x",`），块分支后可省略逗号；语句级分支内可使用赋值、`return`/`throw`/`break`/`continue` 等语句，但不再产出 `match` 值。表达式分支仍不能直接写 `throw`。
+- `match subject { pattern => expr, ... }`：支持枚举变体、字面量、`|` 备选、守卫 `if`、`_` 通配、`nil`/`Some(x)`、`Some(x) if cond`；要求穷尽（否则 `gofa.non-exhaustive-match`）。按源代码顺序检查模式和守卫，执行首个匹配的分支。带守卫的分支不计入穷尽性。
+- 分支可以是单个表达式、语句或代码块。块分支后可省略逗号。需要结果时，每条正常完成的路径必须产生兼容的值，块的值取自末尾表达式。`return`、`throw` 和循环内的 `break`、`continue` 会转移控制流，无需提供结果。独立使用 `match` 时，分支可以只执行赋值、调用等操作。
 - Lambda：`x => x * 2`、`(a, b) => a + b`、`() => expr`（表达式体，参数类型由上下文提供；不支持带块 Lambda）。
 - 列表/Map 字面量：`[1, 2, 3]`、`{ 1: "a" }`；Map 字面量不写 `Map<K, V>` 前缀，由类型标注或上下文确定键值类型；空字面量需要类型上下文。
 
@@ -61,8 +62,8 @@
 
 - `let name = expr`、`let name: T = expr`、`var name = expr`；支持元组解构（`let (a, b) = pair()`，`_` 忽略）与结构体按字段名解构：
   `let { x, y: py, ignored: _ } = point`。
-- `if` / `if let`（支持 `if let x = opt { ... } else if ... else { ... }`）；`for` 区间与集合迭代、`for (index, value) in values.enumerated()`、`for` 通道迭代；`while cond { ... }` 与 `for cond { ... }` 条件循环；`loop { ... }` 无限循环。
-- `break`、`continue`、`return`；`break`/`continue` 可用于 `loop`、`while`、条件 `for` 和集合/区间 `for` 循环；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
+- `if` / `if let`（支持 `if let x = opt { ... } else if ... else { ... }`）；`for` 区间与集合迭代、`for (index, value) in values.enumerated()`、`for` 通道迭代；`for cond { ... }` 条件循环；`loop { ... }` 无限循环。
+- `break`、`continue`、`return`；`break`/`continue` 可用于 `loop`、条件 `for` 和集合/区间 `for` 循环；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
 - `go call()` 启动不返回结果的非 `throws` 调用；`select` 支持通道发送/接收与 `default`。
 - 测试声明：`test "名称" { ... }`，`assert condition` 仅在测试中可用。
 
@@ -77,11 +78,11 @@ fn parse(text: string) -> int throws {
 }
 
 fn main() {
-    let first = try parse("ok") catch err {
+    let first = parse("ok") catch err {
         println("fallback")
         0
     }
-    let second = try parse("bad") catch err {
+    let second = parse("bad") catch err {
         println("caught: ${err}")
         0
     }
@@ -94,11 +95,11 @@ caught: bad input
 42,0
 ```
 
-- `throws` 在签名末尾；`throw value` 仅允许在 `throws` 函数中或经 `try ... catch` 恢复。带元组结果的函数也可声明 `throws`，调用时用 `let (a, b) = try query()` 解构并传播错误，或使用 `try ... catch` 提供兜底元组。
-- `try expr catch err { ... }` 是表达式：`catch` 分支必须产生与 `try` 成功结果 `T` 兼容的值，或在分支内 `return`/`throw` 退出；外层 `let x: T?` 标注不会让 `catch` 接受 `nil`（需要缺值时在辅助函数内 `return nil`，或让辅助函数返回 `bool` 表示是否成功）。void 调用可用空 `catch` 块或直接写处理语句忽略/处理错误。错误值可直接 `${err}` 插值或传给 `std/errors`。
-- 调用可能失败的函数时必须处理错误：`try call()`（向上传播或由外层 `try ... catch` 捕获）、`try call() catch err { ... }`、`discard call()`（明确丢弃结果与错误），或交给 `defer` 中显式处理。
+- 函数在签名末尾显式声明 `throws`，编译器不会推断这个契约。调用失败时，当前 `throws` 函数立即返回错误，后续表达式不再求值。`throw err` 主动返回错误。
+- `expr catch err { ... }` 是表达式：`catch` 分支必须产生与调用成功结果 `T` 兼容的值，或在分支内 `return`/`throw` 退出；外层 `let x: T?` 标注不会让 `catch` 接受 `nil`（需要缺值时在辅助函数内 `return nil`，或让辅助函数返回 `bool` 表示是否成功）。void 调用可用空 `catch` 块或直接写处理语句忽略/处理错误。错误值可直接 `${err}` 插值或传给 `std/errors`。
+- 普通函数必须用 `catch` 处理错误或用 `discard call()` 显式放弃结果与错误。`defer` 的清理调用不能向外传播，需写 `defer call() catch err { ... }` 或 `defer discard call()`。单独写 `call()` 只忽略成功值，仍检查错误。
 - `wrap(err, "message")` 保留 Go `%w` 原因链；`raw call()` 保留 Go 多返回值中的有效数据与末位 `error`，配合 `if let`/解构使用。
-- `T?` 与 `nil` 表示 Gofa 缺失值；`T?` 不允许嵌套压平；`T?` 与 `T` 不能隐式互转，浮点/指针零值保持有效值。Go 的指针、接口、通道和函数值保留 Go nil 语义，可直接与 `nil` 比较或赋 `nil`，不属于 Gofa `T?`。
+- `T?` 表示可能缺失的值，禁止嵌套可选。`nil` 表示缺失，零、空串和非 nil 的空集合都表示存在。取出值可用 `if let`、`match` 或 `??`。
 
 ## 泛型与接口
 
@@ -150,9 +151,11 @@ fn main() {
 
 - 直接调用 Go 包函数、方法、字段、常量、变量和泛型；`as` 别名避免冲突。Go 命名基础类型（如 `time.Duration`）可通过类型调用显式转换，例如 `time.Duration(seconds) * time.Second`。向 Go `any` 或接口参数传递表达式时，`nil` 可作为分支值，例如 `if ready { value } else { nil }`。
 - `mut` 参数对应 Go 指针/引用修改；Go 返回的指针和回调签名确定的引用参数保留底层引用，指针参数可写 `*T`。
-- Go 返回的指针、接口、通道和函数值保留 Go nil 语义，不自动包装为 `T?`；需要缺值语义时用显式 `T?`，空引用检查用 `== nil`。
-- 三值解构、多返回值与 error 可交给 `raw`；`?? throw error(...)` 用于把 Gofa 可选值转换为显式错误。Go 单 `error` 返回在 `let`/`throw` 上下文作为 `error` 值，在 `try`/`discard`/直接语句上下文按 `throws` 检查（`gofa.unhandled-error`）。
-- 推断得到的 Go 类型若在生成代码中使用，会自动导入对应 Go 包；Gofa 结构体方法值可传给 Go 回调。
+- Go 指针、接口、切片、映射、通道和函数值在进入 Gofa 时直接推断为 `T?`。函数返回值、多返回值各位置、包变量和字段读取都遵守这条规则。`nil` 表示缺失，非 nil 的空切片和空映射表示存在。编译器保留原值和引用身份。
+- 用 `if let`、`match`、`??` 或 `?.field` 处理缺失。直接调用可空函数或访问可空接收者的方法前，先解包。向兼容的 Go 参数传递 `T?` 时，缺失值还原为 nil，存在的值传递原值。带类型空指针装入 Go 接口时，接口本身有值；用 `typeAs<*T>` 提取空指针得到缺失。
+- Go 命名基础类型与底层类型相同的非命名基础类型可以在调用边界自动转换，例如 `time.Duration` 与 `i64`。不同位宽或两个不同的命名类型需要显式转换。
+- Go 函数、方法或函数值返回 `(A, B, error)` 时，可用 `let (a, b) = call()` 自动传播错误，或加 `catch err { (fallbackA, fallbackB) }` 恢复。用 `raw` 可保留最后的错误值；`?? throw error(...)` 用于把 Gofa 可选值转换为显式错误。Go 单 `error` 返回在值上下文为 `error?`，`throw` 前须解包，在 `discard`/直接语句上下文按 `throws` 检查（`gofa.unhandled-error`）。
+- 推断得到的 Go 类型若在生成代码中使用，会自动导入对应 Go 包；Gofa 具名回调（包括方法值）须将 Go 可空输入声明为 `T?`，Lambda 自动推断。回调的可选返回值在返回 Go 时还原。
 - 公开的 Gofa 结构体、枚举、方法和函数生成对应 Go 导出 API；跨包可选值通过 `GofaUnwrap`/`GofaMakeOption` 在边界转换。
 - 多方法 Go 接口需要显式结构体方法；单方法接口可由函数/Lambda 适配；复杂 Go 泛型约束由 `go/types` 最终校验。
 

@@ -22,7 +22,7 @@ fn body() {
 fn risky() -> int throws => 1
 fn main() {
     let a = risky()
-    let b = try risky()
+    let b = risky()
 }
 `
 	_, err := Compile("bad.gofa", strings.NewReader(src))
@@ -37,7 +37,7 @@ fn main() {
 		{"gofa.semantic-error", "unreachable statement"},
 		{"gofa.semantic-error", "assert outside test"},
 		{"gofa.unhandled-error", "unhandled error from risky"},
-		{"gofa.semantic-error", "try requires throws on main or a catch block"},
+		{"gofa.unhandled-error", "unhandled error from risky"},
 	}
 	if len(problems) != len(want) {
 		t.Fatalf("got %d problems: %v", len(problems), problems)
@@ -104,7 +104,7 @@ func TestControlFlowDiagnostics(t *testing.T) {
 		},
 		{
 			"break in deferred cleanup",
-			`fn f() throws {} fn g() { loop { defer try f() catch e { break } } } fn main() { g() }`,
+			`fn f() throws {} fn g() { loop { defer f() catch e { break } } } fn main() { g() }`,
 			"break inside deferred cleanup", "gofa.semantic-error",
 		},
 		{
@@ -123,9 +123,9 @@ func TestControlFlowDiagnostics(t *testing.T) {
 			"throw requires throws on main", "gofa.semantic-error",
 		},
 		{
-			"try propagation requires throws",
-			`fn f() -> int throws => 1 fn main() { let x = try f() }`,
-			"try requires throws on main or a catch block", "gofa.semantic-error",
+			"propagation requires throws",
+			`fn f() -> int throws => 1 fn main() { let x = f() }`,
+			"unhandled error from f", "gofa.unhandled-error",
 		},
 		{
 			"unhandled function error",
@@ -158,9 +158,9 @@ func TestControlFlowDiagnostics(t *testing.T) {
 			"cannot defer a collection operation", "gofa.semantic-error",
 		},
 		{
-			"defer try requires catch",
-			`fn f() throws {} fn main() throws { defer try f() }`,
-			"try requires throws on main or a catch block", "gofa.semantic-error",
+			"defer requires catch",
+			`fn f() throws {} fn main() throws { defer f() }`,
+			"unhandled error from f", "gofa.unhandled-error",
 		},
 		{
 			"defer unhandled error",
@@ -169,18 +169,18 @@ func TestControlFlowDiagnostics(t *testing.T) {
 		},
 		{
 			"defer cleanup return",
-			`fn f() throws {} fn main() { defer try f() catch e { return } }`,
+			`fn f() throws {} fn main() { defer f() catch e { return } }`,
 			"return inside deferred cleanup", "gofa.semantic-error",
 		},
 		{
 			"defer cleanup throw",
-			`fn f() throws {} fn main() throws { defer try f() catch e { throw e } }`,
+			`fn f() throws {} fn main() throws { defer f() catch e { throw e } }`,
 			"throw requires throws on main", "gofa.semantic-error",
 		},
 		{
-			"defer cleanup uncaught try",
-			`fn f() throws {} fn main() throws { defer try f() catch e { try f() } }`,
-			"catch block", "gofa.semantic-error",
+			"defer cleanup uncaught call",
+			`fn f() throws {} fn main() throws { defer f() catch e { f() } }`,
+			"catch block", "gofa.unhandled-error",
 		},
 		{
 			"go requires call",
@@ -209,13 +209,13 @@ func TestControlFlowDiagnostics(t *testing.T) {
 		},
 		{
 			"catch must yield",
-			`fn f() -> int throws => 1 fn main() { let x = try f() catch e {} }`,
+			`fn f() -> int throws => 1 fn main() { let x = f() catch e {} }`,
 			"catch must yield a value or exit the function", "gofa.semantic-error",
 		},
 		{
 			"lambda cannot propagate throws",
-			`fn f() -> int throws => 1 fn main() throws { let cb: fn() -> int = () => try f() }`,
-			"catch block", "gofa.semantic-error",
+			`fn f() -> int throws => 1 fn main() throws { let cb: fn() -> int = () => f() }`,
+			"catch block", "gofa.unhandled-error",
 		},
 		{
 			"lambda cannot throw expression",
@@ -304,14 +304,14 @@ fn risky(ok: bool) -> int throws {
     return 7
 }
 fn fallback(ok: bool) -> int {
-    let x = try risky(ok) catch err {
+    let x = risky(ok) catch err {
         if ok { return 1 }
         return 2
     }
     return x
 }
 fn propagate(ok: bool) -> int throws {
-    let x = try risky(ok) catch err {
+    let x = risky(ok) catch err {
         throw wrap(err, "ctx")
     }
     return x
@@ -348,8 +348,8 @@ fn pick(m: Mode) -> string {
     }
 }
 fn main() throws {
-    println(fallback(true), fallback(false), try propagate(true))
-    try propagate(false) catch err { println(err) 0 }
+    println(fallback(true), fallback(false), propagate(true))
+    propagate(false) catch err { println(err) 0 }
     discard risky(false)
     println(count(4), pick(Mode.A(3)), pick(Mode.B))
     var items = [1]

@@ -54,7 +54,7 @@ func readPublished(t *testing.T, r *bufio.Reader, out string) publishedDiagnosti
 func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "main.gofa")
-	code := "fn risky() throws {}\nfn main() throws {\n    risky()\n}\n"
+	code := "fn risky() throws {}\nfn main() {\n    risky()\n}\n"
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.org/actions\n\ngo 1.23\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	actions := result.([]object)
-	if len(actions) != 2 {
+	if len(actions) != 1 {
 		t.Fatalf("code actions = %+v", actions)
 	}
 	first := actions[0]
@@ -98,13 +98,13 @@ func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 		t.Fatalf("action = %+v", first)
 	}
 	edit := first["edit"].(object)["changes"].(object)[uriOf(file)].([]object)[0]
-	if edit["newText"] != "try " {
+	if edit["newText"] != "discard " {
 		t.Fatalf("quick fix edit = %+v", edit)
 	}
 	rng := edit["range"].(span)
 	// Apply the client edit and verify the fixed document is accepted.
 	offset := offsetAt(code, rng.Start)
-	fixed := code[:offset] + "try " + code[offset:]
+	fixed := code[:offset] + "discard " + code[offset:]
 	out.Reset()
 	doc.Text, doc.Version = fixed, 2
 	if _, err := s.handle("textDocument/didChange", params{
@@ -140,7 +140,7 @@ func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 		Context: struct {
 			IncludeDeclaration bool
 			Diagnostics        []diagnosticInfo
-		}{Diagnostics: []diagnosticInfo{{Code: "gofa.unhandled-error", Message: "unhandled error from risky; use try, try ... catch or discard", Range: span{position{2, 4}, position{2, 9}}}}},
+		}{Diagnostics: []diagnosticInfo{{Code: "gofa.unhandled-error", Message: "unhandled error from risky; declare throws or use a catch block", Range: span{position{2, 4}, position{2, 9}}}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -487,7 +487,7 @@ func TestFiveStepProjectProtocol(t *testing.T) {
 
 func TestQuickFixInValueContext(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "main.gofa")
-	code := "fn risky() -> int throws { return 1 }\nfn main() throws { let n = risky() println(n) }\n"
+	code := "fn risky() -> int throws { return 1 }\nfn main() { let n = risky() println(n) }\n"
 	var out bytes.Buffer
 	s := server{out: &out, docs: map[string]document{file: {URI: uriOf(file), Text: code, Version: 1}}}
 	s.diagnose()
@@ -498,15 +498,10 @@ func TestQuickFixInValueContext(t *testing.T) {
 	p := params{}
 	p.Context.Diagnostics = []diagnosticInfo{diagnosticInfo(report.Diagnostics[0])}
 	fixes := s.codeActions(file, p)
-	if len(fixes) != 1 || !strings.Contains(fixes[0]["title"].(string), "try") {
+	if len(fixes) != 0 {
 		t.Fatalf("unexpected value fixes: %v", fixes)
 	}
-	edit := fixes[0]["edit"].(object)["changes"].(object)[uriOf(file)].([]object)[0]
-	r := edit["range"].(span)
-	fixed := code[:offsetAt(code, r.Start)] + edit["newText"].(string) + code[offsetAt(code, r.End):]
-	if fixed != strings.Replace(code, "let n = risky()", "let n = try risky()", 1) {
-		t.Fatalf("unexpected edit: %q", fixed)
-	}
+	fixed := strings.Replace(code, "fn main()", "fn main() throws", 1)
 	out.Reset()
 	s.docs[file] = document{URI: uriOf(file), Text: fixed, Version: 2}
 	s.diagnose()

@@ -7,7 +7,7 @@ pub struct Response {
 }
 
 pub fn handle(order: domain.Order, today: int, inventory: domain.Inventory, repo: domain.Repository) -> Response throws {
-    let outcome = try service.submit(order, today, inventory, repo)
+    let outcome = service.submit(order, today, inventory, repo)
     return match outcome {
         domain.SubmitOutcome.Accepted(receipt) => Response {
             status: 201,

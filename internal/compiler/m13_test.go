@@ -22,7 +22,7 @@ struct Box<T> {
 }
 
 fn parse(text: string) -> int throws {
-    let n = try strconv.Atoi(text)
+    let n = strconv.Atoi(text)
     return n * 2
 }
 
@@ -31,14 +31,14 @@ fn main() throws {
     box.set(9)
     println(box.get())
 
-    let reader = strings.NewReader("hello")
+    let reader = strings.NewReader("hello") ?? throw error("missing Go value")
     println(reader.Len())
 
-    let writer = bufio.NewWriter(os.Stdout)
-    let doubled = try parse("21")
+    let writer = bufio.NewWriter(os.Stdout) ?? throw error("missing Go value")
+    let doubled = parse("21")
     let (written, writeErr) = raw writer.WriteString("method=${doubled}\n")
     println(written, writeErr == nil)
-    try writer.Flush()
+    writer.Flush()
 
     let (head, tail, found) = strings.Cut("a|b", "|")
     let (parsed, parseErr) = raw strconv.Atoi("7")

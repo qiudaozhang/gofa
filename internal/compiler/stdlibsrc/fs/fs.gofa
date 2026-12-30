@@ -7,36 +7,36 @@ import "io/fs" as gofs
 import "os"
 
 pub fn readText(path: string) -> string throws {
-    let data = try os.ReadFile(path)
+    let data = os.ReadFile(path) ?? []
     return string(data)
 }
 
 pub fn writeText(path: string, text: string) -> () throws {
-    try os.WriteFile(path, bytes(text), 0o600)
+    os.WriteFile(path, bytes(text), 0o600)
 }
 
 pub fn readBytes(path: string) -> List<byte> throws {
-    return try os.ReadFile(path)
+    return os.ReadFile(path) ?? []
 }
 
 pub fn writeBytes(path: string, data: List<byte>) -> () throws {
-    try os.WriteFile(path, data, 0o600)
+    os.WriteFile(path, data, 0o600)
 }
 
 pub fn makeDirAll(path: string) -> () throws {
-    try os.MkdirAll(path, 0o755)
+    os.MkdirAll(path, 0o755)
 }
 
 pub fn tempDir(prefix: string) -> string throws {
-    return try os.MkdirTemp("", prefix)
+    return os.MkdirTemp("", prefix)
 }
 
 pub fn remove(path: string) -> () throws {
-    try os.Remove(path)
+    os.Remove(path)
 }
 
 pub fn removeAll(path: string) -> () throws {
-    try os.RemoveAll(path)
+    os.RemoveAll(path)
 }
 
 pub fn notExist(err: error) -> bool => errors.Is(err, gofs.ErrNotExist)
@@ -52,13 +52,13 @@ fn chunkBuffer(size: int) -> List<byte> {
 }
 
 pub fn readBytesContext(ctx: context.Context, path: string) -> List<byte> throws {
-    try context.check(ctx)
-    let file = try os.Open(path)
-    defer try file.Close() catch err {}
+    context.check(ctx)
+    let file = os.Open(path) ?? throw error("missing file")
+    defer file.Close() catch err {}
     let buffer = chunkBuffer(4096)
     var out: List<byte> = []
     loop {
-        try context.check(ctx)
+        context.check(ctx)
         let (count, readErr) = raw file.Read(buffer)
         if count > 0 {
             for i in 0..<count {
@@ -72,25 +72,25 @@ pub fn readBytesContext(ctx: context.Context, path: string) -> List<byte> throws
             throw cause
         }
     }
-    try context.check(ctx)
+    context.check(ctx)
     return out
 }
 
 pub fn readTextContext(ctx: context.Context, path: string) -> string throws {
-    let data = try readBytesContext(ctx, path)
+    let data = readBytesContext(ctx, path)
     return string(data)
 }
 
 pub fn writeBytesContext(ctx: context.Context, path: string, data: List<byte>) -> () throws {
-    try context.check(ctx)
-    let file = try os.Create(path)
-    defer try file.Close() catch err {}
+    context.check(ctx)
+    let file = os.Create(path) ?? throw error("missing file")
+    defer file.Close() catch err {}
     var offset = 0
     loop {
         if offset >= data.len() {
             break
         }
-        try context.check(ctx)
+        context.check(ctx)
         let remaining = data[offset..<data.len()]
         let chunk = if remaining.len() > 4096 {
             remaining[0..<4096]
@@ -108,9 +108,9 @@ pub fn writeBytesContext(ctx: context.Context, path: string, data: List<byte>) -
             throw error("write returned no progress")
         }
     }
-    try context.check(ctx)
+    context.check(ctx)
 }
 
 pub fn writeTextContext(ctx: context.Context, path: string, text: string) -> () throws {
-    try writeBytesContext(ctx, path, bytes(text))
+    writeBytesContext(ctx, path, bytes(text))
 }

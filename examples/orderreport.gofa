@@ -31,25 +31,25 @@ struct SkuTotal {
 
 fn optionalString(value: json.Value, key: string, fallback: string) -> string throws {
     if let found = json.get(value, key) {
-        return try json.stringValue(found)
+        return json.stringValue(found)
     }
     return fallback
 }
 
 fn optionalInt(value: json.Value, key: string, fallback: int) -> int throws {
     if let found = json.get(value, key) {
-        return try json.intValue(found)
+        return json.intValue(found)
     }
     return fallback
 }
 
 fn parseOrder(line: string) -> Order throws {
-    let value = try json.parse(line)
-    let id = try json.stringValue(try json.field(value, "id"))
-    let sku = try json.stringValue(try json.field(value, "sku"))
-    let quantity = try json.intValue(try json.field(value, "quantity"))
-    let amount = try json.intValue(try json.field(value, "amount"))
-    let status = try json.stringValue(try json.field(value, "status"))
+    let value = json.parse(line)
+    let id = json.stringValue(json.field(value, "id"))
+    let sku = json.stringValue(json.field(value, "sku"))
+    let quantity = json.intValue(json.field(value, "quantity"))
+    let amount = json.intValue(json.field(value, "amount"))
+    let status = json.stringValue(json.field(value, "status"))
     if id == "" || sku == "" {
         throw error("order id and sku must not be empty")
     }
@@ -66,12 +66,12 @@ fn parseOrder(line: string) -> Order throws {
 }
 
 fn loadOrders(ctx: context.Context, path: string) -> List<Order> throws {
-    let data = try fs.readTextContext(ctx, path)
+    let data = fs.readTextContext(ctx, path)
     var orders: List<Order> = []
     for (index, raw) in text.splitLines(data).enumerated() {
         let line = text.trimSpace(raw)
         if line != "" && !text.hasPrefix(line, "#") {
-            let order = try parseOrder(line) catch err {
+            let order = parseOrder(line) catch err {
                 throw wrap(err, "order line ${index + 1}")
             }
             orders.push(order)
@@ -150,16 +150,16 @@ fn main() throws {
         reportPath = args[3]
     }
     let bootstrap = context.background()
-    let rawConfig = try fs.readTextContext(bootstrap, configPath)
-    let parsedConfig = try json.parse(rawConfig)
-    let title = try json.stringValue(try json.field(parsedConfig, "title"))
-    let defaultCurrency = try optionalString(parsedConfig, "currency", "CNY")
+    let rawConfig = fs.readTextContext(bootstrap, configPath)
+    let parsedConfig = json.parse(rawConfig)
+    let title = json.stringValue(json.field(parsedConfig, "title"))
+    let defaultCurrency = optionalString(parsedConfig, "currency", "CNY")
     let currency = env.getOr("REPORT_CURRENCY", defaultCurrency)
-    let timeoutMs = try optionalInt(parsedConfig, "timeoutMs", 5000)
+    let timeoutMs = optionalInt(parsedConfig, "timeoutMs", 5000)
     if timeoutMs <= 0 {
         throw error("timeoutMs must be positive")
     }
-    let configuredTime = try optionalString(parsedConfig, "generatedAt", "")
+    let configuredTime = optionalString(parsedConfig, "generatedAt", "")
     let generatedAt = if configuredTime == "" {
         time.formatRFC3339(time.now())
     } else {
@@ -171,11 +171,11 @@ fn main() throws {
         timeoutMs: timeoutMs,
         generatedAt: generatedAt,
     }
-    let cancel = try context.withTimeout(bootstrap, i64(config.timeoutMs))
+    let cancel = context.withTimeout(bootstrap, i64(config.timeoutMs))
     defer context.stop(cancel)
     let ctx = context.contextOf(cancel)
-    let orders = try loadOrders(ctx, ordersPath)
+    let orders = loadOrders(ctx, ordersPath)
     let report = buildReport(config, orders)
-    let encoded = try json.encode(report)
-    try fs.writeTextContext(ctx, reportPath, encoded + "\n")
+    let encoded = json.encode(report)
+    fs.writeTextContext(ctx, reportPath, encoded + "\n")
 }

@@ -9,7 +9,7 @@
 1. 一个 `.gofa` 文件写一段程序；有 `fn main()` 的文件可以直接 `gofa run`。
 2. 语句通常一行一条，不写分号；代码块用 `{}`，缩进只影响可读性，格式化交给 `gofa fmt`。
 3. `let` 声明不可变绑定，`var` 声明可变绑定；需要修改调用方变量时在形参和调用点写 `mut`。
-4. 会失败的函数在签名写 `throws`，调用时用 `try`、`try ... catch` 或 `discard` 明确处理。
+4. 会失败的函数在签名写 `throws`。在这样的函数中，调用失败会自动向上传播，也可以用 `catch` 就地处理。
 5. 想查精确语法时看[语言参考](Language-Reference.md)，想查标准库函数时看[标准库索引](Standard-Library.md)，不要从[设计草案](Gofa-Design-v0.1.md)抄还没实现的提案语法。
 
 ## 1. 安装并运行第一个程序
@@ -136,8 +136,8 @@ fn main() {
 - 语句级 `if` 同样支持 `else if` 链。
 - `for value in list { ... }` 遍历集合；`for n in 1..=4 { ... }` 遍历闭区间，`1..<4` 是左闭右开。
 - 需要索引时用 `.enumerated()`：`for (index, value) in values.enumerated()`。
-- 条件循环可写 `while cond { ... }` 或 `for cond { ... }`；无限循环写 `loop { ... }`。
-- `break`/`continue` 可用于 `loop`、`while` 和 `for` 循环。
+- 条件循环可写 `for cond { ... }`；无限循环写 `loop { ... }`。
+- `break`/`continue` 可用于 `loop` 和 `for` 循环。
 
 ```gofa runnable
 fn main() {
@@ -271,7 +271,7 @@ fn main() {
 
 ## 7. 枚举与 `match`
 
-枚举用 `enum` 声明，变体可以带载荷，例如 `Command.Add(title: string)`。`match` 必须穷尽所有枚举变体，否则编译器报告 `gofa.non-exhaustive-match`。`match` 可作表达式用于赋值右侧、`return` 后等；也可作独立语句，分支写成 `pattern => { ... }` 代码块或单个语句（块分支后可省略逗号），在分支内执行赋值、`break`/`continue` 等语句。
+枚举用 `enum` 声明，变体可以带载荷，例如 `Command.Add(title: string)`。`match` 必须穷尽所有枚举变体，否则编译器报告 `gofa.non-exhaustive-match`。把 `match` 用在赋值或 `return` 中时，分支可以直接给出结果，也可以在代码块中先计算，再用最后一个表达式给出结果。用 `return`、`throw`、`break` 或 `continue` 提前退出的分支无需提供值。独立使用时也可以只执行操作。
 
 ```gofa runnable
 enum Command {
@@ -283,7 +283,10 @@ enum Command {
 fn describe(command: Command) -> string {
     return match command {
         Command.Add(title) => "add ${title}",
-        Command.Done(id) => "done #${id}",
+        Command.Done(id) => {
+            let label = "#${id}"
+            "done ${label}"
+        }
         Command.ListAll => "list",
     }
 }
@@ -320,21 +323,21 @@ other
 
 `match` 还支持字面量、`|` 多个模式、守卫 `if`、`_` 通配、可选的 `nil`/`Some(x)`；新增枚举变体时编译器会提示漏掉的分支。
 
-## 8. 错误处理：`throws`、`try`、`catch`、`throw`、`wrap`
+## 8. 错误处理：`throws`、`catch`、`throw`、`wrap`
 
-会失败的操作在函数签名末尾写 `throws`。调用这种函数时不能像普通函数一样直接忽略，必须明确选择：
+函数签名末尾的 `throws` 允许错误向调用方传播。没有声明 `throws` 的函数必须处理错误或显式丢弃。
 
-- `let x = try call()`：失败时沿当前 `throws` 函数向上传播，成功拿到结果。
-- `try call() catch err { ... }`：就地处理错误；`catch` 分支要给出与成功结果兼容的值，或者在里面 `return`/`throw`。
+- `let x = call()`：失败时沿当前 `throws` 函数向上传播，成功拿到结果。
+- `call() catch err { ... }`：就地处理错误；`catch` 分支要给出与成功结果兼容的值，或者在里面 `return`/`throw`。
 - `discard call()`：明确丢弃结果与错误，适合确认不关心的操作。
-- `discard try call()`：丢弃结果但保留错误传播（当前函数需要 `throws` 或外层捕获）。
+- `call()`：丢弃结果但保留错误传播（当前函数需要 `throws` 或就地捕获）。
 - `throw error("消息")`：主动返回错误；`throw wrap(err, "上下文")` 保留底层错误链。
 
 ```gofa runnable
 import "strconv"
 
 fn parsePositive(text: string) -> int throws {
-    let value = try strconv.Atoi(text)
+    let value = strconv.Atoi(text)
     if value <= 0 {
         throw error("must be positive")
     }
@@ -342,16 +345,16 @@ fn parsePositive(text: string) -> int throws {
 }
 
 fn main() throws {
-    let ok = try parsePositive("42")
+    let ok = parsePositive("42")
     println("ok=${ok}")
 
-    let fallback = try parsePositive("-1") catch err {
+    let fallback = parsePositive("-1") catch err {
         println("caught: ${err}")
         0
     }
     println("fallback=${fallback}")
 
-    let invalid = try parsePositive("bad") catch err {
+    let invalid = parsePositive("bad") catch err {
         println("invalid: ${err}")
         0
     }
@@ -367,9 +370,9 @@ invalid: strconv.Atoi: parsing "bad": invalid syntax
 invalid=0
 ```
 
-`try ... catch` 是表达式，不是语句块；`catch` 分支必须产生与 `try` 成功结果相同的类型 `T`，外层变量标注不会改变这个要求。例如 `let x: int? = try parse() catch err { nil }` 不行，因为 `parse()` 的成功类型是 `int`，`nil` 不是 `int`。如果失败时要得到 `T?`，把逻辑放进辅助函数，在 `catch` 里 `return nil` 结束整个函数；如果只是想在 `for` 循环中跳过坏记录，可以让辅助函数返回 `bool` 表示是否处理成功。错误值可以直接用 `${err}` 插值成字符串，也可以用 `std/errors` 判断错误链。
+`catch` 是表达式，不是语句块；`catch` 分支必须产生与调用成功结果相同的类型 `T`，外层变量标注不会改变这个要求。例如 `let x: int? = parse() catch err { nil }` 不行，因为 `parse()` 的成功类型是 `int`，`nil` 不是 `int`。如果失败时要得到 `T?`，把逻辑放进辅助函数，在 `catch` 里 `return nil` 结束整个函数；如果只是想在 `for` 循环中跳过坏记录，可以让辅助函数返回 `bool` 表示是否处理成功。错误值可以直接用 `${err}` 插值成字符串，也可以用 `std/errors` 判断错误链。
 
-`void` 调用（成功结果是 `()`）的 `try ... catch` 可以在 `catch` 块里直接写语句；如果 `try` 成功类型是 `T`，却在 `catch` 分支里只写了一个返回 `()` 的调用，就会看到 `cannot use () as T in catch expression`，这时要让分支给出 `T` 类型的值或在分支里 `return`/`throw`。
+`void` 调用（成功结果是 `()`）的 `catch` 可以在 `catch` 块里直接写语句；如果调用成功类型是 `T`，却在 `catch` 分支里只写了一个返回 `()` 的调用，就会看到 `cannot use () as T in catch expression`，这时要让分支给出 `T` 类型的值或在分支里 `return`/`throw`。
 
 下面是在辅助函数中把失败变成可选值的写法：
 
@@ -377,7 +380,7 @@ invalid=0
 import "strconv"
 
 fn parsePositive(text: string) -> int throws {
-    let value = try strconv.Atoi(text)
+    let value = strconv.Atoi(text)
     if value <= 0 {
         throw error("must be positive")
     }
@@ -385,7 +388,7 @@ fn parsePositive(text: string) -> int throws {
 }
 
 fn parseOrNone(text: string) -> int? {
-    let value = try parsePositive(text) catch err {
+    let value = parsePositive(text) catch err {
         println("skip: ${err}")
         return nil
     }
@@ -404,11 +407,11 @@ skip: strconv.Atoi: parsing "bad": invalid syntax
 0
 ```
 
-`try` 不能从普通的 `main` 偷传错误，所以 `main` 也要写 `throws` 或自己用 `try ... catch` 接住。清理资源时可以在函数开头写 `defer discard f()`；如果要在清理时保留错误传播，写 `defer try f() catch err { ... }`。
+在 `main` 中也要声明 `throws` 或用 `catch` 就地处理。清理时可写 `defer f() catch err { ... }`，也可以用 `defer discard f()` 显式忽略错误。
 
 ## 9. 可选值：`T?`、`nil`、`if let`、`?.`、`??`
 
-Gofa 用 `T?` 表示“可能有值，也可能没有值”，和 Go 指针/接口的 nil 是两套语义。构造缺失值写 `nil`，取出值可以用：
+Gofa 用 `T?` 表示“可能有值，也可能没有值”，包括从 Go 接收的可空值。构造缺失值写 `nil`，取出值可以用：
 
 - `if let value = maybe { ... } else { ... }`（`else` 可省略）
 - `maybe ?? fallback`（只有左侧是 `nil` 时才计算右侧）
@@ -458,7 +461,7 @@ none
 no user
 ```
 
-注意：Gofa 的 `T?` 只在你显式写 `T?` 时出现。Go 返回的指针、接口、通道、函数值保留 Go 的 nil 语义，不会自动包装成 `T?`；调用 Go API 时按 Go 习惯用 `== nil` 检查。
+Go 返回的指针、接口、切片、映射、通道、函数值都会自动转成可选值。`let data = os.ReadFile(path)` 在错误传播后得到 `List<byte>?`。如果缺失和空文件在业务上等价，可以写 `let data = os.ReadFile(path) ?? []`。
 
 ## 10. 接口与泛型
 
@@ -536,7 +539,7 @@ test "answer" {
 
 ## 12. 完整小程序：把前面内容串起来
 
-下面这个单文件例子使用结构体、枚举、`match`、`List`、`throws`/`try`/`catch`、`std/text`，可以直接保存为 `tasks.gofa` 后用 `gofa run tasks.gofa` 运行：
+下面这个单文件例子使用结构体、枚举、`match`、`List`、`throws`/`catch`、`std/text`，可以直接保存为 `tasks.gofa` 后用 `gofa run tasks.gofa` 运行：
 
 ```gofa runnable
 import std "text"
@@ -562,7 +565,7 @@ fn parseTask(raw: string) -> Task throws {
     if title == "" {
         throw error("empty title")
     }
-    let priority = try text.parseInt(parts[1])
+    let priority = text.parseInt(parts[1])
 
     let state = text.trimSpace(parts[2])
     var status = Status.Open
@@ -591,7 +594,7 @@ fn load(data: string) -> List<Task> throws {
     for line in text.splitLines(data) {
         let trimmed = text.trimSpace(line)
         if trimmed != "" {
-            let task = try parseTask(trimmed)
+            let task = parseTask(trimmed)
             tasks.push(task)
         }
     }
@@ -600,7 +603,7 @@ fn load(data: string) -> List<Task> throws {
 
 fn main() {
     let data = "write docs|2|open\nship beta|1|done\n"
-    let tasks = try load(data) catch err {
+    let tasks = load(data) catch err {
         println("load failed: ${err}")
         return
     }
@@ -622,23 +625,23 @@ fn main() {
 | 声明变量 | `let x = 1` / `var x = 1` | 用 `:=` 或 `var x int`（那是 Go） |
 | 修改函数参数 | `fn f(mut x: int)`，调用 `f(mut a)` | 忘了在调用点写 `mut` |
 | 函数返回 | `fn f() -> int`，返回值写 `return 1` 或 `=> 1` | 公开函数省略返回类型 |
-| 可能失败 | `fn f() -> T throws`，调用 `let x = try f()` | 忘记 `throws` 或直接裸调用 |
-| 忽略结果 | `discard f()`；想传播错误写 `discard try f()` | 用 `_ = f()` |
+| 可能失败 | `fn f() -> T throws`，调用 `let x = f()` | 未声明 `throws` 且未处理错误 |
+| 忽略结果 | `discard f()`；想传播错误写 `f()` | 用 `_ = f()` |
 | 条件 | `if x > 0 { ... }` | 给条件加括号 `if (x > 0)` |
 | 多分支条件 | 有值/语句级 `if` 均可写 `else if` | — |
-| 循环 | `for x in xs { ... }`、`for i in 0..<3 { ... }`、`while cond { ... }`、`for cond { ... }`、`loop { ... }`；各类循环都支持 `break`/`continue` | — |
+| 循环 | `for x in xs { ... }`、`for i in 0..<3 { ... }`、`for cond { ... }`、`loop { ... }`；各类循环都支持 `break`/`continue` | — |
 | Map 字面量 | `var m: Map<string, int> = { "a": 1 }` | 写 `Map<string, int> { "a": 1 }` |
 | 取 Map 值 | `m["a"] ?? 0` 或 `let (v, ok) = m.getEntry("a")` | 把 `getEntry` 当普通表达式用 |
-| 枚举匹配 | 表达式 `match` 或语句级 `match`，均覆盖所有分支 | 表达式 `match` 分支里直接写 `throw` |
+| 枚举匹配 | `match` 覆盖所有分支，块末表达式提供结果 | 把带守卫的分支当作兜底 |
 | 打印 | `println("hi", x)` | 把 `print`/`println` 当字符串方法 |
-| 可选值 | `T?`、`nil`、`if let`、`??`、`?.field` | 对 Go 指针套用 Gofa `T?`；写 `obj?.method()` |
+| 可选值 | `T?`、`nil`、`if let`、`??`、`?.field` | 写 `obj?.method()` |
 | 导入 Gofa 包 | `import gofa "lib"` | 写成本地文件路径 `import gofa "./lib"` |
 | 测试 | `test "name" { assert ... }` | 写 Go 的 `func TestX(t *testing.T)` |
 
 其他边界：
 
-- 带代码块的 Lambda、嵌套模式、表达式 `match` 分支内直接 `throw`、`?.` 方法调用暂不支持。
-- 把元组当普通值传递暂不支持；元组用于返回和解构，带 `throws` 的元组可用 `try` 解构或 `catch` 提供兜底元组。
+- 带代码块的 Lambda、嵌套模式、`?.` 方法调用暂不支持。
+- 把元组当普通值传递暂不支持；元组用于返回和解构，带 `throws` 的元组可直接解构或 `catch` 提供兜底元组。
 - 字符串插值里可以直接嵌套字符串；`??` 优先级最低，比较时加括号。
 - `Map` 下标不存在时读取返回 `nil`（`V?`）；如果 `V` 本身是可空值，用 `getEntry` 区分。
 - 生成的 Go 是排查性能和运行时问题的依据；用 `gofa emit` 或 `gofa emit --lines` 对照。

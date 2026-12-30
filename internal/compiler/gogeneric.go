@@ -59,6 +59,9 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 		if actual.IsZero() || isVoidType(actual) {
 			continue
 		}
+		if elem, ok := actual.OptionalElem(); ok && goNilableType(pattern) && goNilableType(tc.goTypeOf(elem)) {
+			actual = elem
+		}
 		tc.inferGoPattern(pattern, actual, infer)
 	}
 	tc.inferGoCallbackResults(e, scope, fn, infer, prechecked)
@@ -159,7 +162,7 @@ func (tc *typeChecker) inferGoCallbackResults(e *expr, scope *typedScope, fn *ty
 			}
 			child := newTypedScope(scope)
 			for j, name := range names {
-				child.declare(name, params[j], false)
+				child.declare(name, callbackInput(Type{origin: sig}, params[j]), false)
 			}
 			var actual Type
 			tc.withLambdaContext(Type{}, false, func() {

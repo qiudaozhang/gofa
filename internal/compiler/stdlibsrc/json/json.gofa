@@ -42,14 +42,14 @@ struct Parser {
         }
         let b = self.data[self.pos]
         if b == byte(34) {
-            let text = try self.parseString()
+            let text = self.parseString()
             return Value.String(text)
         }
         if b == byte(123) {
-            return try self.parseObject()
+            return self.parseObject()
         }
         if b == byte(91) {
-            return try self.parseArray()
+            return self.parseArray()
         }
         if b == byte(116) {
             if !self.matchKeyword("true") {
@@ -70,7 +70,7 @@ struct Parser {
             return Value.Null
         }
         if b == byte(45) || isDigit(b) {
-            let number = try self.parseNumber()
+            let number = self.parseNumber()
             return Value.Number(number)
         }
         throw error("unexpected character in JSON at byte ${self.pos}")
@@ -104,7 +104,7 @@ struct Parser {
             }
             if b == byte(92) {
                 self.pos += 1
-                try self.parseEscape(mut out)
+                self.parseEscape(mut out)
                 continue
             }
             if int(b) < 32 {
@@ -154,13 +154,13 @@ struct Parser {
             return
         }
         if escape == byte(117) {
-            let first = try self.parseHex4()
+            let first = self.parseHex4()
             if first >= 0xD800 && first <= 0xDBFF {
                 if self.pos + 2 > self.length || self.data[self.pos] != byte(92) || self.data[self.pos + 1] != byte(117) {
                     throw error("lone high surrogate in JSON string at byte ${self.pos}")
                 }
                 self.pos += 2
-                let second = try self.parseHex4()
+                let second = self.parseHex4()
                 if second < 0xDC00 || second > 0xDFFF {
                     throw error("invalid surrogate pair in JSON string at byte ${self.pos}")
                 }
@@ -246,7 +246,7 @@ struct Parser {
             }
         }
         let raw = string(self.data[start..<self.pos])
-        let number = try strconv.ParseFloat(raw, 64)
+        let number = strconv.ParseFloat(raw, 64)
         return number
     }
 
@@ -264,7 +264,7 @@ struct Parser {
             return Value.Array(items)
         }
         loop {
-            let item = try self.parseValue()
+            let item = self.parseValue()
             items.push(item)
             self.skipSpace()
             if self.pos >= self.length {
@@ -302,13 +302,13 @@ struct Parser {
             if self.pos >= self.length || self.data[self.pos] != byte(34) {
                 throw error("expected JSON object key at byte ${self.pos}")
             }
-            let key = try self.parseString()
+            let key = self.parseString()
             self.skipSpace()
             if self.pos >= self.length || self.data[self.pos] != byte(58) {
                 throw error("expected ':' after JSON object key at byte ${self.pos}")
             }
             self.pos += 1
-            let item = try self.parseValue()
+            let item = self.parseValue()
             members[key] = item
             self.skipSpace()
             if self.pos >= self.length {
@@ -372,7 +372,7 @@ pub fn parse(text: string) -> Value throws {
     }
     let data = bytes(text)
     var parser = Parser { data: data, length: data.len(), pos: 0, depth: 0 }
-    let value = try parser.parseValue()
+    let value = parser.parseValue()
     parser.skipSpace()
     if parser.pos != parser.length {
         throw error("trailing data in JSON at byte ${parser.pos}")
@@ -388,7 +388,7 @@ pub fn get(value: Value, key: string) -> Value? {
 }
 
 pub fn field(value: Value, key: string) -> Value throws {
-    let members = try objectValue(value)
+    let members = objectValue(value)
     return members[key] ?? throw error("missing JSON field ${key}")
 }
 
@@ -396,14 +396,14 @@ fn arrayItem(items: List<Value>, key: string) -> Value throws {
     if key == "" || strings.HasPrefix(key, "-") || strings.HasPrefix(key, "+") {
         throw error("expected non-negative JSON array index")
     }
-    let index = try strconv.Atoi(key)
+    let index = strconv.Atoi(key)
     return items.get(index) ?? throw error("JSON array index out of range: ${key}")
 }
 
 fn step(value: Value, key: string) -> Value throws {
     return match value {
-        Value.Array(items) => try arrayItem(items, key),
-        _ => try field(value, key),
+        Value.Array(items) => arrayItem(items, key),
+        _ => field(value, key),
     }
 }
 
@@ -412,8 +412,8 @@ pub fn at(value: Value, path: string) -> Value throws {
         return value
     }
     var current = value
-    for part in strings.Split(path, ".") {
-        current = try step(current, part) catch err {
+    for part in (strings.Split(path, ".") ?? []) {
+        current = step(current, part) catch err {
             throw wrap(err, "JSON path ${path} at '${part}'")
         }
     }
@@ -428,7 +428,7 @@ pub fn size(value: Value) -> int throws {
     return match value {
         Value.Array(items) => items.len(),
         Value.Object(members) => members.len(),
-        _ => try failSize(),
+        _ => failSize(),
     }
 }
 
@@ -466,26 +466,26 @@ pub fn typeName(value: Value) -> string {
 pub fn stringValue(value: Value) -> string throws {
     return match value {
         Value.String(text) => text,
-        _ => try failString(),
+        _ => failString(),
     }
 }
 
 pub fn boolValue(value: Value) -> bool throws {
     return match value {
         Value.Bool(flag) => flag,
-        _ => try failBool(),
+        _ => failBool(),
     }
 }
 
 pub fn numberValue(value: Value) -> f64 throws {
     return match value {
         Value.Number(number) => number,
-        _ => try failNumber(),
+        _ => failNumber(),
     }
 }
 
 pub fn intValue(value: Value) -> int throws {
-    let number = try numberValue(value)
+    let number = numberValue(value)
     if math.IsNaN(number) || math.IsInf(number, 0) {
         throw error("expected finite JSON number")
     }
@@ -501,19 +501,19 @@ pub fn intValue(value: Value) -> int throws {
 pub fn arrayValue(value: Value) -> List<Value> throws {
     return match value {
         Value.Array(items) => items,
-        _ => try failArray(),
+        _ => failArray(),
     }
 }
 
 pub fn objectValue(value: Value) -> Map<string, Value> throws {
     return match value {
         Value.Object(members) => members,
-        _ => try failObject(),
+        _ => failObject(),
     }
 }
 
 pub fn encode(value: Value) -> string throws {
-    let data = try encodeFragment(value, 0)
+    let data = encodeFragment(value, 0)
     return string(data)
 }
 
@@ -521,10 +521,10 @@ fn encodeFragment(value: Value, depth: int) -> List<byte> throws {
     return match value {
         Value.Null => bytes("null"),
         Value.Bool(flag) => if flag { bytes("true") } else { bytes("false") },
-        Value.Number(number) => try encodeNumber(number),
-        Value.String(text) => try encodeString(text),
-        Value.Array(items) => try encodeArray(items, depth + 1),
-        Value.Object(members) => try encodeObject(members, depth + 1),
+        Value.Number(number) => encodeNumber(number),
+        Value.String(text) => encodeString(text),
+        Value.Array(items) => encodeArray(items, depth + 1),
+        Value.Object(members) => encodeObject(members, depth + 1),
     }
 }
 
@@ -607,7 +607,7 @@ fn encodeArray(items: List<Value>, depth: int) -> List<byte> throws {
         if index > 0 {
             out.push(byte(44))
         }
-        let fragment = try encodeFragment(item, depth)
+        let fragment = encodeFragment(item, depth)
         for b in fragment {
             out.push(b)
         }
@@ -636,13 +636,13 @@ fn encodeObject(members: Map<string, Value>, depth: int) -> List<byte> throws {
             out.push(byte(44))
         }
         first = false
-        let keyBytes = try encodeString(key)
+        let keyBytes = encodeString(key)
         for b in keyBytes {
             out.push(b)
         }
         out.push(byte(58))
         let item = members[key] ?? Value.Null
-        let fragment = try encodeFragment(item, depth)
+        let fragment = encodeFragment(item, depth)
         for b in fragment {
             out.push(b)
         }
@@ -652,12 +652,12 @@ fn encodeObject(members: Map<string, Value>, depth: int) -> List<byte> throws {
 }
 
 pub fn marshal(value: any) -> string throws {
-    let data = try codec.Marshal(value)
+    let data = codec.Marshal(value) ?? throw error("missing JSON bytes")
     return string(data)
 }
 
 pub fn unmarshal<T>(text: string, mut target: T) -> () throws {
-    try codec.Unmarshal(bytes(text), mut target)
+    codec.Unmarshal(bytes(text), mut target)
 }
 
 // Keep numeric tokens as encoding/json.Number for precise decimal decoding.
@@ -665,10 +665,10 @@ pub fn parseObject(text: string) -> Map<string, any> throws {
     if !codec.Valid(bytes(text)) || !strings.HasPrefix(strings.TrimSpace(text), "{") {
         throw error("expected a single JSON object")
     }
-    let decoder = codec.NewDecoder(strings.NewReader(text))
+    let decoder = codec.NewDecoder(strings.NewReader(text)) ?? throw error("missing JSON decoder")
     decoder.UseNumber()
     var fields: Map<string, any> = {}
-    try decoder.Decode(mut fields)
+    decoder.Decode(mut fields)
     return fields
 }
 
@@ -680,10 +680,10 @@ pub enum Member {
 
 pub fn lookup(fields: Map<string, any>, key: string) -> Member {
     if let value = fields[key] {
-        if value == nil {
-            return Member.Null
+        if let present = typeAs<any>(value) {
+            return Member.Present(present)
         }
-        return Member.Present(value)
+        return Member.Null
     }
     return Member.Missing
 }

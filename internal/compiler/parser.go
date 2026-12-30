@@ -168,11 +168,11 @@ type expr struct {
 	namePos             scanner.Position
 	typ                 Type
 	goAdapter           *goAdapter
-	attempt             bool
+	goResult            goResultMode
 	handler             string
 	recovery            []statement
 	thenBody, elseBody  []statement
-	matchFlow           controlFlow
+	branchFlow          controlFlow
 }
 
 const maxParseDepth = 256
@@ -977,6 +977,8 @@ func (p *parser) ifStatement(st statement) statement {
 			start := p.pos.Offset
 			nestedPos := p.pos
 			p.next()
+			p.enter()
+			defer p.leave()
 			nested := p.ifStatement(statement{pos: nestedPos})
 			st.other = []statement{nested}
 			st.otherStart = start
@@ -1033,12 +1035,8 @@ func (p *parser) parseStatement() statement {
 		st.kind = "select"
 		st.body = p.selectCases()
 		return st
-	case p.take("while"):
-		st.kind = "for"
-		st.value = p.expression(0)
-		st.body, span = p.blockRange()
-		st.bodyStart, st.bodyEnd = span.start, span.end
-		return st
+	case p.word == "while":
+		fail(st.pos, "use for instead of while")
 	case p.take("for"):
 		st.kind = "for"
 		if !p.forRangeAhead() {
@@ -1064,10 +1062,6 @@ func (p *parser) parseStatement() statement {
 		return st
 	case p.take("if"):
 		return p.ifStatement(st)
-	case p.take("match"):
-		st.kind = "match"
-		st.value = p.match(st.pos, true)
-		return st
 	case p.word == "let" || p.word == "var":
 		st.mutable = p.word == "var"
 		p.next()
@@ -1124,7 +1118,7 @@ func (p *parser) parseStatement() statement {
 		st.kind = "discard"
 	case p.take("return"):
 		st.kind = "return"
-		if p.word == "}" || p.word == ";" || p.pos.Line > st.pos.Line {
+		if p.word == "}" || p.word == "," || p.word == ";" || p.pos.Line > st.pos.Line {
 			p.take(";")
 			return st
 		}
@@ -1160,7 +1154,7 @@ func (p *parser) parseStatement() statement {
 		st.value = p.expression(0)
 	}
 	if p.word == "?" {
-		fail(st.pos, "replace postfix ? with try before the call")
+		fail(st.pos, "remove postfix ?: calls propagate automatically in throws functions")
 	}
 	p.take(";")
 	return st
@@ -1238,14 +1232,16 @@ func (p *parser) expression(min int) *expr {
 	if p.word == "if" {
 		return p.ifExpr(pos)
 	}
-	attempt := p.take("try")
+	if p.word == "try" {
+		fail(pos, "remove try: calls propagate automatically in throws functions; use catch to recover")
+	}
 	e := &expr{pos: pos, atom: p.word, atomPos: p.pos}
 	switch p.tok {
 	case scanner.Int, scanner.Float, scanner.String, scanner.RawString, scanner.Char:
 		p.next()
 	case scanner.Ident:
 		if p.take("match") {
-			return p.match(pos, false)
+			return p.match(pos)
 		}
 		if p.take("throw") {
 			e.kind = "raise"
@@ -1276,14 +1272,8 @@ func (p *parser) expression(min int) *expr {
 	case '{':
 		p.next()
 		e.kind = "map"
-		for !p.take("}") {
-			k := p.expression(0)
-			p.need(":")
-			e.args = append(e.args, k, p.expression(0))
-			if !p.take(",") {
-				p.need("}")
-				break
-			}
+		if !p.take("}") {
+			p.mapEntries(e, p.expression(0))
 		}
 	case '(':
 		p.next()
@@ -1400,18 +1390,15 @@ func (p *parser) expression(min int) *expr {
 			e.args = p.items(")", e)
 		}
 	}
-	if attempt {
+	if p.take("catch") {
 		if e.args == nil || e.kind != "" {
-			fail(pos, "try requires a call")
+			fail(pos, "catch requires a call")
 		}
-		e.attempt = true
-		if p.take("catch") {
-			e.handlerPos = p.pos
-			e.handler = p.ident()
-			recovery, span := p.blockRange()
-			e.recovery = recovery
-			e.recoveryStart, e.recoveryEnd = span.start, span.end
-		}
+		e.handlerPos = p.pos
+		e.handler = p.ident()
+		recovery, span := p.blockRange()
+		e.recovery = recovery
+		e.recoveryStart, e.recoveryEnd = span.start, span.end
 	}
 	for precedence[p.word] > min {
 		checkChain()
@@ -1462,5 +1449,21 @@ func (p *parser) recordLiteral(e *expr) {
 			p.need("}")
 			break
 		}
+	}
+}
+
+// mapEntries also handles the first key parsed in a braced match arm.
+func (p *parser) mapEntries(e, key *expr) {
+	for {
+		p.need(":")
+		e.args = append(e.args, key, p.expression(0))
+		if !p.take(",") {
+			p.need("}")
+			return
+		}
+		if p.take("}") {
+			return
+		}
+		key = p.expression(0)
 	}
 }

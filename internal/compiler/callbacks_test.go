@@ -41,8 +41,8 @@ replace example.org/callbacks => ./helper
 
 fn label(value: int) -> string => "v=${value}"
 
-fn writeText(data: List<byte>) -> int throws {
-    let text = string(data)
+fn writeText(data: List<byte>?) -> int throws {
+    let text = string(data ?? [])
     println("write=${text}")
     return len(text)
 }
@@ -68,12 +68,12 @@ fn main() throws {
     let prefix = "cap"
     let handler: cb.Handler = (v) => "${prefix}:${v}"
     println(cb.Run(handler, 9))
-    println(try cb.Consume(writeText, "hi"))
+    println(cb.Consume(writeText, "hi"))
     cb.NotifyAll(notify)
     cb.NotifyAll(() => println("inline-notify"))
-    try cb.GuardIt(verify)
+    cb.GuardIt(verify)
     println("guarded")
-    println(try cb.PairIt(pairValue))
+    println(cb.PairIt(pairValue))
 }
 `)
 	p := runProject(t, root, false)
@@ -101,16 +101,22 @@ func TestHTTPHandlerInterfaceCallbackRuntime(t *testing.T) {
 	put(t, filepath.Join(root, "main.gofa"), `import "net/http"
 
 fn handle(w: http.ResponseWriter, r: http.Request) {
-    let data = bytes("ok:" + r.URL.Path)
-    discard try w.Write(data) catch err {
+    let data = bytes("ok:" + (r.URL?.Path ?? ""))
+    w.Write(data) catch err {
         println(err)
         0
     }
 }
 
+fn handleOptional(w: http.ResponseWriter?, r: *http.Request?) {
+    if let writer = w {
+        if let req = r { handle(writer, req) }
+    }
+}
+
 fn register() {
-    http.Handle("/direct", handle)
-    http.Handle("/lambda", (w, r) => handle(w, r))
+    http.Handle("/direct", handleOptional)
+    http.Handle("/lambda", (w, r) => handleOptional(w, r))
 }
 
 fn main() {
@@ -156,7 +162,7 @@ fn main() { let w: io.Writer = (data) => 1 }`,
 		{
 			"non-throwing callback for error result",
 			`import "io"
-fn write(data: List<byte>) -> int => len(data)
+fn write(data: List<byte>?) -> int => len(data ?? [])
 fn main() { let w: io.Writer = write }`,
 			"callback must declare throws",
 		},

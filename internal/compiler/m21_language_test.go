@@ -80,14 +80,14 @@ func TestDeferDiscardRuntimeAndDiagnostics(t *testing.T) {
 	put(t, filepath.Join(root, "main.gofa"), `import "os"
 
 fn closeQuietly(path: string) throws {
-    let f = try os.OpenFile(path, os.O_CREATE+os.O_WRONLY, 0o600)
+    let f = os.OpenFile(path, os.O_CREATE+os.O_WRONLY, 0o600) ?? throw error("missing Go value")
     defer discard f.Close()
 }
 
 fn main() throws {
     let path = "created.txt"
-    try closeQuietly(path)
-    let info = try os.Stat(path)
+    closeQuietly(path)
+    let info = os.Stat(path)
     println(info != nil)
 }
 `)

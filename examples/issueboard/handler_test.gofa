@@ -2,80 +2,86 @@ import "net/http/httptest"
 import "context" as gocontext
 
 fn request(app: App, method: string, url: string, status: int) -> string throws {
-    let w = httptest.NewRecorder()
-    let r = httptest.NewRequest(method, url, nil)
+    let w = httptest.NewRecorder() ?? throw error("missing recorder")
+    let r = httptest.NewRequest(method, url, nil) ?? throw error("missing request")
     app.serve(w, r)
     if w.Code != status {
-        throw error("unexpected HTTP status ${w.Code} for ${method} ${url}: ${w.Body.String()}")
+        throw error("unexpected HTTP status ${w.Code} for ${method} ${url}: ${(w.Body ?? throw error("missing body")).String()}")
     }
-    return w.Body.String()
+    return (w.Body ?? throw error("missing body")).String()
 }
 
 fn sendStatus(app: App, method: string, url: string, results: Send<int>) {
-    let w = httptest.NewRecorder()
-    let r = httptest.NewRequest(method, url, nil)
-    app.serve(w, r)
-    results <- w.Code
+    if let w = httptest.NewRecorder() {
+        if let r = httptest.NewRequest(method, url, nil) {
+            app.serve(w, r)
+            results <- w.Code
+            return
+        }
+    }
+    results <- 0
 }
 
 test "工单持久化、幂等重复提交与重复关闭" {
-    let dir = try os.MkdirTemp("", "gofa-issues-")
-    defer try os.RemoveAll(dir) catch err { println(err) }
+    let dir = os.MkdirTemp("", "gofa-issues-")
+    defer os.RemoveAll(dir) catch err { println(err) }
     let path = dir + "/test.db"
-    let store = try openStore(path)
+    let store = openStore(path)
     defer discard store.close()
     let app = App { store: store }
-    let body = try request(app, "POST", "/issues?id=issue-1&title=alpha", 201)
+    let body = request(app, "POST", "/issues?id=issue-1&title=alpha", 201)
     var item = Issue { id: "", title: "", priority: 0, closed: false }
-    try json.Unmarshal(bytes(body), mut item)
+    json.Unmarshal(bytes(body), mut item)
     assert item.id == "issue-1" && item.priority == 3 && !item.closed
-    let replay = try request(app, "POST", "/issues?id=issue-1&title=alpha", 200)
+    let replay = request(app, "POST", "/issues?id=issue-1&title=alpha", 200)
     assert replay == body
-    discard try request(app, "POST", "/issues?id=issue-1&title=other", 409)
+    request(app, "POST", "/issues?id=issue-1&title=other", 409)
     let url = "/issues?id=" + item.id
-    assert try request(app, "GET", url, 200) == body
-    let updated = try request(app, "PATCH", url, 200)
+    assert request(app, "GET", url, 200) == body
+    let updated = request(app, "PATCH", url, 200)
     assert strings.Contains(updated, "\"Closed\":true")
-    discard try request(app, "PATCH", url, 409)
-    discard try request(app, "GET", "/issues?id=none", 404)
-    discard try request(app, "GET", "/issues", 400)
-    discard try request(app, "POST", "/issues?title=a&priority=9", 400)
-    discard try request(app, "POST", "/issues?title=%20", 400)
-    discard try request(app, "DELETE", url, 405)
+    request(app, "PATCH", url, 409)
+    request(app, "GET", "/issues?id=none", 404)
+    request(app, "GET", "/issues", 400)
+    request(app, "POST", "/issues?title=a&priority=9", 400)
+    request(app, "POST", "/issues?title=%20", 400)
+    request(app, "DELETE", url, 405)
 }
 
 test "初始化生命周期、超时、取消与关闭" {
-    let dir = try os.MkdirTemp("", "gofa-issues-")
-    defer try os.RemoveAll(dir) catch err { println(err) }
-    let store = try openStore(dir + "/lifecycle.db")
+    let dir = os.MkdirTemp("", "gofa-issues-")
+    defer os.RemoveAll(dir) catch err { println(err) }
+    let store = openStore(dir + "/lifecycle.db")
     let app = App { store: store }
-    discard try request(app, "POST", "/issues?title=live", 201)
+    request(app, "POST", "/issues?title=live", 201)
 
-    let (expiredCtx, stopExpired) = gocontext.WithTimeout(gocontext.Background(), 0)
+    let (expiredCtx, maybeStopExpired) = gocontext.WithTimeout(gocontext.Background(), 0)
+    let stopExpired = maybeStopExpired ?? throw error("missing cancel function")
     defer stopExpired()
-    let expiredReq = httptest.NewRequest("GET", "/issues?id=missing", nil).WithContext(expiredCtx)
-    let expiredRec = httptest.NewRecorder()
+    let expiredReq = (httptest.NewRequest("GET", "/issues?id=missing", nil) ?? throw error("missing request")).WithContext(expiredCtx) ?? throw error("missing request")
+    let expiredRec = httptest.NewRecorder() ?? throw error("missing recorder")
     app.serve(expiredRec, expiredReq)
     assert expiredRec.Code == 504
 
-    let (canceledCtx, stopCanceled) = gocontext.WithCancel(gocontext.Background())
+    let (canceledCtx, maybeStopCanceled) = gocontext.WithCancel(gocontext.Background())
+    let stopCanceled = maybeStopCanceled ?? throw error("missing cancel function")
     stopCanceled()
-    let canceledReq = httptest.NewRequest("GET", "/issues?id=missing", nil).WithContext(canceledCtx)
-    let canceledRec = httptest.NewRecorder()
+    let canceledReq = (httptest.NewRequest("GET", "/issues?id=missing", nil) ?? throw error("missing request")).WithContext(canceledCtx) ?? throw error("missing request")
+    let canceledRec = httptest.NewRecorder() ?? throw error("missing recorder")
     app.serve(canceledRec, canceledReq)
     assert canceledRec.Code == 503
 
-    try store.close()
-    let closedReq = httptest.NewRequest("GET", "/issues?id=missing", nil)
-    let closedRec = httptest.NewRecorder()
+    store.close()
+    let closedReq = httptest.NewRequest("GET", "/issues?id=missing", nil) ?? throw error("missing request")
+    let closedRec = httptest.NewRecorder() ?? throw error("missing recorder")
     app.serve(closedRec, closedReq)
     assert closedRec.Code == 500
 }
 
 test "并发重复提交与并发读取" {
-    let dir = try os.MkdirTemp("", "gofa-issues-")
-    defer try os.RemoveAll(dir) catch err { println(err) }
-    let store = try openStore(dir + "/concurrent.db")
+    let dir = os.MkdirTemp("", "gofa-issues-")
+    defer os.RemoveAll(dir) catch err { println(err) }
+    let store = openStore(dir + "/concurrent.db")
     defer discard store.close()
     let app = App { store: store }
     let results = channel<int>(8)

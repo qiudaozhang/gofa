@@ -11,9 +11,9 @@ Gofa 以 Go 为编译目标，不需要重写运行时或放弃 Go 工具链、�
 | 变量 | `var x int = 1`、`y := 2` | `var x: int = 1`、`let y = 2`（不可变）、`var y = 2` |
 | 函数 | `func add(a, b int) int` | `fn add(a: int, b: int) -> int => a + b`；公开函数写 `pub fn` |
 | 参数修改 | 指针或切片引用 | `mut x: int` 在签名和调用点写出修改；`mut value` |
-| 错误 | `func f() (int, error)` + `if err != nil` | `fn f() -> int throws` + `try f()` / `try ... catch` / `throw` / `wrap` |
-| 多返回值与错误 | `v, err := g()` | Go 多用 `let (v, err) = raw g()` 或 `let v = try goCall()`；Gofa 函数可用 `-> (A, B)` 与 `let (a, b) = f()` |
-| “没有值” | `(T, bool)`、指针、哨兵错误 | Go 指针/接口保持 Go nil 语义；Gofa 业务缺值用 `T?` + `if let` / `?.` / `??` / `match ... nil, Some(x)` |
+| 错误 | `func f() (int, error)` + `if err != nil` | `fn f() -> int throws` + `f()` / `catch` / `throw` / `wrap` |
+| 多返回值与错误 | `v, err := g()` | Go 多用 `let (v, err) = raw g()` 或 `let v = goCall()`；Gofa 函数可用 `-> (A, B)` 与 `let (a, b) = f()` |
+| “没有值” | `(T, bool)`、指针、哨兵错误 | Go 可空结果与 Gofa 业务缺值统一用 `T?` + `if let` / `?.` / `??` / `match ... nil, Some(x)` |
 | 结构体 | `type T struct { ... }` + 方法接收者 | `struct T { field: T }` + 结构体内 `fn method() -> R`（`self`） |
 | 枚举/状态 | `const` + `switch` | `enum` + `match`，穷尽检查缺失分支（`gofa.non-exhaustive-match`）；常量可写顶层 `const MAX = ...` |
 | 接口 | 隐式实现 | 显式方法集满足接口；多方法约束用 `struct` 方法实现 |
@@ -45,7 +45,7 @@ Gofa 写法（可运行）：
 import "strconv"
 
 fn parse(text: string) -> int throws {
-    let n = try strconv.Atoi(text)
+    let n = strconv.Atoi(text)
     return n
 }
 
@@ -55,7 +55,7 @@ fn lookup(found: bool) -> string? {
 }
 
 fn main() {
-    let number = try parse("42") catch err {
+    let number = parse("42") catch err {
         println("retry")
         0
     }
@@ -73,9 +73,9 @@ value none
 
 要点：
 
-- `try` 必须出现，错误不会静默丢弃；未处理得到 `gofa.unhandled-error`。`try expr catch err { ... }` 的 catch 分支需产生与成功结果兼容的值，或 `return`/`throw` 退出。
+- `throws` 函数默认传播错误，错误不会静默丢弃；未处理得到 `gofa.unhandled-error`。`expr catch err { ... }` 的 catch 分支需产生与成功结果兼容的值，或 `return`/`throw` 退出。
 - 字符串支持 `.bytes()`/`.runes()`/`.byteLen()` 与开放切片 `s[i..]`/`s[..]`；rune 字面量写作 `'a'`；插值内可直接嵌套字符串字面量。
-- 清理调用可写 `defer discard f()` 显式丢弃结果与错误，或 `defer try f() catch err {}` 处理错误。
+- 清理调用可写 `defer discard f()` 显式丢弃结果与错误，或 `defer f() catch err {}` 处理错误。
 - `wrap(err, "parse")` 使用 `%w` 语义，保留 Go 错误链。
 - 可选值不是指针：整数/字符串零值仍是有效值，`nil` 与零值可区分。
 
@@ -119,13 +119,35 @@ next queued
 
 - 继续使用 `go.mod`：`import "example.org/mod/pkg"` 调用 Go 包，别名 `import "example.org/mod/pkg" as p`。
 - Go 的 `(T, error)` 通过 `throws` 映射为 `T`；需要保留有效数据与底层 `error` 时用 `raw call()` 解构。
-- Go 单 `error` 返回在 `let e = helper.Err()`、`throw helper.Err()` 中作为 `error` 值；`try helper.Close()`、`discard` 与直接语句继续按 `throws` 检查，未处理报 `gofa.unhandled-error`。
-- Go 的指针、接口、通道和函数返回值保留 Go nil 语义，不自动包装成 `T?`；可直接 `== nil` / 赋 `nil`，指针参数可写 `*T`。需要空指针保护时写显式检查，不要添加 `?? throw`。
+- Go 单 `error` 返回在 `let e = helper.Err()` 中为 `error?`，用 `if let err = e { throw err }` 抛出存在的错误；`helper.Close()`、`discard` 与直接语句继续按 `throws` 检查，未处理报 `gofa.unhandled-error`。
+- Go 返回的可空值自动推断为 `T?`。例如 `http.NewServeMux()` 返回 `*http.ServeMux?`，调用方法前用 `if let` 或 `?? throw` 解包。传回兼容的可空 Go 参数时，编译器自动还原 nil 或原值。
 - 从 Go 调用推断出的类型（如 `context.Context`）会在生成代码使用它的成员时自动导入对应包；`gofa test` 的失败位置映射回 `_test.gofa` 源行。
-- Go 函数值、结构体回调字段、单方法接口（`http.Handler` 等）可直接调用或由函数/Lambda 适配；Gofa 结构体方法值（如 `app.handle`）也可直接作为 Go 回调；多方法 Go 接口需要显式结构体方法。
+- Go 函数声明可以直接调用。Go 函数变量和函数字段先用 `if let` 或 `??` 解包。向 Go 传递具名函数或方法值时，可空参数声明为 `T?`，例如 `fn handle(w: http.ResponseWriter?, r: *http.Request?)`。Lambda 自动推断可选参数。单方法接口（如 `http.Handler`）也支持这种适配。
 - Go 的泛型类型/函数可用于 Gofa 本地类型、枚举、可选类型作为类型实参；`go/types` 在生成后兜底检查。
 - 生成 Go 保留公开 API：Go 调用方可以 `import` 生成的 Go 包；跨包可选值经 `GofaUnwrap`/`GofaMakeOption` 转换。
 - 详细互操作测试与已知边界见 [M18 记录](Engineering-M18.md) 和 [根 README](../README.md)。
+
+下面的例子只解析地址。`url.Parse` 的错误自动传播，成功返回的指针通过 `?.Host` 读取字段。`split` 将两个成功结果直接转发给调用方。
+
+```gofa runnable
+import "net"
+import "net/url"
+
+fn split(addr: string) -> (string, string) throws {
+    return net.SplitHostPort(addr)
+}
+
+fn main() throws {
+    let u = url.Parse("https://example.org:8080/path")
+    let addr = u?.Host ?? "localhost:80"
+    let (host, port) = split(addr)
+    println(host, port)
+}
+```
+
+```text runnable-output
+example.org 8080
+```
 
 ## 迁移步骤建议
 
@@ -137,7 +159,7 @@ next queued
 
 ## 常见差异与边界
 
-- 没有隐式错误忽略；必须 `try`、`catch`、`discard` 或 `throw`。
+- `throws` 函数自动传播错误，忽略错误必须显式写 `discard`。
 - 不支持默认参数、命名实参、可失败 Lambda、嵌套模式及动态值的隐式类型转换；对应场景继续调用 Go 或写显式辅助函数。
 - 方法声明必须写在结构体或接口块内；转发、指针/值接收者等细节由编译器生成并交给 Go 校验。
 - 无完整 DAP 调试器；运行时 panic 堆栈会定位到 `.gofa` 源文件与行号，可用 `gofa emit --lines` 查看对应生成 Go，见[诊断手册](Diagnostics.md#运行时故障定位)。
@@ -159,7 +181,7 @@ fn quantity(raw: any) -> f64 throws {
 fn main() throws {
     let row: Map<string, any> = {"quantity": 2.5}
     let items: List<any> = [row]
-    println(try quantity(items))
+    println(quantity(items))
 }
 ```
 
@@ -167,4 +189,8 @@ fn main() throws {
 2.5
 ```
 
-`typeAs<T>(raw)` 返回 `T?`，与 Go 的 `value, ok := raw.(T)` 对应。类型不匹配和空接口返回缺值。接口中持有的带类型 nil 指针仍能匹配，解包后应按 Go 规则判断指针是否为 nil。它不会把字符串解析为数字，也不会把 `float64` 截成 `int`。使用 `UseNumber` 的 Go 解码器应先按实际类型提取 `json.Number`。对未解码的文本，优先使用 [std/json](Standard-Library.md#stdjson)。
+`typeAs<T>(raw)` 返回 `T?`，与 Go 的 `value, ok := raw.(T)` 对应。类型不匹配和空接口返回缺值。接口中持有的带类型 nil 指针在提取为指针时得到缺值。它不会把字符串解析为数字，也不会把 `float64` 截成 `int`。使用 `UseNumber` 的 Go 解码器应先按实际类型提取 `json.Number`。对未解码的文本，优先使用 [std/json](Standard-Library.md#stdjson)。
+
+### 迁移旧版错误语法
+
+把 `try f()` 改为 `f()`，把 `try f() catch err { ... }` 改为 `f() catch err { ... }`。原来的 `discard try f()` 应改成直接调用 `f()`，这样仍会传播错误。保留 `discard f()` 会同时丢弃错误。

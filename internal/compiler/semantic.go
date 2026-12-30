@@ -155,8 +155,6 @@ func (v *validator) block(body []statement, scope *localScope) {
 			if s.other != nil {
 				v.block(s.other, newScope(scope, s.otherStart, s.otherEnd))
 			}
-		case "match":
-			v.matchExpr(s.value, scope)
 		case "loop":
 			v.block(s.body, newScope(scope, s.bodyStart, s.bodyEnd))
 		case "return", "arrow", "throw", "assert", "defer", "go", "discard", "expr":
@@ -229,7 +227,7 @@ func (v *validator) expr(e *expr, scope *localScope) {
 		}
 		return
 	}
-	if e.raw && (e.base == nil || e.args == nil || e.attempt) {
+	if e.raw && (e.base == nil && !scope.has(e.atom) || e.args == nil || e.handler != "") {
 		v.diags.report(e.pos, "raw requires a direct Go call")
 		return
 	}
@@ -287,11 +285,7 @@ func (v *validator) matchExpr(e *expr, scope *localScope) {
 		if arm.guard != nil {
 			v.expr(arm.guard, child)
 		}
-		if arm.statement {
-			v.block(arm.body, child)
-		} else {
-			v.expr(arm.result, child)
-		}
+		v.block(arm.body, child)
 	}
 }
 
@@ -312,6 +306,10 @@ func (v *validator) call(e *expr, scope *localScope) {
 			switch obj := obj.(type) {
 			case *types.Func:
 				if !obj.Exported() {
+					v.diags.report(e.pos, "unknown Go function %s", full)
+				}
+			case *types.Var:
+				if _, ok := obj.Type().Underlying().(*types.Signature); !ok || !obj.Exported() {
 					v.diags.report(e.pos, "unknown Go function %s", full)
 				}
 			case *types.TypeName:

@@ -23,7 +23,7 @@ fn parseLine(raw: string, line: int) -> Task? throws {
         throw error("第 ${line} 行缺少 |")
     }
 
-    let priority = try strconv.Atoi(strings.TrimSpace(head)) catch err {
+    let priority = strconv.Atoi(strings.TrimSpace(head)) catch err {
         throw wrap(err, "第 ${line} 行优先级无效")
     }
     let title = strings.TrimSpace(tail)
@@ -34,10 +34,10 @@ fn parseLine(raw: string, line: int) -> Task? throws {
 }
 
 fn load(path: string) -> List<Task> throws {
-    let data = try os.ReadFile(path)
+    let data = os.ReadFile(path) ?? []
     var tasks: List<Task> = []
-    for (i, raw) in strings.Split(string(data), "\n").enumerated() {
-        if let task = try parseLine(raw, i + 1) {
+    for (i, raw) in (strings.Split(string(data), "\n") ?? []).enumerated() {
+        if let task = parseLine(raw, i + 1) {
             tasks.push(task)
         }
     }

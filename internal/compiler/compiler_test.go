@@ -71,16 +71,16 @@ func TestM1Diagnostics(t *testing.T) {
 		{"pub fn foo() {} fn main() {}", "explicit return type"},
 		{"fn main()! {}", "replace !"},
 		{"fn main() { throw error(\"oops\") }", "throw requires throws"},
-		{"fn main() { try println(1) }", "does not throw"},
-		{"fn f() throws {} fn main() { try f() }", "or a catch"},
+		{"fn main() { println(1) catch err {} }", "does not throw"},
+		{"fn f() throws {} fn main() { f() }", "declare throws or use a catch block"},
 		{"fn main() { f() } fn f() throws {}", "gofa.unhandled-error"},
 		{"import \"fmt\"\nfn main() {\n    fmt.Println(1)\n}", "bad.gofa:3:5: gofa.unhandled-error"},
 		{"fn f() => f() fn main() {}", "recursive inference"},
 		{"fn f(b: bool) { if b { return 1 } } fn main() {}", "missing return"},
 		{"fn f(b: bool) { if b { return 1 } return false } fn main() {}", "cannot use"},
 		{"fn main() {\n println(1 + false)\n}", "bad.gofa:2:"},
-		{"fn main() { let x = try f() catch e {} } fn f() -> int throws { return 1 }", "catch must yield"},
-		{"fn main() { try f() catch e { return } } fn f() throws { throw 42 }", "cannot use"},
+		{"fn main() { let x = f() catch e {} } fn f() -> int throws { return 1 }", "catch must yield"},
+		{"fn main() { f() catch e { return } } fn f() throws { throw 42 }", "cannot use"},
 	}
 	for _, tc := range cases {
 		_, err := Compile("bad.gofa", strings.NewReader(tc.src))
@@ -94,25 +94,25 @@ func TestM1Execution(t *testing.T) {
 	src := `
 import "strconv"
 fn main() throws {
-    if false && try check() { println("unexpected") }
-    if true || try check() { println("short") }
-    if try check() && true { println(double(try number("6"))) }
-    let fallback = try number("bad") catch err {
+    if false && check() { println("unexpected") }
+    if true || check() { println("short") }
+    if check() && true { println(double(number("6"))) }
+    let fallback = number("bad") catch err {
         println("fallback")
         42
     }
-    try display(fallback)
-    try broken() catch err { println(err) }
+    display(fallback)
+    broken() catch err { println(err) }
     discard broken()
-    try stop() catch err { println(err) }
+    stop() catch err { println(err) }
 }
 fn check() throws { println("once") return true }
 pub fn double(n: int) -> int => n * 2
-fn number(text: string) throws => try strconv.Atoi(text)
+fn number(text: string) throws => strconv.Atoi(text)
 pub fn display(n: int) -> () throws { println(n) }
 fn broken() throws { throw error("broken") }
 fn stop() throws {
-    try broken() catch err { throw wrap(err, "reason") }
+    broken() catch err { throw wrap(err, "reason") }
 }
 `
 	code, err := Compile("test.gofa", strings.NewReader(src))

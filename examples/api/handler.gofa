@@ -2,20 +2,21 @@ import "net/http"
 import "encoding/json"
 
 fn listTasks(w: http.ResponseWriter, r: http.Request) {
-    let tasks = try load("tasks.txt") catch err {
+    let tasks = load("tasks.txt") catch err {
         println(err)
         http.Error(w, "读取失败", 500)
         return
     }
     let titles = tasks.map(t => t.title)
-    let data = try json.Marshal(titles) catch err {
+    let data = json.Marshal(titles) catch err {
         println(err)
         http.Error(w, "编码失败", 500)
         return
     }
-    let headers = w.Header()
-    headers.Set("Content-Type", "application/json")
-    discard try w.Write(data) catch err {
+    if let headers = w.Header() {
+        headers.Set("Content-Type", "application/json")
+    }
+    w.Write(data) catch err {
         println("响应写入失败", err)
         0
     }

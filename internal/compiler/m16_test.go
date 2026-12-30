@@ -45,8 +45,8 @@ fn main() {
     println(grade(70), grade(50))
     println(choose(true), choose(false))
     println(withReturn(true), withReturn(false))
-    let handled = try withThrow(true) catch err { -1 }
-    let ok = try withThrow(false) catch err { -1 }
+    let handled = withThrow(true) catch err { -1 }
+    let ok = withThrow(false) catch err { -1 }
     println(handled, ok)
     println(label(true, false), label(false, true), label(false, false))
     println(side(true), side(false))

@@ -2,7 +2,7 @@
 
 [路线图](Roadmap.md) · [M21 工程记录](Engineering-M21.md) · [语言参考](Language-Reference.md) · [标准库索引](Standard-Library.md)
 
-本清单记录 M21 完成后进入 Beta 试用时的候选范围：语法、标准库公开 API、CLI、生成 Go 边界和已知限制。候选期内只修复缺陷、文档与已确认的兼容性问题；任何破坏此清单的变化都先记录迁移说明并重新执行受影响的验收。当前版本为 `0.0.2-beta`，公开 Beta 预览期统一采用 `0.0.x-beta`；项目采用 MIT 许可证。
+本清单记录 M21 完成后进入 Beta 试用时的候选范围：语法、标准库公开 API、CLI、生成 Go 边界和已知限制。候选期内只修复缺陷、文档与已确认的兼容性问题；任何破坏此清单的变化都先记录迁移说明并重新执行受影响的验收。当前版本为 `0.0.3-beta`，公开 Beta 预览期统一采用 `0.0.x-beta`；项目采用 MIT 许可证。
 
 仓库开发版在首批 Beta 命令基础上增加了 `run <路径> -- 参数...` 和 `build --replace -o 输出`，均为显式选用。后续开发版还增加了 `typeAs<T>` 精确类型断言及 `json.at`、`json.size`，不做隐式转换。第三轮开发版加入 `std/dynamic`、`std/row` 和结构体 JSON 字段映射。下方清单保留已发布 Beta 的范围。见[试用记录](Beta-Trials.md)。
 
@@ -13,11 +13,11 @@
 - **声明**：`fn`（`-> R`、`throws`、`=> expr`、泛型 `<T: Constraint>`）、`pub`、`const`（可 `pub`）、`struct`（字段与方法，`pub` 字段/方法，`mut fn`）与 `impl Name { ... }` 方法块、`enum`（带载荷变体）、`interface`、`test "名称" { ... }` 与 `assert`。
 - **类型**：`int`、`i64`、`bool`、`string`、`byte`、`rune`，定宽整数/浮点及短别名（`int8`…`uint64`、`i8`/`u8`/`i16`/`u16`/`i32`/`u32`/`i64`/`u64`、`float32`/`float64`、`f32`/`f64`）；`List<T>`、`Map<K, V>`、`T?`、`*T`、函数类型 `fn(...) -> R`、通道 `Send<T>`/`Recv<T>`/`channel<T>()`、泛型实例。
 - **字面量与表达式**：整数/浮点/rune `'a'`/字符串与插值 `"${expr}"`/原始字符串反引号、列表与 Map 字面量、记录字面量、Lambda（`x => expr`、`(a, b) => expr`、`() => expr`，仅表达式体）、范围 `a..<b`/`a..=b`、开放切片 `xs[i..<j]`/`xs[i..]`/`xs[..<j]`/`xs[..]`、可选访问 `?.`/`??`、`if/else` 表达式、`match`（枚举/字面量/`|`/守卫/`_`/`nil`/`Some`，穷尽检查 `gofa.non-exhaustive-match`）。
-- **语句与控制流**：`let`/`var`、元组解构与 `_`、结构体按字段名解构、`if`/`if let`（含语句级 `else if`）、`for` 区间/集合/`.enumerated()`/通道与条件循环、`while`、`loop`、`match` 独立语句（块或单语句分支）、`return`、`defer`/`defer discard`、`go`、`select` 与 `default`；`break`/`continue` 可用于各类循环。
-- **错误与可选值**：`throws`、`try`、`try ... catch err`、`throw`、`wrap`、`raw`、`error(...)`、`discard`、`T?`/`nil`/`if let`/`?.`/`??`；支持带 `throws` 的元组返回（`let (a, b) = try f()`）；Go 单 `error` 上下文规则与 Go nil 语义（见[语言参考](Language-Reference.md)）。
+- **语句与控制流**：`let`/`var`、元组解构与 `_`、结构体按字段名解构、`if`/`if let`（含语句级 `else if`）、`for` 区间/集合/`.enumerated()`/通道与条件循环、`loop`、`match`（可独立使用，支持块分支和直接 `throw`）、`return`、`defer`/`defer discard`、`go`、`select` 与 `default`；`break`/`continue` 可用于各类循环。
+- **错误与可选值**：`throws`、`catch err { ... }`、`throw`、`wrap`、`raw`、`error(...)`、`discard`、`T?`/`nil`/`if let`/`?.`/`??`；支持带 `throws` 的元组返回（`let (a, b) = f()`）；Go 单 `error` 上下文规则与 Go nil 语义（见[语言参考](Language-Reference.md)）。
 - **字符串与集合内建方法**：`string.len`/`byteLen`/`bytes`/`runes`；`List.len`/`push`/`get`/`filter`/`map`/`sortedBy`/`take`/`clone`；`Map` 下标、`let (value, ok) = map.getEntry(key)`（仅两变量解构，`value` 为普通 `V`）、`len`、`remove`、`clone`；Map 字面量为 `{ key: value }` 并由类型上下文推断类型。
 - **Go 互操作**：Go 函数/方法/字段/常量/变量/泛型调用，`as` 别名，`*T` 指针，单方法接口函数/Lambda 适配，显式结构体方法实现多方法 Go 接口，Go 函数值与回调，`mut` 引用修改，公开 Gofa API 生成 Go 导出形式与可选值边界 `GofaUnwrap`/`GofaMakeOption`。
-- **明确不在候选内**：默认参数、命名实参、带块/可失败 Lambda、嵌套模式、`any` 到具体类型动态转换、完整 DAP 调试器、结构体 JSON 反射/标签、标准库独立版本、列表/Map 结构相等比较、表达式 `match` 分支内直接 `throw`、`?.` 方法调用（仅字段访问）。
+- **明确不在候选内**：默认参数、命名实参、带块/可失败 Lambda、嵌套模式、`any` 到具体类型动态转换、完整 DAP 调试器、结构体 JSON 反射/标签、标准库独立版本、列表/Map 结构相等比较、`?.` 方法调用（仅字段访问）。
 
 ## 2. 候选标准库清单
 
@@ -33,7 +33,7 @@
 | `path` | `join`、`clean`、`base`、`dir`、`ext` |
 | `errors` | `is`、`message` |
 | `time` | `Time`；`now`、`fromUnixSeconds`、`fromUnixMillis`、`parseRFC3339`、`formatRFC3339`、`format`、`unixSeconds`、`unixMillis`、`year`、`month`、`day`、`hour`、`minute`、`second`、`weekday`、`addSeconds`、`addDays`、`sleepMillis` |
-| `env` | `Entry { name, value }`；`get`、`getOr`、`has`、`set`、`unset`、`all` |
+| `env` | `En{ name, value }`；`get`、`getOr`、`has`、`set`、`unset`、`all` |
 | `os` | `args`、`executable`、`workingDir` |
 | `json` | `Value`（`Null/Bool/Number/String/Array/Object`）；`parse`、`encode`、`get`、`field`、`typeName`、`stringValue`、`boolValue`、`numberValue`、`intValue`、`arrayValue`、`objectValue` |
 | `context` | `Context`、`Cancel { context }`；`background`、`withCancel`、`withTimeout`、`isDone`、`check`、`isCanceled`、`canceled`、`deadlineExceeded`、`contextOf`、`stop` |
@@ -43,13 +43,13 @@
 - **命令**：`check [--tests]`、`fmt [--check]`、`emit [--lines]`、`run`、`build [-o out] [-no-cache]`、`test [-race]`、`lsp`、`cache clean`、`init [--module path]`、`tidy [--dry-run]`、`vendor [--dry-run]`、`version [--json]`；`./...` 递归用于 `check`/`fmt`/`test`。错误统一写标准错误并以非零退出；`run`/`test` 透传被运行程序的失败退出码。诊断 CLI 格式为 `文件:行:列: error: 信息`（不显示数字编号）；LSP 诊断附带符号 `code`（如 `gofa.unhandled-error`）。
 - **模块布局**：`go.mod` 最低 `go 1.23`；SQLite Issueboard 示例要求 Go 1.26+；内嵌标准库生成到 `__gofa_std/<name>`，跨模块 Gofa 源码生成到 `__gofa_deps/<导入路径>`，vendor 源码清单为 `vendor/gofa-modules.json`，用户不得直接导入保留目录。
 - **生成 Go**：干净输出不包含本地路径与 `//line`；`emit --lines`/运行时映射使用 `.gofa` 源码位置。公开 Gofa 函数/结构体/枚举/方法生成可调用的 Go 导出 API；可选值跨 Gofa 包边界使用 `GofaUnwrap`/`GofaMakeOption`/`__gofaOption[T]`。内部 IR、临时变量名、生成文件具体排版与私有辅助函数不作为稳定契约，允许在 Beta 修复中调整。
-- **工具链事实来源**：当前统一 Beta 预览版本 `0.0.2-beta`（`0.0.x-beta` 版本线），组件版本来自 `internal/version`；不承诺按包标准库版本或独立升级。
+- **工具链事实来源**：当前统一 Beta 预览版本 `0.0.3-beta`（`0.0.x-beta` 版本线），组件版本来自 `internal/version`；不承诺按包标准库版本或独立升级。
 
 ## 4. 已知限制
 
 - 调试采用 M20 方案 A：无 DAP、断点、单步或变量查看；用运行时堆栈与 `gofa emit --lines`/生成 Go 调试。
 - 增量分析为包粒度，无函数级增量；`gofa test` 不缓存测试结果。固定项目实测见 [M21 工程记录](Engineering-M21.md) 21.2 与后续生成优化：单文件改动约 188ms，运行时分配为 `81,432 ns/op / 141,328 B/op / 2,304 allocs/op`（等价手写 Go 为 `176,227 ns/op / 100,600 B/op / 2,305 allocs/op`；关键路径以 `gofa emit` 与基准为准）。
-- 不支持默认参数、命名实参、带块或可失败 Lambda、嵌套模式、`any` 到具体类型的动态转换；表达式 `match` 分支不能直接 `throw`（语句级 `match` 分支可写语句）。
+- 不支持默认参数、命名实参、带块或可失败 Lambda、嵌套模式、`any` 到具体类型的动态转换。
 - `std/json` 为递归 `Value` 树，无结构体反射/标签与流式增量编码；`std/time` 无时区数据库/本地化格式；`std/context` 不暴露 `Value` 或自定义 Deadline 构造，阻塞系统调用只能协作式取消。
 - `std/io`/`std/fs` 的单文件覆盖写不是原子替换；`examples/inventory` 等需要原子替换的调用方自行使用同目录临时文件 + 重命名。批量工具不依赖结构体 JSON 反射。
 - 跨包可选值未覆盖公开接口方法签名与枚举载荷；多方法 Go 接口需显式结构体实现；复杂 Go 联合/交叉约束与部分泛型由 `go/types` 校验，诊断可能指向生成阶段。

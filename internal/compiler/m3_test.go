@@ -144,7 +144,7 @@ fn main() {
     var n = 10
     let add: fn(int, int) -> int = (a,b) => a + b + n
     defer println(n)
-    defer try finish(n) catch err { println(err) }
+    defer finish(n) catch err { println(err) }
     n += 1
     let plus = makeAdder(2)
     println(add(1,2), apply(3, plus), apply(4, x => x * n))
@@ -184,8 +184,8 @@ func TestM3Cycle(t *testing.T) {
 func TestM3Negative(t *testing.T) {
 	for src, want := range map[string]string{
 		"fn main(){assert true}":                                                                             "assert outside test",
-		"fn f() throws {} fn main() throws {defer try f()}":                                                  "catch",
-		"fn f() throws {} fn main(){defer try f() catch e {return}}":                                         "return inside",
+		"fn f() throws {} fn main() throws {defer f()}":                                                      "catch",
+		"fn f() throws {} fn main(){defer f() catch e {return}}":                                             "return inside",
 		"fn main(){let (a,b) = raw local()}":                                                                 "direct Go call",
 		"fn main(){let f: fn(int) -> int = (a,b) => a+b}":                                                    "matching fn type",
 		"interface Readable { fn read() -> int } fn use(r: Readable) => r.read() fn main(){println(use(1))}": "does not implement",
@@ -203,12 +203,12 @@ import "os"
 struct Config { pub port: int = 8080 }
 fn main() throws {
     var c = Config {}
-    let data = try os.ReadFile("data")
-    try json.Unmarshal(data, mut c)
+    let data = os.ReadFile("data")
+    json.Unmarshal(data, mut c)
     println(c.port)
-    let file = try os.Open("data")
-    defer try file.Close() catch err { println(err) }
-    let info = try file.Stat()
+    let file = os.Open("data") ?? throw error("missing Go value")
+    defer file.Close() catch err { println(err) }
+    let info = file.Stat() ?? throw error("missing Go value")
     println(info.Name())
 }
 `

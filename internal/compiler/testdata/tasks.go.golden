@@ -100,22 +100,32 @@ func parseLine(raw string, line int) (__gofaOption[Task], error) {
 }
 func load(path string) ([]Task, error) {
 	__gofa2, __gofa1 := os.ReadFile(path)
+	__gofa3 := __gofaOption[[]byte]{item: __gofa2, ok: (__gofa2 != nil)}
 	if __gofa1 != nil {
 		var __gofaZero []Task
 		return __gofaZero, __gofa1
 	}
-	data := __gofa2
+	__gofa4 := __gofa3.item
+	if !__gofa3.ok {
+		__gofa4 = []byte{}
+	}
+	data := __gofa4
 	var tasks []Task = []Task{}
-	__gofa3 := string(data)
-	__gofa4 := strings.Split(__gofa3, "\n")
-	for i, raw := range __gofa4 {
-		__gofa6, __gofa5 := parseLine(raw, (i + 1))
-		if __gofa5 != nil {
+	__gofa5 := string(data)
+	__gofa6 := strings.Split(__gofa5, "\n")
+	__gofa7 := __gofaOption[[]string]{item: __gofa6, ok: (__gofa6 != nil)}
+	__gofa8 := __gofa7.item
+	if !__gofa7.ok {
+		__gofa8 = []string{}
+	}
+	for i, raw := range __gofa8 {
+		__gofa10, __gofa9 := parseLine(raw, (i + 1))
+		if __gofa9 != nil {
 			var __gofaZero []Task
-			return __gofaZero, __gofa5
+			return __gofaZero, __gofa9
 		}
-		if __gofa7 := __gofa6; __gofa7.ok {
-			task := __gofa7.item
+		if __gofa11 := __gofa10; __gofa11.ok {
+			task := __gofa11.item
 			tasks = append(tasks, task)
 		}
 	}

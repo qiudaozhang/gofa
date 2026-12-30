@@ -15,7 +15,7 @@ import "database/sql" as dbsql
 import "fmt"
 
 fn outcome(db: *dbsql.DB) -> string throws {
-    let tx = try sql.begin(context.Background(), db)
+    let tx = sql.begin(context.Background() ?? throw error("missing context"), db)
     defer discard tx.Rollback()
     return match sql.commit(tx) {
         sql.CommitOutcome.Committed => "ok",
@@ -29,20 +29,22 @@ fn stop(cancel: context.CancelFunc, value: any) -> any {
 }
 
 fn main() throws {
-    let db = try dbsql.Open("probe", "")
+    let db = dbsql.Open("probe", "") ?? throw error("missing db")
     defer discard db.Close()
     db.SetMaxOpenConns(1)
-    println(try outcome(db), try outcome(db))
-    let ctx = context.Background()
-    let rows = try db.QueryContext(ctx, "probe")
-    let (child, cancel) = context.WithCancel(ctx)
+    println(outcome(db), outcome(db))
+    let ctx = context.Background() ?? throw error("missing context")
+    let rows = db.QueryContext(ctx, "probe") ?? throw error("missing rows")
+    let (childCtx, stopFn) = context.WithCancel(ctx)
+    let child = childCtx ?? throw error("missing context")
+    let cancel = stopFn ?? throw error("missing cancel function")
     defer cancel()
     let empty: List<Map<string, any>> = []
-    let result = try sql.scanContextWith(child, rows, value => stop(cancel, value)) catch err {
+    let result = sql.scanContextWith(child, rows, value => stop(cancel, value)) catch err {
         println(err)
         empty
     }
-    let next = try sql.query(ctx, db, "probe", [])
+    let next = sql.query(ctx, db, "probe", [])
     println(result.len(), next.len())
 }`))
 	if err != nil {

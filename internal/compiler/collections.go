@@ -89,7 +89,7 @@ func (g *lowerer) literal(e *expr, typ Type) value {
 			fail(e.pos, "empty map needs a type")
 		}
 		for i := 0; i < len(o.values); i += 2 {
-			fields = append(fields, irField{key: renderIRExpr(o.values[i]), value: o.values[i+1]})
+			fields = append(fields, irField{mapKey: o.values[i], value: o.values[i+1]})
 		}
 		typ = typeMap(key, val)
 	}
@@ -168,7 +168,7 @@ func (g *lowerer) loop(s statement) {
 	e := s.value
 	indexed := e.base != nil && e.atom == "enumerated" && e.args != nil
 	if indexed {
-		if len(e.args) != 0 || e.attempt {
+		if len(e.args) != 0 || e.handler != "" {
 			fail(e.pos, "invalid enumerated call")
 		}
 		e = e.base

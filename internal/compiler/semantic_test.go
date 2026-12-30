@@ -64,7 +64,7 @@ func TestSemanticScopes(t *testing.T) {
 		},
 		{
 			"catch binding scope",
-			"fn f() -> int throws { return 1 } fn main() { let x = try f() catch err { 0 }\nprintln(err) }",
+			"fn f() -> int throws { return 1 } fn main() { let x = f() catch err { 0 }\nprintln(err) }",
 			"unknown value err",
 		},
 		{

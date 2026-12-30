@@ -43,14 +43,14 @@ fn main() throws {
     println(text.split("", ","), text.split("a,b,", ","))
     println(text.splitLines(""), text.splitLines("\n"), text.splitLines("a\r\nb\n"), text.splitLines("a\r\nb"))
     println(text.replaceAll("aaa", "a", "b"))
-    println(try text.parseInt("-42"), text.formatInt(-42))
+    println(text.parseInt("-42"), text.formatInt(-42))
 
-    let syntax = try text.parseInt("x") catch err {
-        println(errors.is(err, strconv.ErrSyntax), errors.is(err, strconv.ErrRange))
+    let syntax = text.parseInt("x") catch err {
+        println(errors.is(err, strconv.ErrSyntax ?? throw error("missing syntax error")), errors.is(err, strconv.ErrRange ?? throw error("missing range error")))
         0
     }
-    let overflow = try text.parseInt("999999999999999999999999") catch err {
-        println(errors.is(err, strconv.ErrSyntax), errors.is(err, strconv.ErrRange))
+    let overflow = text.parseInt("999999999999999999999999") catch err {
+        println(errors.is(err, strconv.ErrSyntax ?? throw error("missing syntax error")), errors.is(err, strconv.ErrRange ?? throw error("missing range error")))
         1
     }
     println(syntax, overflow)
@@ -147,17 +147,17 @@ import std "bytes"
 import std "errors"
 
 fn main() throws {
-    let dir = try fs.tempDir("gofa-m17-files-")
+    let dir = fs.tempDir("gofa-m17-files-")
     let nested = path.join(dir, "nested")
-    try fs.makeDirAll(nested)
+    fs.makeDirAll(nested)
     let source = path.join(nested, "input.txt")
     let copy = path.join(nested, "copy.txt")
-    try fs.writeText(source, "你好\nline2")
-    println(try fs.readText(source), (try fs.readBytes(source)).len())
-    let copied = try io.copyFile(source, copy)
-    println(copied, try fs.readText(copy))
-    try fs.writeBytes(copy, bytes.fromString("short"))
-    println(try fs.readText(copy))
+    fs.writeText(source, "你好\nline2")
+    println(fs.readText(source), (fs.readBytes(source)).len())
+    let copied = io.copyFile(source, copy)
+    println(copied, fs.readText(copy))
+    fs.writeBytes(copy, bytes.fromString("short"))
+    println(fs.readText(copy))
 
     var large: List<byte> = []
     for i in 0..<50000 {
@@ -165,26 +165,26 @@ fn main() throws {
     }
     let largePath = path.join(nested, "large.bin")
     let largeCopy = path.join(nested, "large-copy.bin")
-    try fs.writeBytes(largePath, large)
-    let largeCount = try io.copyFile(largePath, largeCopy)
-    let roundTrip = try fs.readBytes(largeCopy)
+    fs.writeBytes(largePath, large)
+    let largeCount = io.copyFile(largePath, largeCopy)
+    let roundTrip = fs.readBytes(largeCopy)
     println(largeCount, roundTrip.len(), bytes.toString(roundTrip) == bytes.toString(large))
 
     let root = error("root cause")
     let wrapped = wrap(wrap(root, "middle"), "outer")
     println(errors.is(wrapped, root), errors.message(wrapped), fs.notExist(root), fs.permission(root))
 
-    let missing = try io.copyFile(path.join(dir, "missing"), path.join(dir, "out")) catch err {
+    let missing = io.copyFile(path.join(dir, "missing"), path.join(dir, "out")) catch err {
         println(fs.notExist(err))
         0
     }
     println(missing)
-    try fs.remove(source)
-    try fs.remove(copy)
-    try fs.remove(largePath)
-    try fs.remove(largeCopy)
-    try fs.remove(nested)
-    try fs.removeAll(dir)
+    fs.remove(source)
+    fs.remove(copy)
+    fs.remove(largePath)
+    fs.remove(largeCopy)
+    fs.remove(nested)
+    fs.removeAll(dir)
 }
 `
 	bin := compileStandaloneBinary(t, src)
@@ -200,9 +200,9 @@ func TestStandardLibraryStdinStdoutStderr(t *testing.T) {
 import std "bytes"
 
 fn main() throws {
-    let data = try io.readStdin()
-    try io.writeStdout("out:${bytes.toString(data)}")
-    try io.writeStderr("err:${data.len()}")
+    let data = io.readStdin()
+    io.writeStdout("out:${bytes.toString(data)}")
+    io.writeStderr("err:${data.len()}")
 }
 `
 	bin := compileStandaloneBinary(t, src)
@@ -224,16 +224,16 @@ import std "path"
 import "os"
 
 fn main() throws {
-    let dir = try fs.tempDir("gofa-m17-perm-")
+    let dir = fs.tempDir("gofa-m17-perm-")
     let locked = path.join(dir, "locked.txt")
-    try fs.writeText(locked, "secret")
-    try os.Chmod(locked, 0o000)
-    let result = try fs.readText(locked) catch err {
+    fs.writeText(locked, "secret")
+    os.Chmod(locked, 0o000)
+    let result = fs.readText(locked) catch err {
         println(fs.permission(err), fs.notExist(err))
         "denied"
     }
-    try os.Chmod(locked, 0o600)
-    try fs.removeAll(dir)
+    os.Chmod(locked, 0o600)
+    fs.removeAll(dir)
     println(result)
 }
 `
@@ -251,9 +251,9 @@ func TestStandardLibraryAssertionFailureCleanup(t *testing.T) {
 	put(t, filepath.Join(root, "main_test.gofa"), `import std "fs"
 
 test "cleanup on failure" {
-    let dir = try fs.tempDir("gofa-m17-clean-")
-    try fs.writeText("location.txt", dir)
-    defer try fs.removeAll(dir) catch err { println("cleanup failed", err) }
+    let dir = fs.tempDir("gofa-m17-clean-")
+    fs.writeText("location.txt", dir)
+    defer fs.removeAll(dir) catch err { println("cleanup failed", err) }
     assert 1 == 2
 }
 `)

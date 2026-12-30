@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -54,6 +55,16 @@ func TestListPreallocationSkippedWhenUnsafe(t *testing.T) {
     var items: List<int> = []
     for i in 0..=2 { items.push(i) }
     return items`, "[012]"},
+		{"match_reference", `
+    var items: List<int> = []
+    for i in 0..<2 {
+        match i {
+            0 => { items.push(9) }
+            _ => {}
+        }
+        items.push(i)
+    }
+    return items`, "[901]"},
 		{"shadowed", `
     var items: List<int> = []
     for i in 0..<2 {
@@ -89,4 +100,18 @@ fn main() { println(show(build())) }
 			}
 		})
 	}
+}
+
+func TestRangePreallocationOverflow(t *testing.T) {
+	runSnippet(t, `
+fn build(n: int) -> List<int> {
+    var items: List<int> = []
+    for i in -2..<n {
+        items.push(i)
+        break
+    }
+    return items
+}
+fn main() { println(build(`+strconv.Itoa(int(^uint(0)>>1))+`).len(), build(2000000000).len()) }
+`, "1 1\n")
 }

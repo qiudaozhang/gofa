@@ -26,25 +26,25 @@ fn unwrapContext(ctx: Context) -> gocontext.Context throws {
 }
 
 pub fn withCancel(parent: Context) -> Cancel throws {
-    let base = try unwrapContext(parent)
+    let base = unwrapContext(parent)
     let (rawContext, stopFunc) = gocontext.WithCancel(base)
-    return Cancel { context: Context { inner: rawContext }, stopFunc: stopFunc }
+    return Cancel { context: Context { inner: rawContext }, stopFunc: stopFunc ?? throw error("missing cancel function") }
 }
 
 pub fn withTimeout(parent: Context, milliseconds: i64) -> Cancel throws {
     if milliseconds < 0 {
         throw error("timeout must not be negative")
     }
-    let base = try unwrapContext(parent)
+    let base = unwrapContext(parent)
     let durationText = strconv.FormatInt(milliseconds, 10) + "ms"
-    let span = try gotime.ParseDuration(durationText)
+    let span = gotime.ParseDuration(durationText)
     let (rawContext, stopFunc) = gocontext.WithTimeout(base, span)
-    return Cancel { context: Context { inner: rawContext }, stopFunc: stopFunc }
+    return Cancel { context: Context { inner: rawContext }, stopFunc: stopFunc ?? throw error("missing cancel function") }
 }
 
 pub fn isDone(ctx: Context) -> bool {
     if let current = ctx.inner {
-        try current.Err() catch err {
+        current.Err() catch err {
             return true
         }
     }
@@ -53,7 +53,7 @@ pub fn isDone(ctx: Context) -> bool {
 
 pub fn check(ctx: Context) -> () throws {
     if let current = ctx.inner {
-        try current.Err()
+        current.Err()
     }
 }
 
@@ -61,9 +61,9 @@ pub fn isCanceled(err: error) -> bool {
     return goerrors.Is(err, gocontext.Canceled) || goerrors.Is(err, gocontext.DeadlineExceeded)
 }
 
-pub fn canceled() -> error => gocontext.Canceled
+pub fn canceled() -> error => gocontext.Canceled ?? error("context canceled")
 
-pub fn deadlineExceeded() -> error => gocontext.DeadlineExceeded
+pub fn deadlineExceeded() -> error => gocontext.DeadlineExceeded ?? error("context deadline exceeded")
 
 pub fn contextOf(cancel: Cancel) -> Context => cancel.context
 

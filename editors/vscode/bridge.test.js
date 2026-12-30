@@ -65,13 +65,13 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     doc.version++;change({document:doc});
     assert.ok((await complete()).some(x=>x.label==='main'));
     assert.equal(diagnostics.length,0);
-    text='fn risky() throws {}\nfn main() throws {\nrisky()\n}\n';
+    text='fn risky() throws {}\nfn main() {\nrisky()\n}\n';
     doc.version++;change({document:doc});
     await complete();
     assert.match(diagnostics[0].message,/unhandled error/);
     const actions=await providers.registerCodeActionProvider.provideCodeActions(doc,{start:{line:2,character:0},end:{line:2,character:5}},{diagnostics});
-    assert.ok(actions.length>=1 && actions[0].title.includes('try'));
-    assert.equal(actions[0].edit.changes[0].text,'try ');
+    assert.ok(actions.length>=1 && actions[0].title.includes('discard'));
+    assert.equal(actions[0].edit.changes[0].text,'discard ');
     const pendingFix=providers.registerCodeActionProvider.provideCodeActions(doc,diagnostics[0].range,{diagnostics});
     doc.version++;
     assert.equal((await pendingFix).length,0);

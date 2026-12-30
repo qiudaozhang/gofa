@@ -18,6 +18,9 @@ type goAdapter struct {
 	fnThrows      bool
 	fnType        Type
 	interfaceType Type
+	liftParams    []bool
+	unwrapResult  bool
+	direct        bool
 }
 
 func isSimpleIdentifier(e *expr) bool {
@@ -125,6 +128,7 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 			result = tc.c.convertGoType(resultGo[0])
 		}
 		fnType := typeFunc(paramTypes, result)
+		fnType.origin = sig
 		actual := tc.lambdaExpr(e, scope, fnType)
 		if actual.IsZero() {
 			return Type{}, true
@@ -151,11 +155,26 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 	if len(params) != len(paramGo) {
 		return reject("cannot use %s as %s: callback expects %d parameters, interface method %s has %d", actualName, want, len(params), method.Name(), len(paramGo))
 	}
+	lift := make([]bool, len(params))
 	for i := range params {
-		actualGo := tc.goTypeOf(params[i])
+		param := params[i]
+		if goNilableType(paramGo[i]) && !param.IsOptional() && actual.origin == nil {
+			return reject("Go callback parameter %d of %s must be optional", i+1, method.Name())
+		}
+		if elem, ok := param.OptionalElem(); ok && goNilableType(paramGo[i]) {
+			param = elem
+			lift[i] = true
+		}
+		actualGo := tc.goTypeOf(param)
 		if actualGo == nil || !types.AssignableTo(paramGo[i], actualGo) {
 			return reject("cannot use %s as %s: parameter %d of %s cannot accept %s", actualName, want, i+1, method.Name(), tc.c.convertGoType(paramGo[i]))
 		}
+	}
+	nativeResult := result
+	unwrap := false
+	if elem, ok := result.OptionalElem(); ok && len(resultGo) > 0 && goNilableType(resultGo[0]) {
+		nativeResult = elem
+		unwrap = true
 	}
 	throws := f != nil && f.throws
 	fnResult := ""
@@ -175,7 +194,7 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 		if result.IsZero() {
 			return reject("cannot use %s as %s: callback has no result for method %s", actualName, want, method.Name())
 		}
-		actualGo := tc.goTypeOf(result)
+		actualGo := tc.goTypeOf(nativeResult)
 		if actualGo == nil || !types.AssignableTo(actualGo, resultGo[0]) {
 			return reject("cannot use %s as %s: result %s is not assignable to %s", actualName, want, result, tc.c.convertGoType(resultGo[0]))
 		}
@@ -187,7 +206,7 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 		if result.IsZero() {
 			return reject("cannot use %s as %s: throwing callback needs a result for method %s", actualName, want, method.Name())
 		}
-		actualGo := tc.goTypeOf(result)
+		actualGo := tc.goTypeOf(nativeResult)
 		if actualGo == nil || !types.AssignableTo(actualGo, resultGo[0]) {
 			return reject("cannot use %s as %s: result %s is not assignable to %s", actualName, want, result, tc.c.convertGoType(resultGo[0]))
 		}
@@ -201,7 +220,7 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 	}
 	e.goAdapter = &goAdapter{
 		methodName: method.Name(), methodParams: methodParams, methodResults: methodResults,
-		fnParams: fnParams, fnResult: fnResult, fnThrows: throws, fnType: typeFunc(params, result), interfaceType: want,
+		fnParams: fnParams, fnResult: fnResult, liftParams: lift, unwrapResult: unwrap, fnThrows: throws, fnType: typeFunc(params, result), interfaceType: want,
 	}
 	return want, true
 }
@@ -224,6 +243,9 @@ func (c *compiler) emitAdapters(src *strings.Builder) {
 			name := fmt.Sprintf("__gofaArg%d", i)
 			params[i] = name + " " + p
 			args[i] = name
+			if i < len(a.liftParams) && a.liftParams[i] {
+				args[i] = renderIRExpr(goOption(irIdent(name), a.fnType.params[i]).code)
+			}
 		}
 		result := ""
 		switch len(a.methodResults) {
@@ -234,7 +256,13 @@ func (c *compiler) emitAdapters(src *strings.Builder) {
 			result = " (" + strings.Join(a.methodResults, ",") + ")"
 		}
 		body := "a.fn(" + strings.Join(args, ",") + ")"
-		if len(a.methodResults) > 0 {
+		if a.unwrapResult {
+			suffix := ""
+			if a.fnThrows {
+				suffix = ",err"
+			}
+			body = "v" + suffix + ":=" + body + ";var out " + a.methodResults[0] + ";if v.ok {out=v.item};return out" + suffix
+		} else if len(a.methodResults) > 0 {
 			body = "return " + body
 		}
 		fmt.Fprintf(src, "func (a %s) %s(%s)%s { %s }\n", a.name, a.methodName, strings.Join(params, ", "), result, body)
@@ -253,6 +281,56 @@ func (g *lowerer) adaptCallback(e *expr) value {
 	} else {
 		inner = g.eval(e)
 	}
-	code := irComposite{typ: a.name, fields: []irField{{key: "fn", value: inner.code}}}
+	var code irExpr = irComposite{typ: a.name, fields: []irField{{key: "fn", value: inner.code}}}
+	if a.direct {
+		code = irSel(code, a.methodName)
+	}
 	return value{code, a.interfaceType}
+}
+
+// A named Gofa callback keeps its declared optional parameters and result.
+// Reuse the interface adapter's method value as the native function.
+func (tc *typeChecker) adaptGoFunction(e *expr, actual, want Type, target types.Type) bool {
+	sig, ok := target.Underlying().(*types.Signature)
+	params, result, fn := actual.Func()
+	if !ok || !fn || sig.Variadic() || len(params) != sig.Params().Len() || sig.Results().Len() > 1 || (sig.Results().Len() == 0) != result.IsZero() {
+		return false
+	}
+	a := &goAdapter{direct: true, methodName: "Invoke", fnType: actual, interfaceType: want}
+	for i, param := range params {
+		gt := sig.Params().At(i).Type()
+		t := param
+		elem, lift := param.OptionalElem()
+		if lift {
+			if !goNilableType(gt) {
+				return false
+			}
+			t = elem
+		}
+		pt := tc.goTypeOf(t)
+		if pt == nil || !types.AssignableTo(gt, pt) {
+			return false
+		}
+		a.liftParams = append(a.liftParams, lift)
+		a.methodParams = append(a.methodParams, tc.c.goType(gt).String())
+		a.fnParams = append(a.fnParams, param.String())
+	}
+	if !result.IsZero() {
+		gt := sig.Results().At(0).Type()
+		t := result
+		if elem, optional := result.OptionalElem(); optional {
+			if !goNilableType(gt) {
+				return false
+			}
+			t = elem
+			a.unwrapResult = true
+		}
+		if !tc.goAssignableToTarget(t, gt) {
+			return false
+		}
+		a.methodResults = []string{tc.c.goType(gt).String()}
+		a.fnResult = result.String()
+	}
+	e.goAdapter = a
+	return true
 }

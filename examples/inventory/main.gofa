@@ -40,10 +40,10 @@ fn parseLine(raw: string, line: int) -> Item? throws {
     if sku == "" || name == "" {
         throw error("line ${line}: sku and name must not be empty")
     }
-    let quantity = try text.parseInt(text.trimSpace(parts[2])) catch err {
+    let quantity = text.parseInt(text.trimSpace(parts[2])) catch err {
         throw wrap(err, "line ${line}: invalid quantity")
     }
-    let unitPrice = try text.parseInt(text.trimSpace(parts[3])) catch err {
+    let unitPrice = text.parseInt(text.trimSpace(parts[3])) catch err {
         throw wrap(err, "line ${line}: invalid unitPrice")
     }
     if quantity < 0 || unitPrice < 0 {
@@ -56,7 +56,7 @@ fn parse(data: string) -> List<Item> throws {
     var items: List<Item> = []
     var seen: Map<string, bool> = {}
     for (index, raw) in text.splitLines(data).enumerated() {
-        if let item = try parseLine(raw, index + 1) {
+        if let item = parseLine(raw, index + 1) {
             if seen[item.sku] ?? false {
                 throw error("line ${index + 1}: duplicate sku ${item.sku}")
             }
@@ -94,30 +94,30 @@ fn render(report: Report) -> string {
 // parse, write or rename failure leaves any existing output untouched.
 fn writeOutput(ctx: context.Context, outputPath: string, content: string) -> () throws {
     if outputPath == "" || outputPath == "-" {
-        try io.writeStdoutContext(ctx, content)
+        io.writeStdoutContext(ctx, content)
         return
     }
-    try context.check(ctx)
+    context.check(ctx)
     let directory = path.dir(outputPath)
-    let temporary = try goos.CreateTemp(directory, ".inventory-*.tmp")
+    let temporary = goos.CreateTemp(directory, ".inventory-*.tmp") ?? throw error("missing temporary file")
     let temporaryPath = temporary.Name()
     defer discard goos.Remove(temporaryPath)
-    try temporary.Close()
-    try fs.writeTextContext(ctx, temporaryPath, content)
-    try goos.Rename(temporaryPath, outputPath)
+    temporary.Close()
+    fs.writeTextContext(ctx, temporaryPath, content)
+    goos.Rename(temporaryPath, outputPath)
 }
 
 fn run(ctx: context.Context, inputPath: string, outputPath: string) -> () throws {
-    try context.check(ctx)
+    context.check(ctx)
     var data = ""
     if inputPath == "-" {
-        data = string(try io.readStdinContext(ctx))
+        data = string(io.readStdinContext(ctx))
     } else {
-        data = try fs.readTextContext(ctx, inputPath)
+        data = fs.readTextContext(ctx, inputPath)
     }
-    let items = try parse(data)
+    let items = parse(data)
     let report = buildReport(items)
-    try writeOutput(ctx, outputPath, render(report))
+    writeOutput(ctx, outputPath, render(report))
 }
 
 fn main() throws {
@@ -126,5 +126,5 @@ fn main() throws {
         throw error("usage: inventory <input|-> [output|-]")
     }
     let outputPath = if args.len() == 3 { args[2] } else { "-" }
-    try run(context.background(), args[1], outputPath)
+    run(context.background(), args[1], outputPath)
 }

@@ -33,9 +33,9 @@ fn main() throws {
     let b = util.makeBox("hello")
     let n: int? = 7
     let box = util.Box<int?> { value: n }
-    let copy = try util.identity<int?>(n)
+    let copy = util.identity<int?>(n)
     println(box.value ?? 0, box.get() ?? 0, copy ?? 0)
-    println(a.get(), b.get(), try util.identity<int>(4))
+    println(a.get(), b.get(), util.identity<int>(4))
     println(util.first([1,2]) ?? 0, util.first<string>([]) ?? "empty")
 }
 `)

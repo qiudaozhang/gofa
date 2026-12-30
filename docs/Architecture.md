@@ -7,7 +7,7 @@
 Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 
 1. **Go 是最终运行时与构建工具链**：不引入独立虚拟机或运行时；生成标准 Go 包，由 Go 工具链执行构建、测试和竞态检测。
-2. **语义分层**：解析、名称/声明/类型/控制流检查、降低（lowering）到 IR、Go 渲染、最终校验各自独立。
+2. **语义分层**：解析、名称/声明/类型/控制流检查、降低（lowering）到 IR、IR 优化、Go 渲染、最终校验各自独立。
 3. **源码诊断优先**：错误尽量定位回 `.gofa` 源位置；生成后的 `go/types` 错误通过 `//line` 映射回 Gofa 诊断。
 4. **互操作显式化**：Gofa 类型与 Go 类型之间的转换、可选值包装、错误映射和回调适配由编译器显式处理，不依赖运行时反射。
 5. **可增量编辑**：LSP 复用 Go 导出信息与本地包编译结果；CLI 构建缓存避免重复链接。
@@ -29,10 +29,11 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
     ├── checkTypes (typecheck.go)                         │    │
     │        ├── localtypes.go：本地声明合成 go/types 视图 │    │
     │        ├── gogeneric.go：Go 泛型实例化与推导         │    │
-    │        ├── interop.go：Go/Gofa 类型转换与 raw        │    │
+    │        ├── interop.go：Go/Gofa 类型映射              │    │
     │        └── callbacks.go：单方法 Go 接口回调适配      │    │
     │                                                     │    │
     ├── generate (emit.go) ── lowerer (lower.go, ir.go, ...) │
+    │        ├── optimizeIR (optimize.go, ir_walk.go)        │
     │        └── IR 渲染为 Go 源码 + 适配器声明 + //line     │
     │                                                     │    │
     └── go/parser + go/types 最终校验 → gofmt → gofa.go  ◄─┘
@@ -49,7 +50,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | `cmd/gofa/main.go` | 命令入口、参数解析、单文件/项目编译、临时 Go 模块构建、`check`/`fmt`/`emit`/`build`/`run`/`test`/`lsp`/`init`/`version`/`tidy`/`vendor` 调度 |
 | `cmd/gofa/cache.go` | `build`/`run` 二进制缓存：缓存目录、键计算、本地 `replace`/工作区模块/vendor 树哈希、原子复制 |
 | `cmd/gofa/project.go` | `init` 脚手架、`version` 输出、`tidy`/`vendor` 的 `.gofa` 导入投影、临时 Go 包、统一差异输出、清单/vendor 快照回滚与 dry-run、Gofa 源模块 vendoring |
-| `internal/version/version.go` | 编译器、内嵌标准库、LSP、VS Code 扩展版本及 Go 版本基线的唯一来源（当前统一 `0.0.2-beta`，Beta 预览期采用 `0.0.x-beta`） |
+| `internal/version/version.go` | 编译器、内嵌标准库、LSP、VS Code 扩展版本及 Go 版本基线的唯一来源（当前统一 `0.0.3-beta`，Beta 预览期采用 `0.0.x-beta`） |
 | `scripts/local_toolchain.py` | 本地可校验安装包构建与安装/升级/回退/卸载，验证逐文件 SHA256SUMS 与侧车校验 |
 
 ### 源模型与解析
@@ -112,7 +113,8 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | 路径 | 职责 |
 |---|---|
 | `internal/compiler/typecheck.go` | Gofa 类型检查核心、Go 调用参数检查、Go 函数值/字段调用、接口约束类型参数可赋值性、多方法接口显式实现签名检查、控制流、Lambda、模式、集合/通道、诊断收集 |
-| `internal/compiler/interop.go` | Go ↔ Gofa 类型转换（`convertGoType`/`goType`）、Go 调用签名、raw 多结果、Go 泛型实例化结果的渲染与 Go 回调基础处理 |
+| `internal/compiler/interop.go` | Go ↔ Gofa 类型映射与泛型实例化结果渲染 |
+| `internal/compiler/go_boundary.go` | 统一检查 Go 函数、方法和函数值调用，规划参数转换、可空值、尾部错误和多返回值（含 `raw`） |
 | `internal/compiler/optionalconv.go` | 跨 Gofa 包的可选值转换：在函数参数/返回值、公开结构体字段和 `List`/`Map` 边界调用生成的 `GofaUnwrap`/`GofaMakeOption` 辅助；不改变包内 `__gofaOption[T]` 布局与 golden 输出 |
 | `internal/compiler/localtypes.go` | 将本地 Gofa 结构体、枚举、接口与 `__gofaOption[T]` 合成为布局一致的 `go/types` 视图，仅用于检查 |
 | `internal/compiler/gogeneric.go` | Go 泛型函数类型实参推导/显式实例化、约束/联合模式匹配、Lambda 回调结果类型参数推导 |
@@ -129,15 +131,19 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 
 | 路径 | 职责 |
 |---|---|
-| `internal/compiler/lower.go` | lowering 入口：语句/表达式求值、作用域、`??`/`?.`、`try/catch/throw`、循环/条件控制流、Go 函数值/字段调用计划（`callGoValue`）与跨包可选转换接入、代码生成上下文 |
+| `internal/compiler/lower.go` | lowering 入口：语句/表达式求值、作用域、`??`/`?.`、`throws/catch/throw`、循环/条件控制流、Go 函数值/字段调用计划（`callGoValue`）与跨包可选转换接入、代码生成上下文 |
 | `internal/compiler/order.go` | 在后续操作数产生语句前保存尚未读取的值，保留无类型常量和短路边界 |
+| `internal/compiler/ir_walk.go` | 自底向上遍历 IR，覆盖嵌套控制流、闭包、延迟清理与 Map 键 |
+| `internal/compiler/optimize.go` | 在函数 lowering 完成后、Go 渲染前执行列表预分配和标量插值优化 |
 | `internal/compiler/ir.go` | 结构化 IR 节点（表达式、语句、`//line` 标记）与 Go 后端渲染器 |
 | `internal/compiler/emit.go` | 生成函数骨架、声明、`//line`、最终校验与格式化 |
 | `internal/compiler/data.go` | 字面量、记录构造、可选值构造/解构、预期类型转换、import 与辅助函数注入 |
 | `internal/compiler/collections.go` | 列表/Map 方法、索引、切片、循环、内置集合辅助函数（`__gofaGet` 等） |
 | `internal/compiler/enums.go` | 枚举声明、变体构造/访问、`match` 展开与穷尽分派 |
 | `internal/compiler/concurrency.go` | 通道、`go`、`select`、`defer` 展开 |
-| `internal/compiler/interop.go` | raw 结果处理、Go 方法/多结果/回调辅助、外部可选结果转换 |
+| `internal/compiler/interop.go` | Go 类型映射和方法辅助 |
+
+每个函数生成完整 IR 后，`optimizeIR` 在一次遍历中执行两个可独立开关的优化。列表预分配要求空列表紧接半开区间循环，循环体直接追加一次且没有其他引用。区间长度溢出、非正或超过 1,048,576 个元素时按需扩容。标量插值保留字符串原值，对整数和布尔值调用 `strconv`，其他类型沿用 `fmt.Sprint`。内部测试可用 `irOptimizations{}` 关闭两项优化。
 
 lowering 负责的语义展开：
 
@@ -145,8 +151,8 @@ lowering 负责的语义展开：
 - 标准库源码本身也是 Gofa 包，随用户项目一起经过检查、lowering、IR 与 Go 最终校验；没有独立的运行时或第二套标准库类型规则；
 - 跨包可选值在调用/字段/容器边界按 `GofaUnwrap`/`GofaMakeOption` 转换，包内仍使用本地 `__gofaOption[T]`；公开接口包含可选性的包会生成这两个辅助，Go 调用方也可使用；
 - Go 函数类型变量与 Go 结构体函数字段通过 `callGoValue` 调用，保持 Go 参数转换、错误尾项和可选结果映射；
-- `try` 展开为显式错误检查、零值构造和返回/传播；`catch` 使用显式恢复块而不依赖异常；
-- `&&`/`||` 保留短路，条件中的 `try` 留在条件内；
+- 可能失败的调用展开为显式错误检查、零值构造和返回/传播；`catch` 使用显式恢复块而不依赖异常；
+- `&&`/`||` 保留短路，条件中的错误检查留在条件内；
 - 列表/Map 的 `for`、`for mut`、`enumerated`、区间循环与 `match` 展开为显式 IR 控制流；
 - 枚举构造与 `match` 分支直接消费类型检查记录的枚举/变体计划，记录字面量与字段选择直接消费字段、默认值和替换类型计划，不再重查符号表或重做相应诊断；
 - 回调适配器（M9）在 lowering 需求时生成 `__gofaAdapterN` 结构体和转发方法；

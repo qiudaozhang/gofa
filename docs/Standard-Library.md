@@ -99,7 +99,7 @@ M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17
 | `writeBytesContext(ctx, path, data) -> () throws` | 创建/截断文件后分块写入；开始前检查上下文，所以已取消的调用不会创建/截断目标；写入循环支持短写，取消/失败可能留下部分目标文件（非原子覆盖） | 不保留 `data` 共享 | `os.Create` + 分块 `Write` + `context.Context` |
 | `writeTextContext(ctx, path, text) -> () throws` | 同 `writeBytesContext`，写入字符串字节 | 不修改字符串 | 同上 + `bytes(text)` |
 
-边界测试覆盖缺失文件、权限拒绝（非 root 环境）、临时目录清理，以及 `wrap` 后的错误仍被 `notExist` 识别。`tempDir` 由调用方负责删除，推荐 `defer try fs.removeAll(dir) catch err { ... }`；断言失败测试确认清理仍在失败路径执行。
+边界测试覆盖缺失文件、权限拒绝（非 root 环境）、临时目录清理，以及 `wrap` 后的错误仍被 `notExist` 识别。`tempDir` 由调用方负责删除，推荐 `defer fs.removeAll(dir) catch err { ... }`；断言失败测试确认清理仍在失败路径执行。
 
 ## `std/path`
 
@@ -169,10 +169,10 @@ M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17
 import std "json"
 
 fn main() throws {
-    let doc = try json.parse(`{"data":{"items":[{"id":8},null]}}`)
-    println(try json.size(try json.at(doc, "data.items")))
-    println(try json.intValue(try json.at(doc, "data.items.0.id")))
-    println(json.typeName(try json.at(doc, "data.items.1")))
+    let doc = json.parse(`{"data":{"items":[{"id":8},null]}}`)
+    println(json.size(json.at(doc, "data.items")))
+    println(json.intValue(json.at(doc, "data.items.0.id")))
+    println(json.typeName(json.at(doc, "data.items.1")))
 }
 ```
 
@@ -235,7 +235,7 @@ null
 
 ## 开发版 · 动态数字与 SQL 列
 
-以下 API 随仓库开发版提供，已发布的 `0.0.2-beta` 不包含它们。精确类型断言请用 `typeAs<T>`。从数据库驱动、JSON 解码器读取多种表示时，显式选择转换函数。
+以下 API 从 `0.0.3-beta` 起提供。精确类型断言请用 `typeAs<T>`。从数据库驱动、JSON 解码器读取多种表示时，显式选择转换函数。
 
 | `std/dynamic` | 输入与边界 |
 |---|---|
@@ -255,7 +255,7 @@ import std "dynamic"
 
 fn main() throws {
     let record: Map<string, any> = {"id": i64(42), "amount": bytes("123.40")}
-    println(try row.int64Value(record, "id"), try row.stringValue(record, "amount"))
+    println(row.int64Value(record, "id"), row.stringValue(record, "amount"))
     println(dynamic.toInt("3.5") ?? -1)
 }
 ```
@@ -279,8 +279,8 @@ struct Item {
 
 fn main() throws {
     var item = Item { id: 0, note: "local" }
-    try json.unmarshal(`{"product_id":9007199254740993}`, mut item)
-    println(try json.marshal(item))
+    json.unmarshal(`{"product_id":9007199254740993}`, mut item)
+    println(json.marshal(item))
 }
 ```
 
@@ -300,7 +300,7 @@ import std "json"
 import std "dynamic"
 
 fn main() throws {
-    let fields = try json.parseObject(`{"amount":0.10,"memo":null}`)
+    let fields = json.parseObject(`{"amount":0.10,"memo":null}`)
     for key in ["amount", "memo", "absent"] {
         let text = match json.lookup(fields, key) {
             json.Member.Present(v) => dynamic.text(v) ?? "other",
@@ -309,7 +309,7 @@ fn main() throws {
         }
         println(text)
     }
-    println(money.format(try money.add(try money.parse("0.10"), 20)))
+    println(money.format(money.add(money.parse("0.10"), 20)))
 }
 ```
 
@@ -332,10 +332,10 @@ import "context"
 import "database/sql" as dbsql
 
 fn save(ctx: context.Context, db: *dbsql.DB, id: int, cents: i64) throws {
-    let tx = try sql.begin(ctx, db)
+    let tx = sql.begin(ctx, db)
     defer discard tx.Rollback()
-    discard try sql.txExec(ctx, tx, "UPDATE invoices SET cents = ? WHERE id = ?", [cents, id])
-    try tx.Commit()
+    sql.txExec(ctx, tx, "UPDATE invoices SET cents = ? WHERE id = ?", [cents, id])
+    tx.Commit()
 }
 ```
 
@@ -345,7 +345,7 @@ fn save(ctx: context.Context, db: *dbsql.DB, id: int, cents: i64) throws {
 
 `sql.query` 和 `sql.txQuery` 把调用方的 Go context 传给驱动，并在扫描前、逐行读取时和返回结果前检查取消。自定义转换可使用 `sql.scanContextWith(ctx, rows, normalize)`。创建 Rows 时也应向 `QueryContext` 传入同一 context。取消后丢弃部分结果，关闭 Rows。阻塞中的驱动调用依赖驱动支持取消，转换函数也不会被强制中止。
 
-需要区分提交成功和结果不明时，可以用 `sql.commit(tx)` 替换上例的 `try tx.Commit()`。每个事务只选一种提交方式。
+需要区分提交成功和结果不明时，可以用 `sql.commit(tx)` 替换上例的 `tx.Commit()`。每个事务只选一种提交方式。
 
 ```gofa
 let outcome = sql.commit(tx)

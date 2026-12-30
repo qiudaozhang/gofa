@@ -23,7 +23,7 @@ pub fn cut(value: string, separator: string) -> CutResult {
     return CutResult { before: before, after: after, found: found }
 }
 
-pub fn split(value: string, separator: string) -> List<string> => strings.Split(value, separator)
+pub fn split(value: string, separator: string) -> List<string> => strings.Split(value, separator) ?? []
 
 pub fn splitLines(value: string) -> List<string> {
     if value == "" {
@@ -31,7 +31,7 @@ pub fn splitLines(value: string) -> List<string> {
         return empty
     }
     let normalized = strings.ReplaceAll(value, "\r\n", "\n")
-    let lines = strings.Split(normalized, "\n")
+    let lines = split(normalized, "\n")
     let count = lines.len()
     if count > 0 && lines[count - 1] == "" {
         return lines[0..<count - 1]
@@ -56,7 +56,7 @@ pub fn trimSuffix(value: string, suffix: string) -> string => strings.TrimSuffix
 pub fn runeCount(value: string) -> int => utf8.RuneCountInString(value)
 
 pub fn parseInt(value: string) -> int throws {
-    return try strconv.Atoi(value)
+    return strconv.Atoi(value)
 }
 
 pub fn formatInt(value: int) -> string => strconv.Itoa(value)

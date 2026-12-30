@@ -22,7 +22,7 @@ pub fn parse(text: string) -> i64 throws {
     }
     let padded = fraction + "00"
     let sign = if negative { "-" } else { "" }
-    return try strconv.ParseInt(sign + whole + padded[0..<2], 10, 64)
+    return strconv.ParseInt(sign + whole + padded[0..<2], 10, 64)
 }
 
 pub fn format(cents: i64) -> string {

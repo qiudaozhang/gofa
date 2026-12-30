@@ -12,7 +12,7 @@ func FuzzParseAndFormat(f *testing.F) {
 		"fn main() {\n    println(\"hello ${1 + 2}\")\n}\n",
 		"struct Box<T> {\n    value: T\n}\n",
 		"enum Command {\n    Add(title: string)\n    ListAll\n}\n",
-		"fn f() throws { try g() catch err { throw wrap(err, \"bad\") } }\n",
+		"fn f() throws { g() catch err { throw wrap(err, \"bad\") } }\n",
 		"/* comment */ fn main() { let x = [1, 2] }",
 		"\"unterminated",
 		"",
@@ -39,6 +39,8 @@ func TestParserDepthBudget(t *testing.T) {
 	n := maxParseDepth + 1
 	for _, src := range []string{
 		"fn main() { println(" + strings.Repeat("(", n) + "1" + strings.Repeat(")", n) + ") }",
+		"fn main() { " + strings.Repeat("match 1 { _ => ", n) + "println(1)" + strings.Repeat("}", n) + " }",
+		"fn main() { " + strings.Repeat("if true {} else ", n) + "{} }",
 		"fn main() { " + strings.Repeat("loop {", n) + strings.Repeat("}", n) + " }",
 		"fn main() { let x: " + strings.Repeat("List<", n) + "int" + strings.Repeat(">", n) + " = [] }",
 		"fn main() { let x = " + strings.Repeat("if true { 1 } else ", n) + "{ 0 } println(x) }",

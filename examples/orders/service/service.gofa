@@ -13,7 +13,7 @@ pub fn submit(order: domain.Order, today: int, inventory: domain.Inventory, repo
     if available < order.quantity {
         return domain.SubmitOutcome.OutOfStock(order.sku, available)
     }
-    let reserved = try inventory.reserve(order.id, order.sku, order.quantity)
+    let reserved = inventory.reserve(order.id, order.sku, order.quantity)
     if !reserved {
         return domain.SubmitOutcome.OutOfStock(order.sku, inventory.available(order.sku))
     }
@@ -23,6 +23,6 @@ pub fn submit(order: domain.Order, today: int, inventory: domain.Inventory, repo
         quantity: order.quantity,
         total: order.quantity * domain.price(),
     }
-    try repo.save(order.id, "accepted")
+    repo.save(order.id, "accepted")
     return domain.SubmitOutcome.Accepted(receipt)
 }

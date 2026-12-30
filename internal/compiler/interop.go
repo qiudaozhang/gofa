@@ -111,8 +111,8 @@ func (c *compiler) recordForeign(typ Type, t types.Type) {
 	}
 	switch typ.kind {
 	case kindOptional:
-		if typ.elem != nil {
-			c.recordForeign(*typ.elem, t)
+		if named, ok := types.Unalias(t).(*types.Named); ok && typ.elem != nil && c.isLocalOptionNamed(named) && named.TypeArgs().Len() == 1 {
+			c.recordForeign(*typ.elem, named.TypeArgs().At(0))
 		}
 	case kindPointer:
 		if ptr, ok := t.(*types.Pointer); ok && typ.elem != nil {
@@ -161,6 +161,12 @@ func (c *compiler) recordForeign(typ Type, t types.Type) {
 	}
 }
 func (c *compiler) convertGoType(t types.Type) Type {
+	typ := c.goShape(t)
+	typ.origin = t
+	return typ
+}
+
+func (c *compiler) goShape(t types.Type) Type {
 	switch u := t.(type) {
 	case *types.Basic:
 		return typeBasic(u.Name())
@@ -298,6 +304,9 @@ func (c *compiler) goTypeFromGofa(t Type) (types.Type, error) {
 }
 
 func (c *compiler) goTypeSubst(t Type, subst map[string]types.Type) (types.Type, error) {
+	if t.origin != nil && t.kind == kindFunc {
+		return t.origin, nil
+	}
 	switch t.kind {
 	case kindNamed:
 		if len(t.args) == 0 {
@@ -417,123 +426,7 @@ func (c *compiler) method(typ Type, name string) *types.Signature {
 	}
 	return nil
 }
-func endsInError(res *types.Tuple) bool {
-	return res.Len() > 0 && types.Identical(res.At(res.Len()-1).Type(), types.Universe.Lookup("error").Type())
-}
-func (c *compiler) goSignature(e *expr, name string, fn *types.Signature) signature {
-	res := fn.Results()
-	count := res.Len()
-	sig := signature{name: name, throws: endsInError(res), variadic: fn.Variadic()}
-	params := fn.Params()
-	if params != nil {
-		for i := 0; i < params.Len(); i++ {
-			t := params.At(i).Type()
-			if fn.Variadic() && i == params.Len()-1 {
-				if slice, ok := t.Underlying().(*types.Slice); ok {
-					t = slice.Elem()
-				}
-			}
-			sig.params = append(sig.params, c.goType(t))
-		}
-	}
-	if sig.throws {
-		count--
-	}
-	if count > 1 {
-		fail(e.pos, "multiple value results require destructuring: %s", name)
-	}
-	if count == 1 {
-		t := res.At(0).Type()
-		sig.result = c.goType(t)
-	}
-	return sig
-}
-func (g *lowerer) foreignResult(t irExpr, typ Type) value {
-	if elem, ok := typ.OptionalElem(); ok {
-		// A Go generic function can return __gofaOption[T] directly; it is
-		// already the runtime representation of the optional type.
-		if g.isLocalOptionNamed(g.foreign[typ.String()]) {
-			return value{t, typ}
-		}
-		if _, ok := g.foreign[elem.String()]; ok {
-			dest := g.temp()
-			g.emit(irOne(":=", irIdent(dest), irComposite{
-				typ: typ.String(),
-				fields: []irField{
-					{key: "item", value: t},
-					{key: "ok", value: irBinary{op: "!=", x: t, y: irLit{"nil"}}},
-				},
-			}))
-			return value{irIdent(dest), typ}
-		}
-	}
-	return value{t, typ}
-}
-func (g *lowerer) rawResults(s statement) {
-	e := s.value
-	if e.call == nil || (e.call.kind != callGoFunc && e.call.kind != callGoMethod) || e.call.goSig == nil {
-		fail(e.pos, "raw requires a direct Go call")
-	}
-	fn := e.call.goSig
-	var callee irExpr
-	switch e.call.kind {
-	case callGoFunc:
-		name := e.base.atom + "." + e.atom
-		callee = qualifiedIRName(name)
-		if e.goInst != nil {
-			name += g.renderGoTypeArgs(e.goInst.typeArgs)
-			callee = irName{name}
-		}
-	case callGoMethod:
-		v := g.eval(e.base)
-		callee = irSel(v.code, e.atom)
-	}
-	o := operands{g: g}
-	o.add(callee)
-	g.appendCallArgs(&o, e, "")
-	callee, args := o.values[0], o.values[1:]
-	names := slices.Clone(s.names)
-	last := len(names) - 1
-	tmp := g.temp()
-	names[last] = tmp
-	var lhs []irExpr
-	for _, n := range names {
-		lhs = append(lhs, irIdent(n))
-	}
-	g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{irCall{callee: callee, args: args, ellipsis: e.spread}}})
-	g.emit(irOne(":=", irIdent(s.names[last]), irComposite{
-		typ: "__gofaOption[error]",
-		fields: []irField{
-			{value: irIdent(tmp)},
-			{value: irBinary{op: "!=", x: irIdent(tmp), y: irLit{"nil"}}},
-		},
-	}))
-	for i, n := range s.names {
-		typ := g.goType(fn.Results().At(i).Type())
-		if i == last {
-			typ = typeOptional(typeBasic("error"))
-		}
-		g.bind(n, typ, s.mutable)
-	}
-}
 
-// Adapt only the documented HandlerFunc boundary, without copying Request.
-func (g *lowerer) callback(f *function) string {
-	if len(f.params) != 2 || f.throws || !f.result.IsZero() {
-		return f.goName()
-	}
-	name, args, ok := f.params[0].typ.Instance()
-	if !ok || len(args) != 0 {
-		return f.goName()
-	}
-	alias, _, _ := strings.Cut(name, ".")
-	if !g.isHTTP(alias) ||
-		!f.params[0].typ.Equal(typeNamed(alias+".ResponseWriter", nil)) ||
-		!f.params[1].typ.Equal(typePointer(typeNamed(alias+".Request", nil))) {
-		return f.goName()
-	}
-	return fmt.Sprintf("func(w %s.ResponseWriter,r *%s.Request){if w==nil||r==nil{return};%s(w,r)}", alias, alias, f.goName())
-}
 func (g *lowerer) closure(e *expr, typ Type) value {
 	params, result, ok := typ.Func()
 	names := e.names
@@ -550,8 +443,15 @@ func (g *lowerer) closure(e *expr, typ Type) value {
 	}
 	var decl []irParam
 	for i, n := range names {
-		sub.bind(n, params[i], false)
-		decl = append(decl, irParam{name: n, typ: params[i].String()})
+		local := callbackInput(typ, params[i])
+		sub.bind(n, local, false)
+		name := n
+		if local.IsOptional() && !params[i].IsOptional() {
+			name = sub.temp()
+			sub.emit(irOne(":=", irIdent(n), goOption(irIdent(name), local).code))
+			sub.emit(irOne("=", irIdent("_"), irIdent(n)))
+		}
+		decl = append(decl, irParam{name: name, typ: params[i].String()})
 	}
 	if result.IsZero() {
 		if e.right != nil && e.right.kind == "" && e.right.args != nil {
@@ -563,7 +463,11 @@ func (g *lowerer) closure(e *expr, typ Type) value {
 			}
 		}
 	} else {
-		v := sub.expected(e.right, result)
+		local := callbackInput(typ, result)
+		v := sub.expected(e.right, local)
+		if local.IsOptional() && !result.IsOptional() {
+			v = sub.optionalArgument(v, result)
+		}
 		body = append(body, irReturn{values: []irExpr{v.code}})
 	}
 	g.seq = sub.seq

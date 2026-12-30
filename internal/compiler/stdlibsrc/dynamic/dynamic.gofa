@@ -68,7 +68,7 @@ pub fn toInt64(raw: any) -> i64? {
         return i64(value)
     }
     if let input = text(raw) {
-        let value = try strconv.ParseInt(strings.TrimSpace(input), 10, 64) catch err {
+        let value = strconv.ParseInt(strings.TrimSpace(input), 10, 64) catch err {
             return nil
         }
         return value
@@ -100,7 +100,7 @@ pub fn toFloat64(raw: any) -> f64? {
         return finite(f64(value))
     }
     if let input = text(raw) {
-        let value = try strconv.ParseFloat(strings.TrimSpace(input), 64) catch err {
+        let value = strconv.ParseFloat(strings.TrimSpace(input), 64) catch err {
             return nil
         }
         return finite(value)

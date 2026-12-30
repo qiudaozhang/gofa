@@ -11,10 +11,8 @@ func TestTypeAsRuntime(t *testing.T) {
 import "context"
 
 fn inspect(raw: any) -> string {
-    if let ptr = typeAs<*sql.DB>(raw) {
-        if ptr == nil {
-            return "typed nil"
-        }
+    if typeAs<*sql.DB>(raw) != nil {
+        return "pointer"
     }
     return typeAs<string>(raw) ?? "other"
 }
@@ -27,11 +25,12 @@ fn read(raw: any) -> int throws {
 }
 
 fn main() throws {
-    let db: *sql.DB = nil
-    println(inspect(db), inspect("ok"), inspect(3), inspect(context.Background().Value("absent")))
+    let db: *sql.DB? = nil
+    let ctx = context.Background() ?? throw error("missing context")
+    println(db == nil, inspect("ok"), inspect(3), ctx.Value("absent") == nil)
     let row: Map<string, any> = {"id": 7}
     let rows: List<any> = [row]
-    println(try read(rows))
+    println(read(rows))
     let value: any = 1.5
     println(typeAs<int>(value) ?? 9, typeAs<f64>(value) ?? 0.0)
 }`
@@ -40,7 +39,7 @@ fn main() throws {
 		t.Fatal(err)
 	}
 	bin := compileBinary(t, string(formatted))
-	if out, err := exec.Command(bin).CombinedOutput(); err != nil || string(out) != "typed nil ok other other\n7\n9 1.5\n" {
+	if out, err := exec.Command(bin).CombinedOutput(); err != nil || string(out) != "true ok other true\n7\n9 1.5\n" {
 		t.Fatalf("%v: %s", err, out)
 	}
 }
@@ -62,18 +61,18 @@ func TestTypeAsDiagnostics(t *testing.T) {
 func TestJSONPathRuntime(t *testing.T) {
 	bin := compileStandaloneBinary(t, `import std "json"
 fn main() throws {
-    let root = try json.parse("{\"data\":{\"items\":[{\"id\":8},null],\"0\":true},\"a.b\":42}")
-    println(try json.size(try json.at(root, "")), try json.size(try json.at(root, "data.items")))
-    println(try json.intValue(try json.at(root, "data.items.0.id")), json.typeName(try json.at(root, "data.items.1")))
-    println(try json.boolValue(try json.at(root, "data.0")), try json.intValue(try json.field(root, "a.b")))
+    let root = json.parse("{\"data\":{\"items\":[{\"id\":8},null],\"0\":true},\"a.b\":42}")
+    println(json.size(json.at(root, "")), json.size(json.at(root, "data.items")))
+    println(json.intValue(json.at(root, "data.items.0.id")), json.typeName(json.at(root, "data.items.1")))
+    println(json.boolValue(json.at(root, "data.0")), json.intValue(json.field(root, "a.b")))
     for path in ["data.missing", "data.items.-1", "data.items.-0", "data.items.+0", "data.items.", "data.items.2", "data.items.x", "data.items.1.id", "data.items.9999999999999999999999999999"] {
-        let result = try json.at(root, path) catch err {
+        let result = json.at(root, path) catch err {
             println(err);
             json.Value.Null
         }
         if json.typeName(result) != "null" { throw error("unexpected result") }
     }
-    let count = try json.size(json.Value.Null) catch err { -1 }
+    let count = json.size(json.Value.Null) catch err { -1 }
     println(count)
 }`)
 	out, err := exec.Command(bin).CombinedOutput()
@@ -86,7 +85,7 @@ func TestDynamicNumbersAndSQLRows(t *testing.T) {
 	bin := compileStandaloneBinary(t, `import std "dynamic"
 import std "row"
 import "math"
-import "context"
+import "encoding/json"
 
 fn main() throws {
     println(dynamic.toInt64(" 9223372036854775807 ") ?? 0, dynamic.toInt64("-9223372036854775808") ?? 0)
@@ -99,13 +98,13 @@ fn main() throws {
     if dynamic.toBool("1") != nil || dynamic.toBool(2) != nil || dynamic.toInt64("3.5") != nil {
         throw error("unexpected coercion")
     }
-    let missing = context.Background().Value("none")
-    let record: Map<string, any> = {"amount": bytes("9007199254740993.10"), "note": missing, "active": i64(1), "qty": bytes("12"), "bad": "12x"}
-    println(try row.stringValue(record, "amount"), try row.boolValue(record, "active"), try row.intValue(record, "qty"))
-    let note = try row.column(record, "note")
+    var record: Map<string, any> = {"amount": bytes("9007199254740993.10"), "active": i64(1), "qty": bytes("12"), "bad": "12x"}
+    json.Unmarshal(bytes("{\"note\":null}"), mut record)
+    println(row.stringValue(record, "amount"), row.boolValue(record, "active"), row.intValue(record, "qty"))
+    let note = row.column(record, "note")
     println(note == nil)
     for key in ["note", "unknown", "bad"] {
-        let n = try row.int64Value(record, key) catch err {
+        let n = row.int64Value(record, key) catch err {
             println(err);
             0
         }
@@ -130,10 +129,10 @@ struct Order {
 }
 fn main() throws {
     var order = Order { items: [] }
-    try json.unmarshal("{\"items\":[{\"product_id\":9007199254740993,\"secret\":\"hidden\"}]}", mut order)
+    json.unmarshal("{\"items\":[{\"product_id\":9007199254740993,\"secret\":\"hidden\"}]}", mut order)
     println(order.items[0].id, order.items[0].secret == "")
-    println(try json.marshal(order))
-    try json.unmarshal("{\"items\":1}", mut order) catch err { println("invalid") }
+    println(json.marshal(order))
+    json.unmarshal("{\"items\":1}", mut order) catch err { println("invalid") }
 }`
 	formatted, err := Format("order.gofa", []byte(src))
 	if err != nil {

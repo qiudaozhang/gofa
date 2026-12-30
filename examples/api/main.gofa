@@ -1,10 +1,16 @@
 import "net/http"
 
+fn handleTasks(writer: http.ResponseWriter?, request: *http.Request?) {
+    if let w = writer {
+        if let r = request { listTasks(w, r) }
+    }
+}
+
 fn register() {
-    http.HandleFunc("/tasks", listTasks)
+    http.HandleFunc("/tasks", handleTasks)
 }
 
 fn main() throws {
     register()
-    try http.ListenAndServe("127.0.0.1:8080", nil)
+    http.ListenAndServe("127.0.0.1:8080", nil)
 }

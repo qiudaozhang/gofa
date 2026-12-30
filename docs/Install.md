@@ -2,7 +2,9 @@
 
 [根 README](../README.md) · [Gofa 写作指南](Tutorial.md) · [语言参考](Language-Reference.md) · [版本对应](Versioning.md) · [诊断手册](Diagnostics.md)
 
-下文以源码对应的候选版本为例，版本号为 **`0.0.2-beta`**，属于 `0.0.x-beta` 预览版本线。请按实际下载的版本替换命令中的版本号。已发布的工具链压缩包见 [GitHub Releases](../../releases)；这是预发布版本，不承诺兼容性冻结。VS Code Marketplace 发布暂缓，压缩包内附本地 VSIX 供手动安装体验。
+下文以源码对应的候选版本为例，版本号为 **`0.0.3-beta`**，属于 `0.0.x-beta` 预览版本线。请按实际下载的版本替换命令中的版本号。已发布的工具链压缩包见 [GitHub Releases](../../releases)；这是预发布版本，不承诺兼容性冻结。VS Code Marketplace 发布暂缓，压缩包内附本地 VSIX 供手动安装体验。
+
+[0.0.3-beta 版本变更和迁移说明](Beta-0.0.3.md)
 
 ## 下载哪个包
 
@@ -10,18 +12,18 @@
 
 | 平台 | 压缩包 |
 |---|---|
-| Linux amd64 | `gofa-toolchain-0.0.2-beta-linux-amd64.zip` |
-| Linux arm64 | `gofa-toolchain-0.0.2-beta-linux-arm64.zip` |
-| macOS amd64 | `gofa-toolchain-0.0.2-beta-darwin-amd64.zip` |
-| macOS arm64 | `gofa-toolchain-0.0.2-beta-darwin-arm64.zip` |
-| Windows amd64 | `gofa-toolchain-0.0.2-beta-windows-amd64.zip` |
+| Linux amd64 | `gofa-toolchain-0.0.3-beta-linux-amd64.zip` |
+| Linux arm64 | `gofa-toolchain-0.0.3-beta-linux-arm64.zip` |
+| macOS amd64 | `gofa-toolchain-0.0.3-beta-darwin-amd64.zip` |
+| macOS arm64 | `gofa-toolchain-0.0.3-beta-darwin-arm64.zip` |
+| Windows amd64 | `gofa-toolchain-0.0.3-beta-windows-amd64.zip` |
 
 压缩包内包含：
 
 - `bin/gofa`（Windows 为 `bin/gofa.exe`）：编译器、LSP 和 CLI；
 - 内嵌标准库源码（已编译进二进制）；
 - `share/gofa/version.json`：版本与目标平台元数据；
-- `extension/gofa-language-0.0.2-beta.vsix`：本地 VS Code 扩展包；
+- `extension/gofa-language-0.0.3-beta.vsix`：本地 VS Code 扩展包；
 - `README.txt` 与逐文件 `SHA256SUMS`。
 
 GitHub Release 另附所有压缩包的 `SHA256SUMS`。
@@ -32,18 +34,18 @@ GitHub Release 另附所有压缩包的 `SHA256SUMS`。
 
 ```sh
 # macOS arm64
-pkg=gofa-toolchain-0.0.2-beta-darwin-arm64.zip
+pkg=gofa-toolchain-0.0.3-beta-darwin-arm64.zip
 awk -v pkg="$pkg" '$2 == pkg' SHA256SUMS | shasum -a 256 -c -
 
 # Linux amd64
-pkg=gofa-toolchain-0.0.2-beta-linux-amd64.zip
+pkg=gofa-toolchain-0.0.3-beta-linux-amd64.zip
 awk -v pkg="$pkg" '$2 == pkg' SHA256SUMS | sha256sum -c -
 ```
 
 Windows PowerShell 可对单个文件计算哈希后与 `SHA256SUMS` 中对应行比较：
 
 ```powershell
-Get-FileHash .\gofa-toolchain-0.0.2-beta-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\gofa-toolchain-0.0.3-beta-windows-amd64.zip -Algorithm SHA256
 ```
 
 ## 安装与运行
@@ -57,8 +59,8 @@ go version
 ### macOS / Linux
 
 ```sh
-unzip gofa-toolchain-0.0.2-beta-darwin-arm64.zip
-export PATH="$PWD/gofa-toolchain-0.0.2-beta/bin:$PATH"
+unzip gofa-toolchain-0.0.3-beta-darwin-arm64.zip
+export PATH="$PWD/gofa-toolchain-0.0.3-beta/bin:$PATH"
 gofa version --json
 ```
 
@@ -67,18 +69,18 @@ gofa version --json
 ### Windows
 
 ```powershell
-Expand-Archive .\gofa-toolchain-0.0.2-beta-windows-amd64.zip -DestinationPath .
-.\gofa-toolchain-0.0.2-beta\bin\gofa.exe version --json
+Expand-Archive .\gofa-toolchain-0.0.3-beta-windows-amd64.zip -DestinationPath .
+.\gofa-toolchain-0.0.3-beta\bin\gofa.exe version --json
 ```
 
-将 `gofa-toolchain-0.0.2-beta\bin` 加入 `PATH` 后即可直接运行 `gofa`。
+将 `gofa-toolchain-0.0.3-beta\bin` 加入 `PATH` 后即可直接运行 `gofa`。
 
 ### 可选：使用本地安装器管理版本
 
 如果已克隆仓库并希望升级/回退到 `versions/<版本>` 目录，可以用 `scripts/local_toolchain.py`（需要 Python 3）：
 
 ```sh
-python3 scripts/local_toolchain.py install gofa-toolchain-0.0.2-beta-darwin-arm64.zip --prefix "$HOME/.local/share/gofa"
+python3 scripts/local_toolchain.py install gofa-toolchain-0.0.3-beta-darwin-arm64.zip --prefix "$HOME/.local/share/gofa"
 "$HOME/.local/share/gofa/bin/gofa" version --json
 python3 scripts/local_toolchain.py uninstall --prefix "$HOME/.local/share/gofa"
 ```
@@ -116,7 +118,7 @@ gofa test .
 当前不通过 VS Code Marketplace 发布。需要编辑器体验时，可手动安装压缩包内的 VSIX：
 
 ```sh
-code --install-extension extension/gofa-language-0.0.2-beta.vsix
+code --install-extension extension/gofa-language-0.0.3-beta.vsix
 ```
 
 扩展需要能找到 `gofa`，或在 VS Code 设置里配置 `gofa.compilerPath` 为可执行文件绝对路径。详见[扩展说明](../editors/vscode/README.md)。

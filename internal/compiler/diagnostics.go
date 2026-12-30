@@ -34,7 +34,7 @@ var diagnosticCodes = []string{
 
 // ErrorFixes records which prefixes are valid for the checked call site.
 type ErrorFixes struct {
-	CanTry, CanDiscard bool
+	CanDiscard bool
 }
 
 // Diagnostic carries a source position, a symbolic identifier and a message.
@@ -312,7 +312,7 @@ func explainProblem(p Problem) string {
 	width := Extent(line, p.Column)
 	out := fmt.Sprintf("%s:%d:%d: error: %s\n  %s\n  %s%s", p.File, p.Line, p.Column, msg, line, string(indent), strings.Repeat("^", width))
 	if p.Code == CodeUnhandledError {
-		out += "\n  提示：在调用前添加 try（当前函数需声明 throws），或使用 discard 明确忽略结果与错误。"
+		out += "\n  提示：用 catch 就地处理错误。普通调用也可在声明 throws 的函数中自动传播。"
 	}
 	return out
 }

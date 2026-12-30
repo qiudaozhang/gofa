@@ -27,8 +27,8 @@ func irOne(op string, lhs, rhs irExpr) *irSimple {
 	return irAssign(op, []irExpr{lhs}, []irExpr{rhs})
 }
 
-// A catch block either exits the surrounding function or yields its last
-// expression into the success slot. No closure or panic is involved.
+// Value blocks assign their final expression to yield. Control transfers
+// stay in the enclosing function and loop.
 func (g *lowerer) block(body []statement, yield *value) bool {
 	defer g.scope()()
 	ends := false
@@ -66,15 +66,10 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 				fail(s.pos, "expected loop")
 			}
 			g.emit(irBranch{kind: s.kind})
-		case "match":
-			g.matchStatement(s.value)
+			ends = true
 		case "for":
 			if s.target != nil {
-				var prealloc *listPrealloc
-				if i > 0 {
-					prealloc = g.emptyListPrealloc(body[i-1], s)
-				}
-				g.rangeLoop(s, prealloc)
+				g.rangeLoop(s)
 			} else if len(s.names) == 0 {
 				g.conditionLoop(s)
 			} else {
@@ -188,11 +183,21 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 			v := g.eval(s.value)
 			g.emit(irBlock{body: []irStmt{irPropagate{err: v.code}}})
 			ends = true
+		case "drop":
+			v := g.eval(s.value)
+			if v.code != nil {
+				g.emit(irOne("=", irIdent("_"), v.code))
+			}
 		case "discard", "expr":
 			if yield != nil && i == len(body)-1 && s.kind == "expr" {
 				v := g.expected(s.value, yield.typ)
 				g.emit(irOne("=", yield.code, v.code))
 				return false
+			}
+			if s.value.kind == "match" || s.value.kind == "if" {
+				g.eval(s.value)
+				ends = s.value.branchFlow&flowNormal == 0
+				continue
 			}
 			if s.value.args == nil {
 				fail(s.pos, "expected function call")
@@ -207,11 +212,23 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 }
 
 func (g *lowerer) eval(e *expr) value {
-	if e.enumType != nil {
-		return g.enumValue(e)
+	v := g.evalValue(e)
+	switch e.goResult {
+	case goLiftNil:
+		return g.liftGoNil(v.code, e.typ)
+	case goConvertBasic:
+		return value{irCallNamed(e.typ.String(), v.code), e.typ}
+	default:
+		return v
 	}
+}
+
+func (g *lowerer) evalValue(e *expr) value {
 	if e.kind != "" {
 		return g.special(e, Type{})
+	}
+	if e.enumType != nil {
+		return g.enumValue(e)
 	}
 	if e.args != nil {
 		return g.call(e, false, false)
@@ -269,7 +286,7 @@ func (g *lowerer) eval(e *expr) value {
 				}
 				params = append(params, paramType)
 			}
-			return value{irIdent(g.callback(f)), typeFunc(params, f.result)}
+			return value{irIdent(f.goName()), typeFunc(params, f.result)}
 		}
 		if g.ref[e.atom] {
 			return value{irUnary{op: "*", x: irIdent(e.atom), paren: true}, typ}
@@ -279,6 +296,14 @@ func (g *lowerer) eval(e *expr) value {
 	if e.left == nil {
 		right := g.eval(e.right)
 		return value{irUnary{op: e.atom, x: right.code, paren: true}, right.typ}
+	}
+	if isNilExpr(e.left) && (e.atom == "==" || e.atom == "!=") && e.right.typ.IsOptional() {
+		right := g.eval(e.right)
+		ok := irSel(right.code, "ok")
+		if e.atom == "==" {
+			ok = irNot(ok)
+		}
+		return value{ok, typeBasic("bool")}
 	}
 	left := g.eval(e.left)
 	if e.atom == "??" {
@@ -291,7 +316,7 @@ func (g *lowerer) eval(e *expr) value {
 		}
 		return value{code, typeBasic("bool")}
 	}
-	// Keep calls, try and catch on the conditional side of && and ||.
+	// Keep calls and error handling on the conditional side of && and ||.
 	if e.atom == "&&" || e.atom == "||" {
 		t := g.temp()
 		g.emit(irOne(":=", irIdent(t), left.code))
@@ -329,6 +354,10 @@ func (g *lowerer) callArgValue(e *expr, i int) value {
 		v := g.expected(a, plan.typ)
 		v.code = irUnary{op: "&", x: v.code}
 		return v
+	case argOptional:
+		return g.optionalArgument(g.eval(a), plan.typ)
+	case argConvert:
+		return value{irCallNamed(plan.typ.String(), g.eval(a).code), plan.typ}
 	case argNil:
 		return value{irLit{"nil"}, Type{}}
 	default:
@@ -366,35 +395,12 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 	}
 	var sig signature
 	var f *function
-	foreign := false
 	targetPkg := ""
 	switch c.kind {
 	case callFunctionValue:
-		callee := irExpr(irIdent(e.atom))
-		if e.base != nil {
-			base := g.eval(e.base)
-			fieldName := e.atom
-			if e.selectorPlan != nil && e.selectorPlan.name != "" {
-				fieldName = e.selectorPlan.name
-			}
-			callee = irSel(base.code, fieldName)
-		}
-		sig = signature{callee: callee, name: e.atom}
-		if e.base != nil {
-			foreign = false
-		}
-	case callGoValue:
-		foreign = true
-		var callee irExpr = irIdent(e.atom)
-		if e.base != nil {
-			base := g.eval(e.base)
-			fieldName := e.atom
-			if e.selectorPlan != nil && e.selectorPlan.name != "" {
-				fieldName = e.selectorPlan.name
-			}
-			callee = irSel(base.code, fieldName)
-		}
-		sig = signature{callee: callee, name: e.atom}
+		sig.callee = g.functionCallee(e)
+	case callGoFunc, callGoMethod, callGoValue, callGoConversion:
+		sig.callee = g.goCallee(e)
 	case callGofaFree:
 		f = e.target
 		name := e.atom
@@ -426,23 +432,6 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 		}
 		callName := renderIRExpr(receiver.code) + "." + f.goName()
 		sig = signature{callee: irSel(receiver.code, f.goName()), name: callName}
-	case callGoFunc:
-		foreign = true
-		name := e.base.atom + "." + e.atom
-		if e.goInst != nil {
-			name += g.renderGoTypeArgs(e.goInst.typeArgs)
-			sig = signature{callee: irName{name}, name: name}
-		} else {
-			sig = signature{callee: qualifiedIRName(name), name: name}
-		}
-	case callGoConversion:
-		foreign = true
-		name := e.base.atom + "." + e.atom
-		sig = signature{callee: qualifiedIRName(name), name: name}
-	case callGoMethod:
-		foreign = true
-		receiver := g.eval(e.base)
-		sig = signature{callee: irSel(receiver.code, e.atom), name: renderIRExpr(receiver.code) + "." + e.atom}
 	case callBuiltin:
 		sig = g.resolve(e)
 	default:
@@ -450,28 +439,19 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 	}
 	sig.result = c.result
 	sig.throws = c.throws
-	var args []irExpr
-	capture := c.kind == callGofaMethod || c.kind == callGoMethod || c.kind == callFunctionValue || c.kind == callGoValue
-	o := operands{g: g}
-	if capture {
-		o.add(sig.callee)
-	}
-	g.appendCallArgs(&o, e, targetPkg)
-	if capture {
-		sig.callee, args = o.values[0], o.values[1:]
-	} else {
-		args = o.values
-	}
 	if sig.callee == nil {
 		sig.callee = qualifiedIRName(sig.name)
 	}
+	call := g.prepareCall(e, sig.callee, targetPkg)
+	args := call.args
+	sig.callee = call.callee
 	if e.async {
-		g.emit(irGo{call: irCall{callee: sig.callee, args: args, ellipsis: e.spread}})
+		g.emit(irGo{call: call})
 		return value{}
 	}
 	if e.deferred {
 		if !sig.throws {
-			g.emit(irDefer{call: irCall{callee: sig.callee, args: args, ellipsis: e.spread}})
+			g.emit(irDefer{call: call})
 			return value{}
 		}
 		// Evaluate the method value and every argument now, even if locals change later.
@@ -485,8 +465,7 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 			g.emit(irOne(":=", irIdent(t), arg))
 			args[i] = irIdent(t)
 		}
-		sig.callee = irIdent(delayed)
-		sig.name = delayed
+		call.callee = irIdent(delayed)
 		outer := g.body
 		var deferredBody []irStmt
 		g.body = &deferredBody
@@ -497,22 +476,32 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 			g.emit(irDeferFunc{body: deferredBody})
 		}()
 	}
-	call := irCall{callee: sig.callee, args: args, ellipsis: e.spread}
 	g.mark(e.pos)
-	if !e.attempt {
+	if !sig.throws || (discard && e.handler == "") {
 		if statement {
 			g.emit(irExprStmt{call})
 			return value{}
 		}
 		t := g.temp()
 		g.emit(irOne(":=", irIdent(t), call))
+		if c.resultMode == goCheckPayload {
+			// A successful type assertion can still contain a typed nil.
+			return g.liftGoNil(irSel(irIdent(t), "item"), sig.result)
+		}
+		if c.resultMode == goLiftNil {
+			return g.liftGoNil(irIdent(t), sig.result)
+		}
 		if targetPkg != "" && sig.result.HasOptional() {
 			return g.convertFromForeign(value{irIdent(t), sig.result}, f.result)
 		}
-		if foreign {
-			return g.foreignResult(irIdent(t), sig.result)
-		}
 		return value{irIdent(t), sig.result}
+	}
+	if statement && sig.result.kind == kindTuple {
+		// Ignore all success values, but still propagate or recover the error.
+		for _, slot := range g.tupleCallValues(e, call, targetPkg) {
+			g.emit(irOne("=", irIdent("_"), slot))
+		}
+		return value{}
 	}
 	errName := g.temp()
 	lhs := []irExpr{irIdent(errName)}
@@ -525,11 +514,12 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 	g.emit(irAssign(":=", lhs, []irExpr{call}))
 	// The recovery branch assigns a local Gofa value, so normalize the
 	// success slot before lowering either branch of the error check.
-	if result != nil && !statement {
+	if result != nil {
+		if c.resultMode == goLiftNil {
+			*result = g.liftGoNil(result.code, result.typ)
+		}
 		if targetPkg != "" && result.typ.HasOptional() {
 			*result = g.convertFromForeign(*result, f.result)
-		} else if foreign {
-			*result = g.foreignResult(result.code, result.typ)
 		}
 	}
 	var handlerStmts []irStmt

@@ -55,61 +55,57 @@ func (self User) Display() string {
 func describe(cmd Command) string {
 	__gofa1 := cmd
 	_ = __gofa1
+	__gofa2 := false
+	var __gofa3 string
 	if __gofa1.tag < 1 || __gofa1.tag > 3 {
 		panic("invalid Command tag")
 	}
-	var __gofa2 string
-	switch {
-	default:
-		if __gofa1.tag == 1 {
-			title := __gofa1.v1_0
-			_ = title
-			p := __gofa1.v1_1
-			_ = p
-			__gofa2 = ("新增 " + title + "，优先级 " + __gofaStrconv.Itoa(p))
-			break
-		}
-		if __gofa1.tag == 2 {
-			id := __gofa1.v2_0
-			_ = id
-			__gofa2 = ("完成 #" + __gofaStrconv.Itoa(id))
-			break
-		}
-		if __gofa1.tag == 3 {
-			__gofa2 = "列出全部"
-			break
-		}
+	if !__gofa2 && (__gofa1.tag == 1) {
+		title := __gofa1.v1_0
+		_ = title
+		p := __gofa1.v1_1
+		_ = p
+		__gofa2 = true
+		__gofa3 = ("新增 " + title + "，优先级 " + __gofaStrconv.Itoa(p))
 	}
-	return __gofa2
+	if !__gofa2 && (__gofa1.tag == 2) {
+		id := __gofa1.v2_0
+		_ = id
+		__gofa2 = true
+		__gofa3 = ("完成 #" + __gofaStrconv.Itoa(id))
+	}
+	if !__gofa2 && (__gofa1.tag == 3) {
+		__gofa2 = true
+		__gofa3 = "列出全部"
+	}
+	return __gofa3
 }
 func status(code int) string {
 	__gofa1 := code
 	_ = __gofa1
-	var __gofa2 string
-	switch {
-	default:
-		if __gofa1 == 200 {
-			__gofa2 = "成功"
-			break
-		}
-		if __gofa1 == 401 || __gofa1 == 403 {
-			__gofa2 = "没有权限"
-			break
-		}
-		{
-			n := __gofa1
-			_ = n
-			if n >= 500 {
-				__gofa2 = "服务异常"
-				break
-			}
-		}
-		{
-			__gofa2 = "其他"
-			break
+	__gofa2 := false
+	var __gofa3 string
+	if !__gofa2 && (__gofa1 == 200) {
+		__gofa2 = true
+		__gofa3 = "成功"
+	}
+	if !__gofa2 && (__gofa1 == 401 || __gofa1 == 403) {
+		__gofa2 = true
+		__gofa3 = "没有权限"
+	}
+	if !__gofa2 {
+		n := __gofa1
+		_ = n
+		if n >= 500 {
+			__gofa2 = true
+			__gofa3 = "服务异常"
 		}
 	}
-	text := __gofa2
+	if !__gofa2 {
+		__gofa2 = true
+		__gofa3 = "其他"
+	}
+	text := __gofa3
 	return text
 }
 func main() {

@@ -84,6 +84,14 @@ type irConcat struct{ parts []irExpr }
 
 func (irConcat) irExprNode() {}
 
+// irFormat retains the operand type until scalar formatting is specialized.
+type irFormat struct {
+	x   irExpr
+	typ Type
+}
+
+func (irFormat) irExprNode() {}
+
 type irParen struct{ x irExpr }
 
 func (irParen) irExprNode() {}
@@ -96,8 +104,9 @@ type irComposite struct {
 func (irComposite) irExprNode() {}
 
 type irField struct {
-	key   string
-	value irExpr
+	mapKey irExpr
+	key    string
+	value  irExpr
 }
 
 type irTypeApply struct {
@@ -208,19 +217,6 @@ type irSend struct {
 
 func (irSend) irStmtNode() {}
 
-type irClause struct {
-	exprs       []irExpr
-	defaultCase bool
-	body        []irStmt
-}
-
-type irSwitch struct {
-	tag     irExpr
-	clauses []irClause
-}
-
-func (irSwitch) irStmtNode() {}
-
 type irSelectClause struct {
 	kind        string // default, send, receive
 	ch          irExpr
@@ -326,6 +322,8 @@ func writeIRExpr(b *strings.Builder, e irExpr) {
 		b.WriteByte(' ')
 		writeIRExpr(b, x.y)
 		b.WriteByte(')')
+	case irFormat:
+		writeIRExpr(b, irCallNamed("__gofaFmt.Sprint", x.x))
 	case irConcat:
 		b.WriteByte('(')
 		for i, p := range x.parts {
@@ -346,7 +344,10 @@ func writeIRExpr(b *strings.Builder, e irExpr) {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			if f.key != "" {
+			if f.mapKey != nil {
+				writeIRExpr(b, f.mapKey)
+				b.WriteByte(':')
+			} else if f.key != "" {
 				b.WriteString(f.key)
 				b.WriteByte(':')
 			}
@@ -541,32 +542,6 @@ func renderIRStmt(b *strings.Builder, s irStmt, indent string, f *function) {
 		b.WriteString(" <- ")
 		writeIRExpr(b, x.val)
 		b.WriteByte('\n')
-	case irSwitch:
-		b.WriteString(indent)
-		b.WriteString("switch")
-		if x.tag != nil {
-			b.WriteByte(' ')
-			b.WriteString(renderIRExpr(x.tag))
-		}
-		b.WriteString(" {\n")
-		for _, c := range x.clauses {
-			b.WriteString(indent)
-			if c.defaultCase {
-				b.WriteString("default:\n")
-			} else {
-				b.WriteString("case ")
-				for i, e := range c.exprs {
-					if i > 0 {
-						b.WriteString(", ")
-					}
-					writeIRExpr(b, e)
-				}
-				b.WriteString(":\n")
-			}
-			renderIRBody(b, c.body, indent+"\t", f)
-		}
-		b.WriteString(indent)
-		b.WriteString("}\n")
 	case irSelect:
 		b.WriteString(indent)
 		b.WriteString("select {\n")

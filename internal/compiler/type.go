@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"go/types"
 	"strings"
 	"text/scanner"
 )
@@ -31,6 +32,9 @@ const (
 // Type is the structural representation of a Gofa type. String renders the
 // corresponding Go type syntax used by the code generator.
 type Type struct {
+	// Preserve Go provenance without changing structural Gofa equality.
+	// In particular, func signatures retain variadics and trailing errors.
+	origin types.Type
 	kind   typeKind
 	name   string
 	args   []Type
@@ -146,6 +150,9 @@ func (t Type) String() string {
 		parts := make([]string, len(t.params))
 		for i, p := range t.params {
 			parts[i] = p.String()
+			if sig, ok := t.origin.(*types.Signature); ok && sig.Variadic() && i == len(t.params)-1 {
+				parts[i] = "..." + strings.TrimPrefix(parts[i], "[]")
+			}
 		}
 		if t.result == nil {
 			return "func(" + strings.Join(parts, ",") + ")"

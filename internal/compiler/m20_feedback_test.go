@@ -10,9 +10,9 @@ import (
 
 func TestPointerTypeSyntaxAndCrossPackageGoIdentity(t *testing.T) {
 	bin := compileBinary(t, `import "database/sql"
-fn isNil(db: *sql.DB) -> bool => db == nil
+fn isNil(db: *sql.DB?) -> bool => db == nil
 fn main() {
-    let missing: *sql.DB = nil
+    let missing: *sql.DB? = nil
     println(isNil(missing), isNil(nil))
 }
 `)
@@ -66,14 +66,13 @@ func TestInferredGoTypeAutoImport(t *testing.T) {
 
 fn ctxOf(r: http.Request) => r.Context()
 
-fn handle(w: http.ResponseWriter, r: http.Request) {
-    let ctx = ctxOf(r)
-    println(ctx != nil)
+fn handle(w: http.ResponseWriter?, r: *http.Request?) {
+    if let req = r { println(ctxOf(req) != nil) }
 }
 
 fn main() {
     let mux = http.NewServeMux()
-    mux.HandleFunc("/", handle)
+    if let router = mux { router.HandleFunc("/", handle) }
     println(mux != nil)
 }
 `)
@@ -112,14 +111,14 @@ replace example.org/errhelper => ./helper
 	put(t, filepath.Join(root, "main.gofa"), `import "example.org/errhelper"
 
 fn fail() throws {
-    throw errhelper.Err("boom")
+    throw (errhelper.Err("boom") ?? error("missing"))
 }
 
 fn main() throws {
-    let e = errhelper.Err("from helper")
+    let e = errhelper.Err("from helper") ?? throw error("missing Go value")
     println(e.Error())
-    try errhelper.Quiet()
-    try fail() catch err {
+    errhelper.Quiet()
+    fail() catch err {
         println("caught=${err.Error()}")
     }
 }
@@ -188,23 +187,23 @@ func TestMethodValueAndPointerReceiverParameterRuntime(t *testing.T) {
 
 struct App {
     prefix: string
-    fn hello(w: http.ResponseWriter, r: http.Request) {
-        http.Error(w, self.prefix, 404)
+    fn hello(w: http.ResponseWriter?, r: *http.Request?) {
+        if let writer = w { http.Error(writer, self.prefix, 404) }
     }
 }
 
-fn newMux() -> *http.ServeMux {
+fn newMux() -> *http.ServeMux throws {
     let app = App { prefix: "missing" }
-    let mux = http.NewServeMux()
+    let mux = http.NewServeMux() ?? throw error("missing mux")
     mux.HandleFunc("/hello", app.hello)
     return mux
 }
 
-fn register(mux: *http.ServeMux) {
+fn register(mux: *http.ServeMux?) {
     println(mux != nil)
 }
 
-fn main() {
+fn main() throws {
     let app = App { prefix: "missing" }
     http.HandleFunc("/direct", app.hello)
     let mux = newMux()
@@ -222,7 +221,8 @@ import (
 
 func TestMethodValueHandler(t *testing.T) {
  main()
- mux := newMux()
+ mux, err := newMux()
+ if err != nil {t.Fatal(err)}
  for _, tc := range []struct{ handler http.Handler; path string }{
   {mux, "/hello"},
   {http.DefaultServeMux, "/direct"},
@@ -256,13 +256,21 @@ fn main() {
 	}
 }
 
-func TestGoPointerCoalesceMigration(t *testing.T) {
-	_, err := Compile("mux.gofa", strings.NewReader(`import "net/http"
+func TestGoPointerCoalesce(t *testing.T) {
+	runSnippet(t, `import "net/http"
+fn requireMux(mux: *http.ServeMux?) -> *http.ServeMux throws {
+    return mux ?? throw error("missing")
+}
 fn main() throws {
-    let mux = http.NewServeMux() ?? throw error("missing")
-    println(mux)
-}`))
-	if err == nil || !strings.Contains(err.Error(), "*http.ServeMux") || !strings.Contains(err.Error(), "== nil") {
-		t.Fatalf("expected Go pointer migration advice: %v", err)
-	}
+    let mux = http.NewServeMux() ?? throw error("unexpected")
+    println(requireMux(mux) == mux)
+    let fallback = requireMux(nil) catch err {
+        println(err)
+        mux
+    }
+    println(fallback == mux)
+    let nullable: *http.ServeMux? = mux
+    let selected = (if true { nullable } else { nullable }) ?? throw error("unexpected")
+    println(selected == mux)
+}`, "true\nmissing\ntrue\ntrue\n")
 }

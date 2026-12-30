@@ -28,7 +28,7 @@
 - **M16 表达式、解构与模式匹配** 支持有值 `if/else`、按字段名结构体解构、`nil`/`Some` 可选模式与穷尽诊断；详见 [M16 记录](Engineering-M16.md)。
 - **M17 标准库最小闭环** 使用保留的 `import std "..."` 前缀，标准库随编译器内嵌发布（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`）；公开 API 与边界见 [标准库预览](Standard-Library.md) 和 [M17 记录](Engineering-M17.md)。
 - **M18 日常应用与 Go 互操作** 增加内嵌 `std/time`、`std/env`、`std/os`、`std/json`、`std/context` 与可取消的 `std/fs`/`std/io` API；修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用与 Go 接口约束类型参数传递；多方法 Go 接口保持显式结构体实现并由双向测试覆盖。详见 [M18 记录](Engineering-M18.md) 与 [标准库预览](Standard-Library.md)。
-- **M19 项目、依赖与可安装工具链** 新增 `gofa init`/`version`/`tidy`/`vendor`；跨模块 `import gofa "模块路径/子包"` 直接复用 Go 模块图并向 `__gofa_deps` 生成外部包，支持 MVS、循环诊断、工作区覆盖与离线 vendor；组件版本对应统一由 `internal/version` 提供（当前 Beta 预览为 `0.0.2-beta`，采用 `0.0.x-beta` 版本线），新增本地带 `SHA256SUMS` 安装包及安装/升级/回退/卸载流程。详见 [M19 记录](Engineering-M19.md) 与 [版本对应](Versioning.md)。
+- **M19 项目、依赖与可安装工具链** 新增 `gofa init`/`version`/`tidy`/`vendor`；跨模块 `import gofa "模块路径/子包"` 直接复用 Go 模块图并向 `__gofa_deps` 生成外部包，支持 MVS、循环诊断、工作区覆盖与离线 vendor；组件版本对应统一由 `internal/version` 提供（当前 Beta 预览为 `0.0.3-beta`，采用 `0.0.x-beta` 版本线），新增本地带 `SHA256SUMS` 安装包及安装/升级/回退/卸载流程。详见 [M19 记录](Engineering-M19.md) 与 [版本对应](Versioning.md)。
 
 以下 M1 示例可直接运行：
 
@@ -37,13 +37,13 @@ import "fmt"
 import "strconv"
 
 fn twice(text: string) throws {
-    let n = try strconv.Atoi(text)
+    let n = strconv.Atoi(text)
     return n + n
 }
 
 fn main() throws {
-    let answer = try twice("21")
-    discard try fmt.Println(answer)
+    let answer = twice("21")
+    fmt.Println(answer)
 }
 ```
 
@@ -76,7 +76,7 @@ fn parseLine(raw: string, line: int) -> Task? throws {
         throw error("第 ${line} 行缺少 |")
     }
 
-    let priority = try text.parseInt(text.trimSpace(parts.before)) catch err {
+    let priority = text.parseInt(text.trimSpace(parts.before)) catch err {
         throw wrap(err, "第 ${line} 行优先级无效")
     }
     let title = text.trimSpace(parts.after)
@@ -87,10 +87,10 @@ fn parseLine(raw: string, line: int) -> Task? throws {
 }
 
 fn load(path: string) -> List<Task> throws {
-    let data = try fs.readText(path)
+    let data = fs.readText(path)
     var tasks: List<Task> = []
     for (i, raw) in text.splitLines(data).enumerated() {
-        if let task = try parseLine(raw, i + 1) {
+        if let task = parseLine(raw, i + 1) {
             tasks.push(task)
         }
     }
@@ -98,7 +98,7 @@ fn load(path: string) -> List<Task> throws {
 }
 
 fn main() throws {
-    let tasks = try load("tasks.txt")
+    let tasks = load("tasks.txt")
     for task in tasks.sortedBy(t => -t.priority) {
         println(task.label())
     }
@@ -157,13 +157,13 @@ let hex = 0xff
 | T? | 明确缺值，不能直接作为 T 使用 |
 | (A, B) | 首版仅限多返回解构及迭代绑定 |
 | `List<T>`、`Map<K, V>`、`[T; N]` | 切片、映射、定长数组 |
-| 外部 Go 引用 | 编译器保留引用身份与 Go nil 语义，普通业务代码无需拼写指针；Gofa 显式 `T?` 用于缺值 |
-| any | Go 动态值，仅在互操作或显式动态操作中使用，可携带 nil |
+| 外部 Go 引用 | 编译器自动转换为 `T?`，保留引用身份，向 Go 传参时还原 |
+| any | 动态值，Go 返回的 any 推断为 `any?`，动态容器内的值通过 `typeAs<T>` 提取 |
 
 ```gofa
 let x: i32 = 12
 let wide = i64(x)
-let small = try u8.checked(wide)       // 越界返回错误
+let small = u8.checked(wide)       // 越界返回错误
 let low = u8.truncating(wide)       // 显式截取低位
 let ratio = f64(3) / 2.0
 let bytes = "秋".byteLen()          // 3
@@ -173,7 +173,7 @@ let pair: [int; 2] = [10, 20]
 
 整数常量按上下文定型，默认 int，浮点默认 f64。变量间不隐式转换。保证精确的拓宽可直接写目标类型，整数缩窄和符号不安全的转换必须明确策略。整数运算沿用 Go 溢出、向零整除及取余语义。整数除零、非法下标为 panic。浮点遵循 IEEE 754。字符串不开放整数下标，用 bytes() 或 runes() 表明单位。string(data) 接受字节切片，不校验 UTF-8。
 
-**绑定优先级由高到低**　调用、下标、成员、?. → 前缀 try、!、-、~ → 乘除余 → 加减 → 移位 → 按位与、异或、或 → 比较 → && → || → ?? → catch。比较不可连写，?? 右结合，其余二元运算左结合。区间用于 for 和切片。泛型调用显式实参采用 `f<Type>(x)`，只有紧贴名字且类型列表后紧跟左括号才按泛型调用解析，歧义比较用括号。
+**绑定优先级由高到低**　调用、下标、成员、?. → 前缀 !、-、~ → 乘除余 → 加减 → 移位 → 按位与、异或、或 → 比较 → && → || → ?? → catch。比较不可连写，?? 右结合，其余二元运算左结合。区间用于 for 和切片。泛型调用显式实参采用 `f<Type>(x)`，只有紧贴名字且类型列表后紧跟左括号才按泛型调用解析，歧义比较用括号。
 
 <a id="values"></a>
 ## 5. 值、修改与共享
@@ -252,14 +252,14 @@ let (before, after, found) = strings.Cut("a=b", "=")
 ```gofa
 pub fn double(n: int) -> int => n * 2
 pub fn logName(name: string) -> () { println(name) }
-pub fn saveAll(tasks: List<Task>) -> () throws { try save(tasks) }
+pub fn saveAll(tasks: List<Task>) -> () throws { save(tasks) }
 
 fn triple(n: int) => n * 3
 fn larger(a: int, b: int) {
     if a > b { return a }
     return b
 }
-fn parseCount(text: string) throws => try strconv.Atoi(text)
+fn parseCount(text: string) throws => strconv.Atoi(text)
 ```
 
 ### Lambda 与调用
@@ -282,7 +282,7 @@ for i in 0..<10 {
     total += i
 }
 for n in 1..=3 { println(n) }
-while total > 0 { total -= 1 }
+for total > 0 { total -= 1 }
 loop {
     if ready() { break }
 }
@@ -302,10 +302,10 @@ loop {
 | `-> Task throws` | 得到任务或失败 | 严格解析必填行 |
 | `-> Task? throws` | 成功时也可能没有任务 | 数据库查找或解析注释行 |
 
-throws 标注函数可能返回错误，? 只参与可选类型、可选访问和缺值处理。私有无值函数可写 `fn save() throws`，公开形式为 `pub fn save() -> () throws`。try 只处理紧随其后的可失败调用，成功后保留 Gofa 可选结果的可空性；Go 指针/接口返回值仍是 Go nil 语义。没有 catch 时，错误返回给调用者，因此外层函数必须声明 throws。带 catch 时可以在普通函数内恢复。
+throws 标注函数可能返回错误，? 只参与可选类型、可选访问和缺值处理。私有无值函数可写 `fn save() throws`，公开形式为 `pub fn save() -> () throws`。调用处自动检查错误，成功后保留 Gofa 可选结果的可空性；Go 可空返回值统一转为 `T?`。没有 catch 时，错误返回给调用者，因此外层函数必须声明 throws。带 catch 时可以在普通函数内恢复。
 
 ```gofa
-let task = try find(id)                     // Task?
+let task = find(id)                     // Task?
 let title = task?.title ?? "未分配"       // string
 if let t = task {
     println(t.label())
@@ -313,25 +313,25 @@ if let t = task {
 let required = task ?? throw error("任务不存在")
 
 // 等价的紧凑写法，先传播查询错误，再检查缺值
-let foundTask = try find(id) ?? throw error("任务不存在")
+let foundTask = find(id) ?? throw error("任务不存在")
 ```
 
-nil 可写入 Gofa 可选类型、Go 指针/接口/通道/函数值或动态边界；Go 引用保留 Go nil 语义，不自动转成 `T?`。普通可选值内部可生成含 value 和 ok 的结构，指针可选值可直接用 nil 表示。禁止重复可选类型。泛型将产生嵌套可选值时拒绝实例化，需显式使用枚举表达两层状态。?. 对已可选结果扁平化，?? 右侧惰性求值。空串、0、false 和空列表都是有效值。
+nil 在 Gofa 内部只表示可选值缺失。Go 可空值进入 Gofa 时转换为 `T?`，传给兼容的 Go 参数时还原。禁止重复可选类型。泛型将产生嵌套可选值时拒绝实例化，需显式使用枚举表达两层状态。?. 对已可选结果扁平化，?? 右侧惰性求值。空串、0、false 和空列表都是有效值。
 
 ```gofa
 fn save(tasks: List<Task>) throws {
-    let data = try encode(tasks)
-    try os.WriteFile("tasks.txt", data, 0o600)
+    let data = encode(tasks)
+    os.WriteFile("tasks.txt", data, 0o600)
 }
 
 fn refresh() throws {
-    let tasks = try load("tasks.txt") catch err {
+    let tasks = load("tasks.txt") catch err {
         throw wrap(err, "刷新清单失败")
     }
-    try save(tasks)
+    save(tasks)
 }
 
-let limit = try strconv.Atoi(input) catch err {
+let limit = strconv.Atoi(input) catch err {
     println("采用默认条数", err)
     20
 }
@@ -341,26 +341,26 @@ catch 只接收紧邻调用产生的 error。恢复分支的值必须与成功�
 
 ```gofa
 save(tasks)                     // 错误，失败未处理
-try save(tasks)                    // 传播
-try save(tasks) catch err { println(err) }
+save(tasks)                    // 传播
+save(tasks) catch err { println(err) }
 discard save(tasks)             // 明确放弃所有结果，包括错误
-discard try fmt.Println("完成")    // 仅丢弃写入字节数，传播错误
+fmt.Println("完成")    // 仅丢弃写入字节数，传播错误
 ```
 
 **清理**　defer 在注册点求值参数，在函数返回前逆序执行，循环内也遵循函数作用域。清理出错需要明确策略。
 
 ```gofa
 fn inspect(path: string) throws {
-    let file = try os.Open(path)
+    let file = os.Open(path)
     if file == nil { throw error("没有文件句柄") }
-    defer try file.Close() catch err { println("关闭失败", err) }
-    let info = try file.Stat()
+    defer file.Close() catch err { println("关闭失败", err) }
+    let info = file.Stat()
     if info == nil { throw error("没有文件信息") }
     println(info.Name())
 }
 ```
 
-defer 的 catch 在清理时运行，首版禁止从清理块向外 return、throw 或未捕获的 try。要求 Close 成功的写入流程应在成功路径显式检查关闭结果。入口 main() throws 返回错误时，先完成函数清理，再向 stderr 打印错误并退出 1。
+defer 的 catch 在清理时运行，首版禁止从清理块向外 return、throw 或未处理的错误。要求 Close 成功的写入流程应在成功路径显式检查关闭结果。入口 main() throws 返回错误时，先完成函数清理，再向 stderr 打印错误并退出 1。
 
 ## 8. 结构体、接口与泛型
 
@@ -495,16 +495,16 @@ for task in tasks {
 |---|---|
 | int 或 string | int 或 string |
 | (string, string, bool) | 三值解构，bool 不自动转可选 |
-| error | 在值/`throw` 上下文为 `error` 值；`try`/`discard`/语句上下文按 `throws` 检查 |
+| error | 值上下文为 `error?`；`discard`/语句上下文按 `throws` 检查 |
 | (T, error) | `-> T throws` |
 | (A, B, error) | `-> (A, B) throws` |
-| (*T, error) | `-> *T throws`，保留外部引用身份与 Go nil，不自动转 `T?` |
-| []byte | `List<byte>`，保留底层 nil 与空切片表示 |
-| 非 error 的接口、指针、函数、通道 | 保留 Go 类型与 nil 语义，可直接与 `nil` 比较 |
+| (*T, error) | `-> *T? throws`，保留外部引用身份 |
+| []byte | `List<byte>?`，nil 与非 nil 空切片可区分 |
+| 非 error 的接口、指针、函数、通道 | 自动包装为 `T?` |
 
 只识别末位静态类型为 Go 内建 error 或其类型别名的结果。已知成功必不为空的 API 以后可用受审查的声明文件收窄。接口内装有带类型的 nil 指针时，接口本身仍可能非 nil。Gofa 不承诺检测 Go 实现内部的空指针。
 
-**部分成功是最容易漏掉的例外。** 例如读取时可能同时返回有效字节和错误。对这样的调用用 raw 保留原始返回值，避免 try 提前退出。
+**部分成功是最容易漏掉的例外。** 例如读取时可能同时返回有效字节和错误。对这样的调用用 raw 保留原始返回值，避免自动传播导致提前退出。
 
 ```gofa
 let (n, err) = raw reader.Read(buf)
@@ -516,7 +516,7 @@ if let cause = err {
 }
 ```
 
-raw 仅允许直接 Go 调用，此处 err 类型为 error?。对已知有部分结果的标准库函数，lint 提醒检查 raw。Go 返回的 nil map 可读，写入前应 clone 到可写映射，直接写 nil map 沿用 Go panic。涉及 nil 差异的 API 通过 go.isNil(x) 明确检测底层表示。
+raw 仅允许直接 Go 调用，此处 err 类型为 error?。对已知有部分结果的标准库函数，lint 提醒检查 raw。Go 返回的 nil map 转为缺失值，读写前可用 `?? {}` 提供空映射。
 
 **隐藏指针**　保留 Go 标准库和第三方包的原始导出名，例如 os.ReadFile、json.Unmarshal。传递地址时用 mut 标明可能写回。以下示例中，编译器为 mut config 生成 Go 的 &config，即使 json.Unmarshal 的第二个参数声明为 any。普通 config 依旧按值传递。
 
@@ -529,9 +529,9 @@ struct Config {
 }
 
 fn loadConfig(path: string) -> Config throws {
-    let data = try os.ReadFile(path)
+    let data = os.ReadFile(path)
     var config = Config {}
-    try json.Unmarshal(data, mut config)
+    json.Unmarshal(data, mut config)
     return config
 }
 ```
@@ -549,20 +549,21 @@ import "net/http"
 import "encoding/json"
 
 fn listTasks(w: http.ResponseWriter, r: http.Request) {
-    let tasks = try load("tasks.txt") catch err {
+    let tasks = load("tasks.txt") catch err {
         println(err)
         http.Error(w, "读取失败", 500)
         return
     }
     let titles = tasks.map(t => t.title)
-    let data = try json.Marshal(titles) catch err {
+    let data = json.Marshal(titles) catch err {
         println(err)
         http.Error(w, "编码失败", 500)
         return
     }
-    let headers = w.Header()
-    headers.Set("Content-Type", "application/json")
-    discard try w.Write(data) catch err {
+    if let headers = w.Header() {
+        headers.Set("Content-Type", "application/json")
+    }
+    w.Write(data) catch err {
         println("响应写入失败", err)
         0
     }
@@ -640,7 +641,7 @@ import gofa "model"
 import "fmt" as f
 
 fn main() throws {
-    discard try f.Println(model.validPriority(4))
+    f.Println(model.validPriority(4))
 }
 ```
 
@@ -659,7 +660,7 @@ test "优先级边界" {
 }
 ```
 
-test 是测试入口，可用 try 将失败报告到测试框架。assert 的表达式只执行一次，失败展示源文件、行号和表达式。生产代码不引入测试依赖。
+test 是测试入口，失败时自动将错误报告到测试框架。assert 的表达式只执行一次，失败展示源文件、行号和表达式。生产代码不引入测试依赖。
 
 ## 14. 编译、诊断与工具
 
@@ -685,7 +686,7 @@ gofa vendor --dry-run .
 
 ```gofa
 fn readCount(text: string) -> int throws {
-    let n = try strconv.Atoi(text)
+    let n = strconv.Atoi(text)
     return n + 1
 }
 ```
@@ -702,13 +703,13 @@ func readCount(text string) (int, error) {
 }
 ```
 
-生成器实际使用避免名字冲突的临时变量。条件右侧的 try 必须留在条件内部。诊断优先定位到用户源码，保留生成文件用于排查。
+生成器实际使用避免名字冲突的临时变量。条件右侧的错误检查必须留在条件内部。诊断优先定位到用户源码，保留生成文件用于排查。
 
 ```text
 tasks.gofa:8:13: error: 调用 load 返回的错误没有处理
   8 | let tasks = load(path)
                   ^^^^^^^^^^
-当前函数允许失败，可写 try load(path)。
+若要传播错误，请给当前函数声明 throws。
 若要在这里恢复，请使用 catch。
 ```
 
@@ -719,7 +720,7 @@ tasks.gofa:8:13: error: 调用 load 返回的错误没有处理
 | 阶段 | 交付范围 | 通过条件 |
 |---|---|---|
 | 起点 | 单文件、简单函数、Go 调用 | hello 可运行，坏输入退出 1 |
-| M1 失败路径（已实现） | Go 签名、公开返回类型检查、私有推导、throws / try / catch / throw、discard、if 与比较 | 未处理错误定位到源码，失败时调用只执行一次，短路不误执行 |
+| M1 失败路径（已实现） | Go 签名、公开返回类型检查、私有推导、throws / catch / throw、discard、if 与比较 | 未处理错误定位到源码，失败时调用只执行一次，短路不误执行 |
 | M2 数据处理（验收通过） | struct、self、mut、可选值、列表、循环、解构、插值、箭头 Lambda 与基础集合函数 | 第 2 节原样编译，正常、空文件、坏行、文件缺失、同优先级均通过 |
 | M3 真实项目（验收通过） | 多包、测试、格式化、接口、闭包、Go 引用适配、raw、回调适配、defer | HTTP 示例能注册并测试，部分读取不会丢数据，Go 调用导出的库 |
 | M4 表达能力（验收通过） | 泛型、枚举、match、并发、select、编辑器支持 | 新增枚举分支能诊断漏匹配，取消测试无遗留任务，竞态测试通过 |
@@ -741,7 +742,7 @@ M13–M18 与后续计划见 [发展路线图](Roadmap.md) 及 [文档中心](RE
 | 已定规则 | 应通过的检查 |
 |---|---|
 | fn、显式公开签名、私有返回类型可推导 | 公开函数省略结果报错，私有的块函数和单表达式函数都能推导 |
-| throws、try、catch、throw | 查无记录返回 nil，读取失败走错误路径，恢复分支能给默认值 |
+| throws、catch、throw | 查无记录返回 nil，读取失败走错误路径，恢复分支能给默认值 |
 | struct、self、mut | 可变参数修改调用者的值，let 和临时值不能传给 mut 参数 |
 | `List<T>`、`Map<K, V>`、箭头 Lambda | 从集合元素推导参数类型，显式参数名不依赖隐式 it |
 | 保留 Go API 拼写，隐藏常规指针操作 | os.ReadFile 保持原名，mut config 传递地址，回调避免复制请求对象 |

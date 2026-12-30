@@ -20,7 +20,7 @@ pub fn fromUnixMillis(milliseconds: i64) -> Time {
 }
 
 pub fn parseRFC3339(value: string) -> Time throws {
-    let parsed = try gotime.Parse(gotime.RFC3339, value)
+    let parsed = gotime.Parse(gotime.RFC3339, value)
     return Time { instant: parsed }
 }
 
@@ -64,6 +64,6 @@ pub fn sleepMillis(milliseconds: i64) -> () throws {
         throw error("sleep duration must not be negative")
     }
     let durationText = strconv.FormatInt(milliseconds, 10) + "ms"
-    let span = try gotime.ParseDuration(durationText)
+    let span = gotime.ParseDuration(durationText)
     gotime.Sleep(span)
 }

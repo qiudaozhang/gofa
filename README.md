@@ -6,7 +6,7 @@ Gofa 是一门以 **Go 为编译目标**、强调**显式失败处理**与**清�
 
 > 第一次写 Gofa？从 [Gofa 写作指南：从第一个程序到完整项目](docs/Tutorial.md) 开始，按顺序阅读并直接运行示例；本文其余部分介绍语言目标、架构、能力边界与工具链。
 
-当前实现覆盖 M1 至 M21：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、统一组件版本对应（当前 Beta 预览 `0.0.2-beta`）与 CI 矩阵和带校验值的本地安装包；M20 增加完整 token 诊断范围与 `gofa.unhandled-error` 快速修复、增量符号索引、请求取消/恢复与过期诊断保护、运行时堆栈到 `.gofa` 源码与 `gofa emit --lines` 生成 Go 的定位，以及教程/语言参考/迁移对照/诊断手册和 CI 执行的可运行文档示例；M21 通过 inventory 批量 CLI、订单库与服务、Issueboard/Pipeline 并发和固定 M11/手写 Go 性能对照验证真实工作负载，完成 Beta 候选冻结清单与独立文档试用，并补齐幂等提交、请求超时/取消、Issueboard 初始化与请求生命周期分离及 Pipeline 超时/并发取消/关闭传播测试。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
+当前实现覆盖 M1 至 M21：基础语言、多包项目、泛型与枚举、并发、Go 模块与泛型互操作、增量分析、完整 CLI 与 LSP 工具链、Go 工作区（`go.work`）与 `vendor` 构建环境、业务结果枚举驱动的订单示例，以及随编译器发布的标准库。M11 加强了求值顺序、生成目录隔离、测试隔离与文件写入保护；M12 增加了重命名保护、Go 依赖监听、语言行为基线和资源上限；M13 统一编译器/编辑器的名称解析并让 lowering 复用类型检查计划；M14 记录并实现了方案 A（业务结果枚举 + Go `throws` 边界）；M15/M16 补齐数值、值语义、有值表达式、结构体解构与可选模式匹配；M17 通过保留的 `import std "..."` 前缀提供内嵌标准库 `text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`；M18 增加 `time`、`env`、`os`、`json`、`context` 与可取消 I/O，并修复标准库传递导入、可选值跨包转换、Go 函数值/字段调用和 Go 接口约束互操作；M19 增加 `init`/`version`/`tidy`/`vendor` 项目工具、跨模块 `import gofa` 导入（复用 Go 模块图与离线 vendor）、统一组件版本对应（当前 Beta 预览 `0.0.3-beta`）与 CI 矩阵和带校验值的本地安装包；M20 增加完整 token 诊断范围与 `gofa.unhandled-error` 快速修复、增量符号索引、请求取消/恢复与过期诊断保护、运行时堆栈到 `.gofa` 源码与 `gofa emit --lines` 生成 Go 的定位，以及教程/语言参考/迁移对照/诊断手册和 CI 执行的可运行文档示例；M21 通过 inventory 批量 CLI、订单库与服务、Issueboard/Pipeline 并发和固定 M11/手写 Go 性能对照验证真实工作负载，完成 Beta 候选冻结清单与独立文档试用，并补齐幂等提交、请求超时/取消、Issueboard 初始化与请求生命周期分离及 Pipeline 超时/并发取消/关闭传播测试。当前实现能力以本 README 为准，[语言设计草案](docs/Gofa-Design-v0.1.md) 同时包含尚未落地的目标语法。
 
 开发计划见 [Gofa 发展路线图](docs/Roadmap.md)。当前重点是验证 Beta 补丁、跟踪外部项目试用和演练跨版本升级与回退。
 
@@ -24,10 +24,10 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 
 ### 显式错误与缺值
 
-- `throws`、`try`、`try ... catch`、`throw`、`wrap` 把错误路径写进函数签名；遗漏错误处理会触发 `gofa.unhandled-error` 诊断。
-- `T?`、`nil`、`if let`、`?.` 与惰性求值 `??` 区分“有效零值”和“缺失值”，禁止嵌套可选被静默压平；Go 返回的指针/接口保留 Go nil 语义，不自动包装为 `T?`。
-- `raw` 不会丢弃同时返回的有效数据与底层 `error`，适合文件和网络等 Go API；Go 单 `error` 返回在值/`throw` 上下文作为 `error` 值，在语句/`try` 上下文保留 `throws` 检查。
-- 迁移友好的语言便利项：顶层 `const`、rune 字面量、字符串 `.bytes()`/`.runes()`、开放切片、元组返回/解构（含 `throws` 元组）、`impl` 方法块、`while`/条件 `for`/`break`/`continue`、语句级 `else if` 与 `match`、插值内嵌字符串字面量与 `defer discard f()`。
+- 函数用 `throws` 显式声明错误契约。调用失败时自动向上传播，也可用 `catch` 恢复或 `throw` 返回错误。
+- `T?`、`nil`、`if let`、`?.` 与惰性求值 `??` 区分“有效零值”和“缺失值”，禁止嵌套可选被静默压平；Go 可空返回值进入 Gofa 时自动转换为 `T?`，传回 Go 时自动还原。
+- `raw` 不会丢弃同时返回的有效数据与底层 `error`，适合文件和网络等 Go API；Go 单 `error` 返回在值上下文为 `error?`，在语句上下文保留 `throws` 检查。
+- 迁移友好的语言便利项：顶层 `const`、rune 字面量、字符串 `.bytes()`/`.runes()`、开放切片、元组返回/解构（含 `throws` 元组）、`impl` 方法块、条件 `for`/`break`/`continue`、`else if` 与支持块分支的 `match`、插值内嵌字符串字面量与 `defer discard f()`。
 
 ### 清晰的类型、可变性与控制流
 
@@ -53,7 +53,7 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 ### 可验证且有工具链支撑
 
 - CLI 提供 `check`、`fmt`、`emit`、`build`、`run`、`test`、`lsp`、`init`、`version`、`tidy`、`vendor`、`cache`。
-- 编译器、内嵌标准库、LSP 与 VS Code 扩展的统一版本对应由 `internal/version` 提供，当前 Beta 预览版本为 `0.0.2-beta`，预览期采用 `0.0.x-beta` 版本线；只有经真实使用验证且负责人有把握时才提升第二位（次版本号）；`gofa version --json` 输出对应关系，`scripts/local_toolchain.py` 生成本地安装包并验证安装、升级、回退和卸载。详见[版本对应与本地安装](docs/Versioning.md)。
+- 编译器、内嵌标准库、LSP 与 VS Code 扩展的统一版本对应由 `internal/version` 提供，当前 Beta 预览版本为 `0.0.3-beta`，预览期采用 `0.0.x-beta` 版本线；只有经真实使用验证且负责人有把握时才提升第二位（次版本号）；`gofa version --json` 输出对应关系，`scripts/local_toolchain.py` 生成本地安装包并验证安装、升级、回退和卸载。详见[版本对应与本地安装](docs/Versioning.md)。
 - 生成后仍执行 `go/types` 最终校验，主要示例保留 golden Go 快照。
 - LSP 支持增量包缓存（包含失败诊断）、按文件内容增量符号索引、类型感知补全、hover 推导类型、完整 token 范围的诊断、`gofa.unhandled-error` 快速修复、取消恢复与过期诊断保护、符号导航、重命名与格式化。
 - 运行时堆栈通过生成 Go 的 `//line` 映射定位到 Gofa 源码；`gofa emit --lines` 输出带源映射的生成 Go，默认 `emit` 仍保持无本地路径的可移植输出。
@@ -79,13 +79,13 @@ import "fmt"
 import "strconv"
 
 fn twice(text: string) throws {
-    let n = try strconv.Atoi(text)
+    let n = strconv.Atoi(text)
     return n + n
 }
 
 fn main() throws {
-    let answer = try twice("21")
-    discard try fmt.Println("你好，Gofa！", answer)
+    let answer = twice("21")
+    fmt.Println("你好，Gofa！", answer)
 }
 ```
 
@@ -111,7 +111,7 @@ fn main() throws {
 
 - 类型：`string`、整数/浮点（含 `float64`/`float32` 字面量与转换）/字节/布尔、定宽整数/浮点短别名与显式数值类型转换（`i32`/`u8`/`f64`/`int8`/`uint8`/`float64` 等）、`List<T>`、`Map<K, V>`、`T?`、函数类型、通道类型、结构体、接口、泛型、枚举；
 - 控制流：有值 `if/else` 表达式、`if let`、`for`/`for mut`、区间、`match`（含 `nil`/`Some` 可选模式）穷尽检查、`return`、`defer`、`go`、`select`；
-- 错误与缺值：`throws`、`try`、`catch`、`throw`、`wrap`、`raw`、`nil`、`?.`、`??`；
+- 错误与缺值：`throws`、`catch`、`throw`、`wrap`、`raw`、`nil`、`?.`、`??`；
 - 函数与闭包：泛型函数/结构体/接口约束、Lambda、闭包、`mut` 参数、顶层函数值；
 - 模块与测试：`go.mod` 根目录、`import gofa "相对包"` / 跨模块 `import gofa "模块路径/子包"`、`import std "<包名>"`、`_test.gofa`、`test`/`assert`。
 - 标准库：`std/text`（裁剪、切分、分行、替换、解析/格式化整数）、`std/bytes`（字节转换、UTF-8 校验、字节查找）、`std/collections`（`groupBy`；集合方法与排序继续由语言内建提供）、`std/io`（文件流式复制、标准输入输出与 `*Context` 可取消版本）、`std/fs`（文件读写、目录、临时目录、错误分类与 `*Context` 可取消版本）、`std/path`（路径拼接/分解）、`std/errors`（错误链判断与文本）、`std/time`（时间点、解析/格式化、时区感知加减与休眠）、`std/env`（环境变量读取/设置/枚举）、`std/os`（进程参数、可执行文件与工作目录）、`std/json`（递归 `Value` 解析/确定性编码与显式取值）、`std/context`（协作式取消/超时）。标准库内嵌在编译器中，命名与版本决议及公开 API 契约见 [标准库预览](docs/Standard-Library.md)。
@@ -145,10 +145,15 @@ Gofa 编译器是分层管线，I/O、语义检查、lowering 与 Go 后端相�
         │
         ▼
 ┌──────────────────────────────┐
-│ Lowering + IR                │  可选值、??/?.、try/catch/throw、
+│ Lowering + IR                │  可选值、??/?.、throws/catch/throw、
 │ lower.go / ir.go             │  短路、循环、match、回调适配器
 │ data.go / collections.go     │  展开为显式临时变量与控制流
 │ enums.go / concurrency.go    │
+└──────────────────────────────┘
+        │
+        ▼
+┌──────────────────────────────┐
+│ IR 优化 optimize.go          │  列表预分配、标量插值
 └──────────────────────────────┘
         │
         ▼
@@ -184,7 +189,7 @@ Gofa 编译器是分层管线，I/O、语义检查、lowering 与 Go 后端相�
 
 - 使用预构建工具链或从源码构建都需要 Go 1.23 或更新版本（Gofa 生成 Go 后调用 Go 工具链构建）；
 - SQLite 示例与全仓测试中的 SQLite 相关构建需要 Go 1.26 或更新版本；
-- 当前组件统一使用 Beta 预览版本 **0.0.2-beta**（`0.0.x-beta` 版本线），仅在有充分把握时提升次版本号；本机已在 macOS arm64、Go 1.27.1 验证，CI 默认测试 Linux 和 Windows，macOS 可手动勾选，详见[版本对应](docs/Versioning.md)。
+- 当前组件统一使用 Beta 预览版本 **0.0.3-beta**（`0.0.x-beta` 版本线），仅在有充分把握时提升次版本号；本机已在 macOS arm64、Go 1.27.1 验证，CI 默认测试 Linux 和 Windows，macOS 可手动勾选，详见[版本对应](docs/Versioning.md)。
 
 从源码构建：
 
@@ -225,8 +230,8 @@ go build -o bin/gofa ./cmd/gofa
 本地工具链安装包（生成、安装、升级、回退、卸载）：
 
 ```sh
-python3 scripts/local_toolchain.py package --compiler bin/gofa --output dist/gofa-toolchain-0.0.2-beta.zip
-python3 scripts/local_toolchain.py install dist/gofa-toolchain-0.0.2-beta.zip --prefix "$HOME/.local/share/gofa"
+python3 scripts/local_toolchain.py package --compiler bin/gofa --output dist/gofa-toolchain-0.0.3-beta.zip
+python3 scripts/local_toolchain.py install dist/gofa-toolchain-0.0.3-beta.zip --prefix "$HOME/.local/share/gofa"
 "$HOME/.local/share/gofa/bin/gofa" version --json
 python3 scripts/local_toolchain.py uninstall --prefix "$HOME/.local/share/gofa"
 ```
@@ -251,7 +256,7 @@ import std "text"
 import std "fs"
 
 fn main() throws {
-    let content = try fs.readText("tasks.txt")
+    let content = fs.readText("tasks.txt")
     for line in text.splitLines(content) {
         println(text.trimSpace(line))
     }
@@ -279,7 +284,7 @@ cd examples/issueboard
 
 ## Go 互操作与工具链能力
 
-开发版可用 [`typeAs<T>(value)`](docs/Go-Migration.md) 从 Go 的 `any` 提取值，或用 [`json.at` 和 `json.size`](docs/Standard-Library.md#stdjson) 读取嵌套响应。见[真实服务迁移与校验结果](docs/Beta-Trials.md)。[开发版标准库](docs/Standard-Library.md) 还提供 `std/dynamic` 数字转换、`std/row` SQL 列读取和 `@json` 结构体映射。这些功能尚未包含在 `0.0.2-beta` 安装包中。
+从 `0.0.3-beta` 起可用 [`typeAs<T>(value)`](docs/Go-Migration.md) 从 Go 的 `any` 提取值，或用 [`json.at` 和 `json.size`](docs/Standard-Library.md#stdjson) 读取嵌套响应。见[真实服务迁移与校验结果](docs/Beta-Trials.md)。[标准库](docs/Standard-Library.md) 还提供 `std/dynamic` 数字转换、`std/row` SQL 列读取和 `@json` 结构体映射。这些功能随 `0.0.3-beta` 发布。
 
 - **模块与导入**：`import "github.com/..."` 引用外部 Go 包；`import gofa "相对路径"` 引用项目内 Gofa 包，`import gofa "模块路径/子包"` 直接导入同一模块图/工作区/vendor 中的 Gofa 源码；支持 `as` 别名和 `_` 空白导入。自动发现当前模块所属的 `go.work`，支持 `GOWORK=off`/显式工作区路径、工作区 `replace`、模块级与工作区级 `vendor`；`gofa tidy`/`gofa vendor` 识别仅在 `.gofa` 中使用的依赖，vendor 模式额外保存 `__gofa_src` 与 `gofa-modules.json`。LSP 监测模块清单、`go.work`、`vendor/modules.txt` 及伴随 Gofa 模块源码，支持跨模块定义跳转；VS Code 扩展自动刷新监听范围内的 `.go`、`.gofa` 源码和清单变化。未接入监听的客户端可保存 Gofa 文件刷新诊断。二进制缓存跟踪实际参与构建的工作区、replace 和 vendor 源码。
 - **Go 泛型**：支持 Go 泛型函数/类型的显式类型实参、实参推导和返回值使用；本地 Gofa 类型、泛型实例和可选类型可作为 Go 泛型类型实参；以 Go 接口为约束的 Gofa 类型参数可传给 Go 接口参数。

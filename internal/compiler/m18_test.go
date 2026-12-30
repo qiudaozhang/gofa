@@ -44,47 +44,47 @@ fn main() throws {
     println(time.formatRFC3339(epoch), time.year(epoch), time.month(epoch), time.day(epoch), time.hour(epoch), time.minute(epoch), time.second(epoch), time.weekday(epoch), time.unixSeconds(epoch))
     let stamp = time.fromUnixMillis(1700000000123)
     println(time.formatRFC3339(stamp), time.unixMillis(stamp))
-    let parsed = try time.parseRFC3339("2024-03-04T05:06:07.5+02:00")
+    let parsed = time.parseRFC3339("2024-03-04T05:06:07.5+02:00")
     println(time.formatRFC3339(parsed), time.format(parsed, "2006-01-02 15:04:05"), time.formatRFC3339(time.addSeconds(parsed, 90)), time.formatRFC3339(time.addDays(parsed, 2)))
-    let parseFailed = try time.parseRFC3339("bad") catch err {
+    let parseFailed = time.parseRFC3339("bad") catch err {
         println(true);
         epoch
     }
     println(time.formatRFC3339(parseFailed))
-    try time.sleepMillis(-1) catch err {
+    time.sleepMillis(-1) catch err {
         println(true)
     }
-    try time.sleepMillis(5)
+    time.sleepMillis(5)
     println(true)
 
     let base = context.background()
     println(context.isDone(base))
-    let cancel = try context.withCancel(base)
+    let cancel = context.withCancel(base)
     let canceledCtx = context.contextOf(cancel)
     println(context.isDone(canceledCtx))
     context.stop(cancel)
     println(context.isDone(canceledCtx))
-    try context.check(canceledCtx) catch err {
+    context.check(canceledCtx) catch err {
         println(context.isCanceled(err), errors.is(err, context.canceled()), errors.is(err, context.deadlineExceeded()))
     }
-    let timeout = try context.withTimeout(base, 5)
+    let timeout = context.withTimeout(base, 5)
     let timeoutCtx = context.contextOf(timeout)
-    try time.sleepMillis(30)
+    time.sleepMillis(30)
     println(context.isDone(timeoutCtx))
-    try context.check(timeoutCtx) catch err {
+    context.check(timeoutCtx) catch err {
         println(context.isCanceled(err), errors.is(err, context.deadlineExceeded()))
     }
     context.stop(timeout)
-    try context.check(base)
+    context.check(base)
     println("ready")
 
-    try env.set("GOFA_M18_VALUE", "alpha")
+    env.set("GOFA_M18_VALUE", "alpha")
     println(env.get("GOFA_M18_VALUE") ?? "missing", env.getOr("GOFA_M18_MISSING", "fallback"), env.has("GOFA_M18_VALUE"))
     let matched = env.all().filter(entry => entry.name == "GOFA_M18_VALUE")
     println(matched.len(), matched[0].value)
-    try env.unset("GOFA_M18_VALUE")
+    env.unset("GOFA_M18_VALUE")
     println(env.has("GOFA_M18_VALUE"), env.get("GOFA_M18_VALUE") ?? "missing")
-    println(os.args().len(), os.args()[1], os.args()[2], try os.executable() != "", try os.workingDir() != "")
+    println(os.args().len(), os.args()[1], os.args()[2], os.executable() != "", os.workingDir() != "")
 }
 `
 	bin := compileStandaloneBinary(t, src)
@@ -119,42 +119,42 @@ func TestStandardLibraryJSONRuntime(t *testing.T) {
 import "math"
 
 fn main() throws {
-    let value = try json.parse("{\"b\":2,\"a\":[true,false,null,\"你好\\n\\u4e16\\u754c\\ud83c\\udf4e\",-1.5e2]}")
-    let arr = try json.arrayValue(try json.field(value, "a"))
-    println(arr.len(), try json.boolValue(arr[0]), try json.intValue(try json.field(value, "b")))
-    println(try json.stringValue(arr[3]))
-    println(try json.numberValue(arr[4]))
-    println(try json.encode(value))
+    let value = json.parse("{\"b\":2,\"a\":[true,false,null,\"你好\\n\\u4e16\\u754c\\ud83c\\udf4e\",-1.5e2]}")
+    let arr = json.arrayValue(json.field(value, "a"))
+    println(arr.len(), json.boolValue(arr[0]), json.intValue(json.field(value, "b")))
+    println(json.stringValue(arr[3]))
+    println(json.numberValue(arr[4]))
+    println(json.encode(value))
     let simple = json.Value.Object({"b": json.Value.String("x\"y\n"), "a": json.Value.Array([json.Value.Number(1), json.Value.Null])})
-    println(try json.encode(simple))
-    let empty = try json.parse("[]")
-    println(try json.encode(empty), json.typeName(empty))
-    let duplicate = try json.parse("{\"a\":1,\"a\":2}")
-    println(try json.intValue(try json.field(duplicate, "a")))
+    println(json.encode(simple))
+    let empty = json.parse("[]")
+    println(json.encode(empty), json.typeName(empty))
+    let duplicate = json.parse("{\"a\":1,\"a\":2}")
+    println(json.intValue(json.field(duplicate, "a")))
 
-    let bad = try json.parse("{bad") catch err {
+    let bad = json.parse("{bad") catch err {
         println(true);
         json.Value.Null
     }
     println(json.typeName(bad))
-    let missing = try json.parse("[1,]") catch err {
+    let missing = json.parse("[1,]") catch err {
         println(true);
         json.Value.Null
     }
     println(json.typeName(missing))
-    let truncated = try json.parse("\"\\ud83c\"") catch err {
+    let truncated = json.parse("\"\\ud83c\"") catch err {
         println(true);
         json.Value.Null
     }
     println(json.typeName(truncated))
-    let trailing = try json.parse("{} trailing") catch err {
+    let trailing = json.parse("{} trailing") catch err {
         println(true);
         json.Value.Null
     }
     println(json.typeName(trailing))
     let invalidBytes: List<byte> = [255]
     let invalidText = string(invalidBytes)
-    let invalid = try json.parse(invalidText) catch err {
+    let invalid = json.parse(invalidText) catch err {
         println(true);
         json.Value.Null
     }
@@ -166,33 +166,33 @@ fn main() throws {
     for i in 0..<130 {
         deep += "]"
     }
-    let tooDeep = try json.parse(deep) catch err {
+    let tooDeep = json.parse(deep) catch err {
         println(true);
         json.Value.Null
     }
     println(json.typeName(tooDeep))
 
-    let fractional = try json.intValue(json.Value.Number(1.5)) catch err {
+    let fractional = json.intValue(json.Value.Number(1.5)) catch err {
         println(true);
         0
     }
     println(fractional)
-    let notBool = try json.boolValue(json.Value.Null) catch err {
+    let notBool = json.boolValue(json.Value.Null) catch err {
         println(true);
         false
     }
     println(notBool)
-    let missingField = try json.field(json.Value.Object({}), "missing") catch err {
+    let missingField = json.field(json.Value.Object({}), "missing") catch err {
         println(true);
         json.Value.Null
     }
     println(json.typeName(missingField))
-    let nan = try json.encode(json.Value.Number(math.NaN())) catch err {
+    let nan = json.encode(json.Value.Number(math.NaN())) catch err {
         println(true);
         "failed"
     }
     println(nan)
-    let badEncode = try json.encode(json.Value.String(invalidText)) catch err {
+    let badEncode = json.encode(json.Value.String(invalidText)) catch err {
         println(true);
         "failed"
     }
@@ -246,14 +246,14 @@ import std "io"
 import std "path"
 
 fn main() throws {
-    let dir = try fs.tempDir("gofa-m18-io-")
+    let dir = fs.tempDir("gofa-m18-io-")
     let source = path.join(dir, "source.txt")
     let copy = path.join(dir, "copy.txt")
-    try fs.writeText(source, "你好\nline2")
+    fs.writeText(source, "你好\nline2")
     let ctx = context.background()
-    println(try fs.readTextContext(ctx, source))
-    try fs.writeTextContext(ctx, copy, "old")
-    println(try io.copyFileContext(ctx, source, copy), try fs.readTextContext(ctx, copy))
+    println(fs.readTextContext(ctx, source))
+    fs.writeTextContext(ctx, copy, "old")
+    println(io.copyFileContext(ctx, source, copy), fs.readTextContext(ctx, copy))
 
     var data: List<byte> = []
     for i in 0..<20000 {
@@ -261,15 +261,15 @@ fn main() throws {
     }
     let large = path.join(dir, "large.bin")
     let largeCopy = path.join(dir, "large-copy.bin")
-    try fs.writeBytesContext(ctx, large, data)
-    let copied = try io.copyFileContext(ctx, large, largeCopy)
-    let back = try fs.readBytesContext(ctx, largeCopy)
+    fs.writeBytesContext(ctx, large, data)
+    let copied = io.copyFileContext(ctx, large, largeCopy)
+    let back = fs.readBytesContext(ctx, largeCopy)
     println(copied, back.len(), bytes.toString(back) == bytes.toString(data))
 
-    let canceled = try context.withCancel(ctx)
+    let canceled = context.withCancel(ctx)
     context.stop(canceled)
     let canceledCtx = context.contextOf(canceled)
-    let blocked = try fs.readTextContext(canceledCtx, source) catch err {
+    let blocked = fs.readTextContext(canceledCtx, source) catch err {
         var label = "other"
         if context.isCanceled(err) {
             label = "canceled"
@@ -278,21 +278,21 @@ fn main() throws {
     }
     println(blocked)
     let untouched = path.join(dir, "untouched.txt")
-    try fs.writeTextContext(canceledCtx, untouched, "should not exist") catch err {
+    fs.writeTextContext(canceledCtx, untouched, "should not exist") catch err {
         println(context.isCanceled(err))
     }
-    try fs.writeTextContext(ctx, copy, "changed")
-    try fs.writeTextContext(canceledCtx, copy, "overwrite canceled") catch err {
+    fs.writeTextContext(ctx, copy, "changed")
+    fs.writeTextContext(canceledCtx, copy, "overwrite canceled") catch err {
         println(context.isCanceled(err))
     }
-    println(try fs.readTextContext(ctx, copy) == "changed")
+    println(fs.readTextContext(ctx, copy) == "changed")
     var absent = false
-    let ignored = try fs.readTextContext(ctx, untouched) catch err {
+    let ignored = fs.readTextContext(ctx, untouched) catch err {
         absent = true
         ""
     }
     println(absent, ignored)
-    try fs.removeAll(dir)
+    fs.removeAll(dir)
 }
 `
 	bin := compileStandaloneBinary(t, src)
@@ -319,9 +319,9 @@ import std "io"
 
 fn main() throws {
     let ctx = context.background()
-    let data = try io.readStdinContext(ctx)
-    try io.writeStdoutContext(ctx, "out:${bytes.toString(data)}")
-    try io.writeStderrContext(ctx, "err:${data.len()}")
+    let data = io.readStdinContext(ctx)
+    io.writeStdoutContext(ctx, "out:${bytes.toString(data)}")
+    io.writeStderrContext(ctx, "err:${data.len()}")
 }
 `
 	bin := compileStandaloneBinary(t, src)
@@ -341,13 +341,13 @@ import std "path"
 import std "time"
 
 fn main() throws {
-    let dir = try fs.tempDir("gofa-m18-offline-")
+    let dir = fs.tempDir("gofa-m18-offline-")
     let file = path.join(dir, "value.json")
-    try fs.writeTextContext(context.background(), file, "{\"ok\":true}")
-    let data = try json.parse(try fs.readTextContext(context.background(), file))
-    let ok = try json.boolValue(try json.field(data, "ok"))
+    fs.writeTextContext(context.background(), file, "{\"ok\":true}")
+    let data = json.parse(fs.readTextContext(context.background(), file))
+    let ok = json.boolValue(json.field(data, "ok"))
     println(ok, time.formatRFC3339(time.fromUnixSeconds(0)))
-    try fs.removeAll(dir)
+    fs.removeAll(dir)
 }
 `)
 	p := runProject(t, root, false)
@@ -485,7 +485,7 @@ pub struct Worker {
 
     pub fn run(v: int) -> int throws {
         if v < 0 {
-            throw h.ErrRejected
+            throw (h.ErrRejected ?? error("missing error"))
         }
         return v * 2
     }
@@ -496,29 +496,30 @@ fn describe<T: h.Processor>(item: T) -> string => h.Describe(item)
 fn main() throws {
     let worker = Worker { label: "w" }
     println(h.Describe(worker), h.DescribeGeneric<Worker>(worker), describe(worker))
-    println(try h.Run(worker, 4), try h.RunGeneric(worker, 5))
-    let rejected = try h.Run(worker, -1) catch err {
-        println(errors.is(err, h.ErrRejected));
+    println(h.Run(worker, 4), h.RunGeneric(worker, 5))
+    let rejected = h.Run(worker, -1) catch err {
+        println(errors.is(err, h.ErrRejected ?? throw error("missing error")));
         0 - 1
     }
     println(rejected)
-    let hooks = h.NewHooks("hook", (x) => x + 3)
-    println(hooks.Label, h.ApplyHook(hooks, 4), hooks.Transform(10))
-    let add = try h.Choose(5)
+    let hooks = h.NewHooks("hook", (x) => x + 3) ?? throw error("missing Go value")
+    let transform = hooks.Transform ?? throw error("missing transform")
+    println(hooks.Label, h.ApplyHook(hooks, 4), transform(10))
+    let add = h.Choose(5) ?? throw error("missing Go value")
     println(add(7))
     let absent = h.MaybeHooks(false)
     let present = h.MaybeHooks(true)
     println(absent == nil)
-    if present != nil {
-        println(present.Label)
+    if let item = present {
+        println(item.Label)
     }
     let (value, partialErr) = raw h.Partial(true)
     if let cause = partialErr {
-        println(value, errors.is(cause, h.ErrRejected))
+        println(value, errors.is(cause, h.ErrRejected ?? throw error("missing error")))
     } else {
         println("unexpected")
     }
-    println(h.Apply([1, 2], (x) => x + 10))
+    println(h.Apply([1, 2], (x) => x + 10) ?? [])
 }
 `)
 	p := runProject(t, root, false)
@@ -745,10 +746,10 @@ func TestCopyRejectsSameFile(t *testing.T) {
 	bin := compileStandaloneBinary(t, `import std "io"
 import std "context"
 fn main() throws {
-    let first = try io.copyFile("src", "dst") catch err { -1 }
-    let second = try io.copyFileContext(context.background(), "src", "dst") catch err { -1 }
-    let third = try io.copyFile(".", "dst") catch err { -1 }
-    let fourth = try io.copyFileContext(context.background(), ".", "dst") catch err { -1 }
+    let first = io.copyFile("src", "dst") catch err { -1 }
+    let second = io.copyFileContext(context.background(), "src", "dst") catch err { -1 }
+    let third = io.copyFile(".", "dst") catch err { -1 }
+    let fourth = io.copyFileContext(context.background(), ".", "dst") catch err { -1 }
     println(first, second, third, fourth)
 }
 `)
@@ -770,8 +771,8 @@ func TestJSONEncodingDepth(t *testing.T) {
 fn main() throws {
     var value = json.Value.Null
     for i in 0..<128 { value = json.Value.Array([value]) }
-    println((try json.encode(value)).len())
-    let text = try json.encode(json.Value.Object({"deep": value})) catch err { "rejected" }
+    println((json.encode(value)).len())
+    let text = json.encode(json.Value.Object({"deep": value})) catch err { "rejected" }
     println(text)
 }
 `)
@@ -797,9 +798,9 @@ fn show(event: lib.Event) -> string {
 }
 fn main() {
     println(show(lib.Event.Item("hello")), show(lib.Event.Item(nil)))
-    let a = try lib.load(true) catch err { "fallback" }
-    let b = try lib.load(false) catch err { "fallback" }
-    let c = try lib.load(false) catch err { nil }
+    let a = lib.load(true) catch err { "fallback" }
+    let b = lib.load(false) catch err { "fallback" }
+    let c = lib.load(false) catch err { nil }
     println(a ?? "-", b ?? "-", c ?? "-")
 }
 `)

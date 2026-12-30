@@ -105,7 +105,7 @@ func TestTypeCheckDiagnostics(t *testing.T) {
 		{"go argument type", `import "strconv" fn main() { let x = strconv.Atoi(1) }`, "cannot use int as string in argument to strconv.Atoi"},
 		{"go nil argument", `import "strconv" fn main() { println(strconv.Itoa(nil)) }`, "cannot use nil as int in argument to strconv.Itoa"},
 		{"go interface argument", `import "io" fn main() { let data = io.ReadAll(1) }`, "cannot use int as io.Reader in argument to io.ReadAll"},
-		{"try non-throwing", `fn f() -> int => 1 fn main() { let x = try f() }`, "does not throw"},
+		{"catch non-throwing", `fn f() -> int => 1 fn main() { let x = f() catch err { 0 } }`, "does not throw"},
 		{"throw non-error", `fn main() throws { throw 42 }`, "cannot use int as error in throw"},
 		{"recursive inference", `fn f() => f() fn main() {}`, "recursive inference requires an explicit return type for f"},
 		{"cannot infer generic", `fn make<T>() -> T? { return nil } fn main() { let x = make() }`, "cannot infer T; provide explicit type arguments"},

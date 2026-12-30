@@ -17,6 +17,7 @@ type variant struct {
 	tag    int
 }
 type matchArm struct {
+	flow                    controlFlow
 	scopeStart, scopeEnd    int
 	nilPattern, somePattern bool
 	resolvedVariant         variant
@@ -24,9 +25,8 @@ type matchArm struct {
 	pos, ownerPos           scanner.Position
 	owner, variant, binding string
 	names, literals         []string
-	guard, result           *expr
+	guard                   *expr
 	body                    []statement
-	statement               bool
 }
 
 func (p *parser) enumeration(public bool) *enumeration {
@@ -106,7 +106,7 @@ func (p *parser) beforeArrow() *expr {
 	p.stopArrow = old
 	return v
 }
-func (p *parser) match(pos scanner.Position, statementMode bool) *expr {
+func (p *parser) match(pos scanner.Position) *expr {
 	e := &expr{kind: "match", pos: pos, base: p.expression(0)}
 	p.need("{")
 	for !p.take("}") {
@@ -173,28 +173,15 @@ func (p *parser) match(pos scanner.Position, statementMode bool) *expr {
 			a.guard = p.beforeArrow()
 		}
 		p.need("=>")
-		blockArm := false
-		if statementMode {
-			a.statement = true
-			if p.word == "{" {
-				blockArm = true
-				a.body, _ = p.blockRange()
-			} else {
-				a.body = []statement{p.parseStatement()}
-			}
+		blockArm := p.word == "{"
+		if blockArm {
+			a.body = p.matchBlock()
 		} else {
-			a.result = p.expression(0)
+			a.body = []statement{p.parseStatement()}
 		}
 		a.scopeEnd = p.pos.Offset
 		e.arms = append(e.arms, a)
-		if !p.take(",") {
-			if blockArm {
-				if p.word == "}" {
-					p.need("}")
-					break
-				}
-				continue
-			}
+		if !p.take(",") && !blockArm {
 			p.need("}")
 			break
 		}
@@ -240,4 +227,23 @@ func (p *parser) selectCases() []statement {
 		cases = append(cases, s)
 	}
 	return cases
+}
+
+// A colon after the first expression distinguishes a map from an arm block.
+func (p *parser) matchBlock() []statement {
+	p.enter()
+	defer p.leave()
+	pos := p.pos
+	p.need("{")
+	var body []statement
+	for !p.take("}") {
+		st := p.parseStatement()
+		if len(body) == 0 && st.kind == "expr" && p.word == ":" {
+			m := &expr{kind: "map", pos: pos}
+			p.mapEntries(m, st.value)
+			return []statement{{kind: "expr", value: m, pos: pos}}
+		}
+		body = append(body, st)
+	}
+	return body
 }

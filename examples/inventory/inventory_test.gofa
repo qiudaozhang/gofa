@@ -5,29 +5,29 @@ import std "path"
 import std "text"
 
 fn parseError(source: string) -> string {
-    try parse(source) catch err {
+    parse(source) catch err {
         return errors.message(err)
     }
     return ""
 }
 
 fn runError(ctx: context.Context, inputPath: string, outputPath: string) -> string {
-    try run(ctx, inputPath, outputPath) catch err {
+    run(ctx, inputPath, outputPath) catch err {
         return errors.message(err)
     }
     return ""
 }
 
 fn writeCanceled(ctx: context.Context, outputPath: string, content: string) -> bool {
-    try writeOutput(ctx, outputPath, content) catch err {
+    writeOutput(ctx, outputPath, content) catch err {
         return context.isCanceled(err)
     }
     return false
 }
 
 test "空输入、注释与排序汇总" {
-    assert render(buildReport(try parse(""))) == "sku|name|quantity|total\nTOTAL||0|0\n"
-    let items = try parse(`
+    assert render(buildReport(parse(""))) == "sku|name|quantity|total\nTOTAL||0|0\n"
+    let items = parse(`
 # inventory
 b|Beta|2|15
 
@@ -46,8 +46,8 @@ test "坏行与重复 sku 报告行号" {
 }
 
 test "大文件汇总与失败不覆盖原文件" {
-    let dir = try fs.tempDir("gofa-inventory-")
-    defer try fs.removeAll(dir) catch err { println(err) }
+    let dir = fs.tempDir("gofa-inventory-")
+    defer fs.removeAll(dir) catch err { println(err) }
     let inputPath = path.join(dir, "input.txt")
     let outputPath = path.join(dir, "output.txt")
     let validPath = path.join(dir, "valid.txt")
@@ -61,25 +61,25 @@ test "大文件汇总与失败不覆盖原文件" {
         totalValue += total
         input += "SKU-${i}|Item ${i}|${quantity}|${i}\n"
     }
-    try fs.writeText(inputPath, input)
-    try fs.writeText(validPath, "ok|Okay|1|5\n")
+    fs.writeText(inputPath, input)
+    fs.writeText(validPath, "ok|Okay|1|5\n")
     let ctx = context.background()
-    try run(ctx, inputPath, outputPath)
-    let rendered = try fs.readText(outputPath)
+    run(ctx, inputPath, outputPath)
+    let rendered = fs.readText(outputPath)
     assert text.hasPrefix(rendered, "sku|name|quantity|total\nSKU-1|Item 1|2|2\n")
     assert text.hasSuffix(rendered, "TOTAL||${totalQuantity}|${totalValue}\n")
     let lineCount = text.splitLines(rendered).len()
     assert lineCount == 5002
 
-    try fs.writeText(outputPath, "keep me\n")
-    try fs.writeText(inputPath, "good|Good|1|1\nbad line\n")
+    fs.writeText(outputPath, "keep me\n")
+    fs.writeText(inputPath, "good|Good|1|1\nbad line\n")
     let message = runError(ctx, inputPath, outputPath)
     assert text.contains(message, "line 2")
-    assert try fs.readText(outputPath) == "keep me\n"
+    assert fs.readText(outputPath) == "keep me\n"
 
-    let cancel = try context.withCancel(ctx)
+    let cancel = context.withCancel(ctx)
     context.stop(cancel)
     let canceledCtx = context.contextOf(cancel)
     assert writeCanceled(canceledCtx, outputPath, "should not replace\n")
-    assert try fs.readText(outputPath) == "keep me\n"
+    assert fs.readText(outputPath) == "keep me\n"
 }

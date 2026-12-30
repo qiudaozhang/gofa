@@ -15,22 +15,22 @@ test "订单四条路径与限购分支" {
 
     let stock = fake.NewInventory(10)
     let repo = fake.NewRepository()
-    let accepted = try handle(sample("o1", "book", 2, 20, "ada"), today, stock, repo)
+    let accepted = handle(sample("o1", "book", 2, 20, "ada"), today, stock, repo)
     assert responseIs(accepted, 201, "accepted:o1:50")
     assert stock.Available("book") == 8
     assert repo.Saved[0] == "o1:accepted"
 
     let shortInventory = fake.NewInventory(3)
-    let shortStock = try handle(sample("o2", "book", 5, 20, "ada"), today, shortInventory, repo)
+    let shortStock = handle(sample("o2", "book", 5, 20, "ada"), today, shortInventory, repo)
     assert responseIs(shortStock, 409, "out-of-stock:book:3")
     assert shortInventory.Available("book") == 3
     assert stock.Available("book") == 8
 
-    let expired = try handle(sample("o3", "book", 1, 9, "ada"), today, stock, repo)
+    let expired = handle(sample("o3", "book", 1, 9, "ada"), today, stock, repo)
     assert responseIs(expired, 410, "expired:o3")
     assert stock.Available("book") == 8
 
-    let overLimit = try handle(sample("o4", "book", 6, 20, "ada"), today, stock, repo)
+    let overLimit = handle(sample("o4", "book", 6, 20, "ada"), today, stock, repo)
     assert responseIs(overLimit, 429, "over-limit:ada:5")
     assert stock.Available("book") == 8
 }
@@ -40,10 +40,10 @@ test "数据库故障与重试幂等" {
     let repo = fake.NewRepository()
     let order = sample("retry-1", "book", 3, 20, "ada")
     repo.FailNext(true)
-    let first = try handle(order, 10, stock, repo) catch err {
+    let first = handle(order, 10, stock, repo) catch err {
         assert errors.Is(err, fake.ErrDatabase)
         repo.FailNext(false)
-        try handle(order, 10, stock, repo)
+        handle(order, 10, stock, repo)
     }
     assert responseIs(first, 201, "accepted:retry-1:75")
     assert stock.Available("book") == 7

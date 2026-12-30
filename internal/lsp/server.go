@@ -436,25 +436,16 @@ func (s *server) handle(method string, p params) (any, error) {
 func (s *server) codeActions(file string, p params) []object {
 	actions := []object{}
 	for _, d := range p.Context.Diagnostics {
-		allowed := s.fixes[file][d]
-		for _, fix := range []struct {
-			title, text string
-			valid       bool
-		}{
-			{"添加 try 传播错误", "try ", allowed.CanTry},
-			{"使用 discard 显式忽略结果与错误", "discard ", allowed.CanDiscard},
-		} {
-			if !fix.valid {
-				continue
-			}
-			actions = append(actions, object{
-				"title": fix.title, "kind": "quickfix",
-				"diagnostics": []object{{"source": "gofa", "code": d.Code, "message": d.Message, "range": d.Range}},
-				"edit": object{"changes": object{uriOf(file): []object{
-					{"range": span{d.Range.Start, d.Range.Start}, "newText": fix.text},
-				}}},
-			})
+		if !s.fixes[file][d].CanDiscard {
+			continue
 		}
+		actions = append(actions, object{
+			"title": "使用 discard 显式忽略结果与错误", "kind": "quickfix",
+			"diagnostics": []object{{"source": "gofa", "code": d.Code, "message": d.Message, "range": d.Range}},
+			"edit": object{"changes": object{uriOf(file): []object{
+				{"range": span{d.Range.Start, d.Range.Start}, "newText": "discard "},
+			}}},
+		})
 	}
 	return actions
 }

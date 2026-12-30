@@ -8,9 +8,9 @@ fn databasePath() -> string {
 }
 
 fn main() throws {
-    let store = try openStore(databasePath())
+    let store = openStore(databasePath())
     defer discard store.close()
     let app = App { store: store }
     http.HandleFunc("/issues", app.serve)
-    try http.ListenAndServe("127.0.0.1:8091", nil)
+    http.ListenAndServe("127.0.0.1:8091", nil)
 }

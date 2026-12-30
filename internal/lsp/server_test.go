@@ -275,7 +275,7 @@ func TestStdM18PackagesCompletionAndHover(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(root, "main.gofa")
-	code := "import std \"json\" as j\nimport std \"context\" as ctx\nfn main() {\n    let data = try j.parse(\"{}\")\n    println(j.typeName(data))\n    let cancel = try ctx.withCancel(ctx.background())\n    ctx.stop(cancel)\n    j.\n}\n"
+	code := "import std \"json\" as j\nimport std \"context\" as ctx\nfn main() {\n    let data = j.parse(\"{}\")\n    println(j.typeName(data))\n    let cancel = ctx.withCancel(ctx.background())\n    ctx.stop(cancel)\n    j.\n}\n"
 	if err := os.WriteFile(file, []byte(code), 0600); err != nil {
 		t.Fatal(err)
 	}

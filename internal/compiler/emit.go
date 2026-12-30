@@ -23,12 +23,10 @@ import (
 )
 
 type signature struct {
-	callee   irExpr
-	name     string
-	result   Type
-	throws   bool
-	params   []Type
-	variadic bool
+	callee irExpr
+	name   string
+	result Type
+	throws bool
 }
 type compiler struct {
 	syms      *packageSymbols
@@ -600,21 +598,8 @@ func (c *compiler) resolve(e *expr) signature {
 	if target, ok := numericConversionName(name); ok {
 		return signature{callee: irName{target}, name: target, result: typeBasic(target)}
 	}
-	pkg, member, ok := strings.Cut(name, ".")
-	if !ok || c.packages[pkg] == nil {
-		fail(e.pos, "unknown function %s", name)
-	}
-	if c.local[pkg] {
-		member = exported(member)
-		name = pkg + "." + member
-	}
-	obj, ok := c.packages[pkg].Scope().Lookup(member).(*types.Func)
-	if !ok || !obj.Exported() {
-		fail(e.pos, "unknown Go function %s", name)
-	}
-	sig := c.goSignature(e, name, obj.Type().(*types.Signature))
-	sig.callee = qualifiedIRName(name)
-	return sig
+	fail(e.pos, "missing call resolution for %s", name)
+	return signature{}
 }
 
 type lowerer struct {
@@ -718,6 +703,7 @@ func (c *compiler) generate(f *function) {
 			result = "(" + result + ",error)"
 		}
 	}
+	body = optimizeIR(body, c.imports)
 	var rendered strings.Builder
 	renderIRBody(&rendered, body, "", f)
 	c.generated[f.key()] = fmt.Sprintf("//line %s:%d:%d\nfunc %s(%s) %s {\n%s}\n", f.pos.Filename, f.pos.Line, f.pos.Column, receiver+f.goName()+f.genericDecl(), strings.Join(params, ","), result, rendered.String())

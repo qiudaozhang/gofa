@@ -461,7 +461,7 @@ func symbolDetail(all map[string]*source, u compiler.SymbolUse) string {
 }
 
 func completionKeywords(list []object) []object {
-	for _, word := range strings.Fields("fn pub let var if else for return try throws catch throw struct enum match interface go select case defer test assert") {
+	for _, word := range strings.Fields("fn pub let var if else for return throws catch throw struct enum match interface go select case defer test assert") {
 		list = append(list, object{"label": word, "kind": 14})
 	}
 	return list

@@ -4,23 +4,20 @@ import std "dynamic"
 
 pub fn column(record: Map<string, any>, key: string) -> any? throws {
     let raw = record[key] ?? throw error("missing SQL column '${key}'")
-    if raw == nil {
-        return nil
-    }
-    return raw
+    return typeAs<any>(raw)
 }
 
 fn required(record: Map<string, any>, key: string) -> any throws {
-    return try column(record, key) ?? throw error("SQL column '${key}' is NULL")
+    return column(record, key) ?? throw error("SQL column '${key}' is NULL")
 }
 
 pub fn int64Value(record: Map<string, any>, key: string) -> i64 throws {
-    let raw = try required(record, key)
+    let raw = required(record, key)
     return dynamic.toInt64(raw) ?? throw error("expected integer in SQL column '${key}'")
 }
 
 pub fn intValue(record: Map<string, any>, key: string) -> int throws {
-    let value = try int64Value(record, key)
+    let value = int64Value(record, key)
     if i64(int(value)) != value {
         throw error("SQL column '${key}' overflows int")
     }
@@ -28,16 +25,16 @@ pub fn intValue(record: Map<string, any>, key: string) -> int throws {
 }
 
 pub fn floatValue(record: Map<string, any>, key: string) -> f64 throws {
-    let raw = try required(record, key)
+    let raw = required(record, key)
     return dynamic.toFloat64(raw) ?? throw error("expected finite number in SQL column '${key}'")
 }
 
 pub fn stringValue(record: Map<string, any>, key: string) -> string throws {
-    let raw = try required(record, key)
+    let raw = required(record, key)
     return dynamic.text(raw) ?? throw error("expected text in SQL column '${key}'")
 }
 
 pub fn boolValue(record: Map<string, any>, key: string) -> bool throws {
-    let raw = try required(record, key)
+    let raw = required(record, key)
     return dynamic.toBool(raw) ?? throw error("expected boolean in SQL column '${key}'")
 }

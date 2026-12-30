@@ -47,14 +47,14 @@ fn main() {
 	runSnippet(t, src, "3 3\n")
 }
 
-func TestWhileAndConditionFor(t *testing.T) {
+func TestConditionFor(t *testing.T) {
 	src := `
 fn main() {
     var i = 0
-    while i < 3 {
+    for i < 3 {
         i += 1
         if i == 2 { continue }
-        println("while", i)
+        println("step", i)
     }
     var n = 0
     for n < 2 {
@@ -78,13 +78,13 @@ fn main() {
     println("range", total)
 
     var count = 0
-    while count < 2 {
+    for count < 2 {
         count += 1
         println("count", count)
     }
 }
 `
-	runSnippet(t, src, "while 1\nwhile 3\nfor 2\nbreak 4\nrange 1\ncount 1\ncount 2\n")
+	runSnippet(t, src, "step 1\nstep 3\nfor 2\nbreak 4\nrange 1\ncount 1\ncount 2\n")
 }
 
 func TestStatementElseIf(t *testing.T) {
@@ -170,18 +170,18 @@ fn lookup(key: string) -> (string, bool) throws {
 }
 
 fn inner(key: string) -> (string, bool) throws {
-    let (v, ok) = try lookup(key)
+    let (v, ok) = lookup(key)
     return (v + "!", ok)
 }
 
 fn pair() -> (int, int) => (1, 2)
 
 fn main() throws {
-    let (v, ok) = try inner("a")
+    let (v, ok) = inner("a")
     println(v, ok)
-    let (x, y) = try lookup("")
+    let (x, y) = lookup("")
     println(x, y)
-    let (v2, ok2) = try inner("bad") catch err {
+    let (v2, ok2) = inner("bad") catch err {
         println("caught");
         ("", false)
     }
@@ -198,4 +198,156 @@ fn main() throws {
 		t.Fatalf("unexpected signature:\n%s", code)
 	}
 	runSnippet(t, src, "value-a! true\nvalue- false\ncaught\n false\n1 2\n")
+}
+
+func TestMatchStatementExits(t *testing.T) {
+	runSnippet(t, `
+fn choose(x: int) -> int {
+    match x {
+        0 => { return 1 },
+        _ => { return 2 },
+    }
+}
+fn fallback(x: int?) -> int {
+    match x {
+        _ => { return 3 },
+    }
+}
+fn main() { println(choose(0), choose(4), fallback(nil)) }
+`, "1 2 3\n")
+}
+
+func TestImplicitPropagationGoTuple(t *testing.T) {
+	runSnippet(t, `
+import "net"
+fn split(addr: string) -> (string, string) throws {
+    let (host, port) = net.SplitHostPort(addr)
+    return (host, port)
+}
+fn main() {
+    let (a, b) = split("localhost:80") catch err { ("unexpected", "failure") }
+    let (c, d) = split("invalid") catch err { ("fallback", "1") }
+    let (e, f) = net.SplitHostPort("invalid") catch err { ("local", "2") }
+    println(a, b, c, d, e, f)
+}
+`, "localhost 80 fallback 1 local 2\n")
+}
+
+func TestRemovedTry(t *testing.T) {
+	_, err := Compile("old.gofa", strings.NewReader("fn f() throws {} fn main() throws { try f() }"))
+	if err == nil || !strings.Contains(err.Error(), "remove try") {
+		t.Fatalf("expected migration diagnostic, got %v", err)
+	}
+}
+
+func TestImplicitPropagationIgnoredTuple(t *testing.T) {
+	runSnippet(t, `
+import "net"
+fn pair() -> (int, int) throws { throw error("pair") }
+fn work() throws {
+    discard pair()
+    pair()
+    println("unreachable")
+}
+fn addr() throws { net.SplitHostPort("invalid") }
+fn main() {
+    work() catch err { println(err) }
+    addr() catch err { println("address") }
+}
+`, "pair\naddress\n")
+}
+
+func TestRemovedWhile(t *testing.T) {
+	_, err := Compile("old.gofa", strings.NewReader("fn main() { while true { break } }"))
+	if err == nil || !strings.Contains(err.Error(), "use for instead of while") {
+		t.Fatalf("expected migration diagnostic, got %v", err)
+	}
+}
+
+func TestUnifiedMatch(t *testing.T) {
+	runSnippet(t, `
+enum Token { Number(n: int) Bad }
+
+fn read(t: Token) -> int throws {
+    return match t {
+        Token.Bad => throw error("bad token"),
+        Token.Number(n) if n == 0 => return 10,
+        Token.Number(n) => {
+            let twice = n * 2
+            match twice {
+                4 => { let x = twice + 1; x }
+                _ => if n > 0 { twice } else { 0 },
+            }
+        }
+    }
+}
+fn main() throws {
+    println(read(Token.Number(2)), read(Token.Number(0)), read(Token.Number(3)))
+    let fallback = read(Token.Bad) catch err {
+        match 0 { _ => { println(err); 42 } }
+    }
+    println(fallback)
+    var total = 0
+    for i in 0..<6 {
+        let next = match i {
+            1 => continue,
+            4 => break,
+            _ => { let x = i; x },
+        }
+        total += next
+    }
+    println(total)
+    match 1 { 1 => { println("used"); 123 }, _ => 0 }
+    let v: int? = 7
+    match v {
+        Some(n) if n > 0 => { println(n) }
+        _ => println("unexpected"),
+    }
+    let m: Map<string, int> = match v {
+        nil => {},
+        Some(n) => {"key": n},
+    }
+    println(m["key"] ?? 0)
+}
+`, "5 10 6\nbad token\n42\n5\nused\n7\n7\n")
+}
+
+func TestMatchBlockDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`fn main() { let x = match 1 { _ => { println(1) } } }`, "expression has no value"},
+		{`fn main() { let x = match 1 { _ => { let n = 1 } } }`, "match arm must yield a value"},
+		{`fn main() { let x = match 1 { 1 => { 1 }, _ => { "x" } } }`, "cannot use string as int in match arm"},
+		{`fn main() { match 1 { 1 => { println(1) } } }`, "non-exhaustive match"},
+		{`fn main() { let x = match 1 { 1 => throw error("bad"), _ => 0 } }`, "throw requires throws"},
+	} {
+		if _, err := Compile("match.gofa", strings.NewReader(tc.src)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %s", tc.src, err, tc.want)
+		}
+	}
+}
+
+func TestMatchEvaluationAndExits(t *testing.T) {
+	runSnippet(t, `
+fn subject(n: int) -> int {
+    println("subject", n)
+    return n
+}
+fn guard(n: int) -> bool {
+    println("guard", n)
+    return n > 0
+}
+fn choose(n: int) -> int {
+    return match subject(n) {
+        0 => if n == 0 { return 10 } else { return 20 },
+        x if guard(x) => { let y = x + 1; y }
+        x if guard(x + 2) => 30,
+        _ => 40,
+    }
+}
+fn main() {
+    println(choose(0))
+    println(choose(1))
+    println(choose(-1))
+}
+`, "subject 0\n10\nsubject 1\nguard 1\n2\nsubject -1\nguard -1\nguard 1\n30\n")
 }

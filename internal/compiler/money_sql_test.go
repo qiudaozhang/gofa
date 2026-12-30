@@ -17,17 +17,17 @@ import "fmt"
 import "slices"
 
 fn transaction(db: *other.DB) throws {
-    let tx = try sql.begin(ctx.Background(), db)
+    let tx = sql.begin(ctx.Background() ?? throw error("missing context"), db)
     defer discard tx.Rollback()
-    try tx.Commit()
+    tx.Commit()
 }
 
 fn main() throws {
     let parts: List<List<int>> = [[1], [2]]
-    println(slices.Concat(...parts))
+    println(slices.Concat(...parts) ?? [])
     let values: List<any> = [1, "test"]
     println(fmt.Sprintf("%d %s", ...values))
-    let fields = try json.parseObject("{\"amount\":9007199254740993.10,\"note\":null,\"zero\":0,\"flag\":false}")
+    let fields = json.parseObject("{\"amount\":9007199254740993.10,\"note\":null,\"zero\":0,\"flag\":false}")
     for key in ["amount", "note", "other", "zero", "flag"] {
         let text = match json.lookup(fields, key) {
             json.Member.Present(v) => dynamic.text(v) ?? "present",
@@ -36,18 +36,18 @@ fn main() throws {
         }
         println(text)
     }
-    let hi = try money.parse("92233720368547758.07")
-    let lo = try money.parse("-92233720368547758.08")
+    let hi = money.parse("92233720368547758.07")
+    let lo = money.parse("-92233720368547758.08")
     println(money.format(hi), money.format(lo))
-    let a = try money.add(hi, 1) catch err { 0 }
-    let b = try money.subtract(lo, 1) catch err { 0 }
-    let c = try money.multiply(hi, 2) catch err { 0 }
+    let a = money.add(hi, 1) catch err { 0 }
+    let b = money.subtract(lo, 1) catch err { 0 }
+    let c = money.multiply(hi, 2) catch err { 0 }
     println(a, b, c)
     for input in ["1.005", "1e2", "92233720368547758.08", ".", "-.5", "1.", "1x"] {
-        let rejected = try money.parse(input) catch err { -1 }
+        let rejected = money.parse(input) catch err { -1 }
         println(rejected)
     }
-    println(money.format(try money.add(try money.parse("0.1"), try money.parse("0.20"))))
+    println(money.format(money.add(money.parse("0.1"), money.parse("0.20"))))
 }`)
 	out, err := exec.Command(bin).CombinedOutput()
 	want := "[1 2]\n1 test\n9007199254740993.10\nnull\nmissing\n0\npresent\n92233720368547758.07 -92233720368547758.08\n0 0 0\n" + strings.Repeat("-1\n", 7) + "0.30\n"

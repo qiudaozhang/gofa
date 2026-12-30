@@ -26,6 +26,8 @@ const (
 	argValue argMode = iota
 	argPointer
 	argNil
+	argOptional
+	argConvert
 )
 
 type callArg struct {
@@ -36,11 +38,13 @@ type callArg struct {
 // callResolution carries the semantic result of a checked call expression to
 // lowering. Go calls keep the resolved (possibly instantiated) signature.
 type callResolution struct {
-	kind   callKind
-	result Type
-	throws bool
-	args   []callArg
-	goSig  *types.Signature
+	kind       callKind
+	result     Type
+	throws     bool
+	args       []callArg
+	goSig      *types.Signature
+	resultMode goResultMode
+	tupleModes []goResultMode
 }
 
 func (tc *typeChecker) resolveCall(e *expr, kind callKind) *callResolution {
@@ -64,4 +68,32 @@ func (tc *typeChecker) planCallArg(e *expr, i int, typ Type, mode argMode) {
 	if i >= 0 && i < len(e.call.args) {
 		e.call.args[i] = callArg{typ: typ, mode: mode}
 	}
+}
+
+// Preserve left-to-right evaluation: a method receiver or function value
+// must be captured before any argument that may change it.
+func (g *lowerer) prepareCall(e *expr, callee irExpr, pkg string) irCall {
+	o := operands{g: g}
+	kind := e.call.kind
+	capture := kind == callGoValue || kind == callGoMethod || kind == callFunctionValue || kind == callGofaMethod
+	if capture {
+		o.add(callee)
+	}
+	g.appendCallArgs(&o, e, pkg)
+	args := o.values
+	if capture {
+		callee, args = args[0], args[1:]
+	}
+	return irCall{callee: callee, args: args, ellipsis: e.spread}
+}
+
+func (g *lowerer) functionCallee(e *expr) irExpr {
+	if e.base == nil {
+		return irIdent(e.atom)
+	}
+	name := e.atom
+	if e.selectorPlan != nil && e.selectorPlan.name != "" {
+		name = e.selectorPlan.name
+	}
+	return irSel(g.eval(e.base).code, name)
 }

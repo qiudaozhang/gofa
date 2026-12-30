@@ -93,9 +93,6 @@ func (g *lowerer) expected(e *expr, typ Type) value {
 		}
 		return v
 	}
-	if e.kind == "match" {
-		return g.matchValue(e, typ)
-	}
 	if e.kind == "lambda" {
 		return g.closure(e, typ)
 	}
@@ -144,7 +141,7 @@ func (g *lowerer) special(e *expr, typ Type) value {
 	case "if":
 		return g.ifValue(e)
 	case "match":
-		return g.matchValue(e, typ)
+		return g.matchValue(e)
 	case "record":
 		plan := e.recordPlan
 		if plan == nil {
@@ -228,7 +225,25 @@ func (g *lowerer) field(e *expr) value {
 	v := g.eval(e.base)
 	switch plan.kind {
 	case selectorGoField:
-		return value{irSel(v.code, e.atom), plan.typ}
+		if !e.safe {
+			return value{irSel(v.code, e.atom), plan.typ}
+		}
+		tmp := g.temp()
+		g.emit(irVar{name: tmp, typ: e.typ.String()})
+		body := g.collect(func() {
+			field := irSel(irSel(v.code, "item"), e.atom)
+			var rhs irExpr = field
+			if !plan.typ.IsOptional() {
+				if goNilableType(plan.typ.origin) {
+					rhs = goOption(g.snapshot(field), e.typ).code
+				} else {
+					rhs = irComposite{typ: e.typ.String(), fields: []irField{{key: "item", value: field}, {key: "ok", value: irLit{"true"}}}}
+				}
+			}
+			g.emit(irOne("=", irIdent(tmp), rhs))
+		})
+		g.emit(irIf{cond: irSel(v.code, "ok"), body: body})
+		return value{irIdent(tmp), e.typ}
 	case selectorRecordMethodValue:
 		return value{irSel(v.code, plan.name), plan.typ}
 	case selectorRecordField:
@@ -308,28 +323,11 @@ func (g *lowerer) interpolate(e *expr) value {
 			continue
 		}
 		v := g.eval(part.value)
-		parts.add(g.interpolated(v))
+		parts.add(irFormat{x: v.code, typ: v.typ})
 	}
 	return value{irConcat{parts: parts.values}, typeBasic("string")}
 }
 
-// interpolated formats common scalars without the reflection and boxing cost
-// of fmt.Sprint; other values keep the general formatting path.
-func (g *lowerer) interpolated(v value) irExpr {
-	switch {
-	case v.typ.Equal(typeBasic("string")):
-		return v.code
-	case v.typ.Equal(typeBasic("int")):
-		g.imports["strconv"] = "__gofaStrconv"
-		return irCallNamed("__gofaStrconv.Itoa", v.code)
-	case v.typ.Equal(typeBasic("bool")):
-		g.imports["strconv"] = "__gofaStrconv"
-		return irCallNamed("__gofaStrconv.FormatBool", v.code)
-	default:
-		g.imports["fmt"] = "__gofaFmt"
-		return irCallNamed("__gofaFmt.Sprint", v.code)
-	}
-}
 func (g *lowerer) isPackage(e *expr) bool {
 	return e.base != nil && e.base.base == nil && e.base.args == nil && g.vars[e.base.atom].IsZero() && g.packages[e.base.atom] != nil
 }
@@ -345,6 +343,10 @@ func (g *lowerer) tupleValues(e *expr) []irExpr {
 		return o.values
 	}
 	call, pkg := g.tupleCallExpr(e)
+	return g.tupleCallValues(e, call, pkg)
+}
+
+func (g *lowerer) tupleCallValues(e *expr, call irExpr, pkg string) []irExpr {
 	slots := make([]irExpr, len(e.typ.args))
 	for i := range slots {
 		slots[i] = irIdent(g.temp())
@@ -364,6 +366,20 @@ func (g *lowerer) tupleValues(e *expr) []irExpr {
 			converted[i] = g.convertFromForeign(value{converted[i], typ}, e.target.result.args[i]).code
 		}
 		values = converted
+	}
+	for i, mode := range e.call.tupleModes {
+		target := e.typ.args[i]
+		switch mode {
+		case goLiftNil:
+			values[i] = goOption(slots[i], target).code
+		case goPresent:
+			values[i] = irComposite{typ: target.String(), fields: []irField{{key: "item", value: slots[i]}, {key: "ok", value: irLit{"true"}}}}
+		case goConvertBasic:
+			values[i] = irCallNamed(target.String(), slots[i])
+		}
+		if mode != goDirect && e.handler != "" {
+			values[i] = g.snapshot(values[i])
+		}
 	}
 	if throws {
 		var handler []irStmt
@@ -386,7 +402,7 @@ func (g *lowerer) tupleValues(e *expr) []irExpr {
 					recovered := g.tupleValues(last.value)
 					for i := range slots {
 						if i < len(recovered) {
-							g.emit(irOne("=", slots[i], recovered[i]))
+							g.emit(irOne("=", values[i], recovered[i]))
 						}
 					}
 				}
@@ -409,6 +425,8 @@ func (g *lowerer) tupleCallExpr(e *expr) (irExpr, string) {
 	}
 	targetPkg := ""
 	switch e.call.kind {
+	case callGoFunc, callGoMethod, callGoValue:
+		return g.prepareCall(e, g.goCallee(e), ""), ""
 	case callGofaFree:
 		f := e.target
 		name := e.atom
@@ -480,12 +498,14 @@ func (g *lowerer) destructureRecord(s statement) {
 
 func (g *lowerer) destructure(s statement) {
 	e := s.value
-	if e.raw {
-		g.rawResults(s)
-		return
-	}
 	if e.typ.kind == kindTuple {
-		values := g.tupleValues(e)
+		var values []irExpr
+		if e.call != nil && e.call.goSig != nil && len(e.call.tupleModes) == 0 && !e.call.throws {
+			// Go can bind all results directly when there is no error slot.
+			values = []irExpr{g.prepareCall(e, g.goCallee(e), "")}
+		} else {
+			values = g.tupleValues(e)
+		}
 		lhs := make([]irExpr, len(s.names))
 		op := "="
 		for i, name := range s.names {
@@ -498,7 +518,7 @@ func (g *lowerer) destructure(s statement) {
 		g.emit(irAssign(op, lhs, values))
 		return
 	}
-	if e.base != nil && e.atom == "getEntry" && !e.attempt && len(e.args) == 1 && len(s.names) == 2 {
+	if e.base != nil && e.atom == "getEntry" && e.handler == "" && len(e.args) == 1 && len(s.names) == 2 {
 		v := g.eval(e.base)
 		k, t, ok := v.typ.MapKeyVal()
 		if !ok {
@@ -516,23 +536,5 @@ func (g *lowerer) destructure(s statement) {
 		g.bind(s.names[1], typeBasic("bool"), s.mutable)
 		return
 	}
-	if e.call == nil || e.call.kind != callGoFunc || e.call.goSig == nil {
-		fail(s.pos, "expected Go multi-result function")
-	}
-	sig := e.call.goSig
-	name := e.base.atom + "." + e.atom
-	if e.goInst != nil {
-		name += g.renderGoTypeArgs(e.goInst.typeArgs)
-	}
-	results := sig.Results()
-	o := operands{g: g}
-	g.appendCallArgs(&o, e, "")
-	var lhs []irExpr
-	for _, n := range s.names {
-		lhs = append(lhs, irIdent(n))
-	}
-	g.emit(irSimple{lhs: lhs, op: ":=", rhs: []irExpr{irCallName{name: name, args: o.values, ellipsis: e.spread}}})
-	for i, n := range s.names {
-		g.bind(n, g.goType(results.At(i).Type()), s.mutable)
-	}
+	fail(s.pos, "expected multi-result call")
 }
