@@ -9,6 +9,7 @@ stmt
 stmt
 //line /root/lib/lib.gofa:4:9
 stmt
+stmt
 `)
 	m := buildLogicalSourceMap(src, func(name string) (string, bool) {
 		if name == "/root/lib/lib.gofa" {
@@ -22,8 +23,10 @@ stmt
 			t.Fatalf("logical line %d mapped to %+v, want explicit line 12", logical, pos)
 		}
 	}
-	pos, ok := m[15]
-	if !ok || pos.line != 4 {
-		t.Fatalf("logical line 15 mapped to %+v, want explicit line 4", pos)
+	for _, logical := range []int{4, 5} {
+		pos, ok := m[logical]
+		if !ok || pos.line != 4 {
+			t.Fatalf("logical line %d mapped to %+v, want explicit line 4", logical, pos)
+		}
 	}
 }
