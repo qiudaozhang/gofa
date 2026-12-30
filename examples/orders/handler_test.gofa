@@ -13,14 +13,14 @@ fn responseIs(response: Response, status: int, body: string) -> bool {
 test "订单四条路径与限购分支" {
     let today = 10
 
-    let stock = fake.NewInventory(10)
-    let repo = fake.NewRepository()
+    let stock = fake.NewInventory(10) ?? throw error("missing inventory")
+    let repo = fake.NewRepository() ?? throw error("missing repository")
     let accepted = handle(sample("o1", "book", 2, 20, "ada"), today, stock, repo)
     assert responseIs(accepted, 201, "accepted:o1:50")
     assert stock.Available("book") == 8
-    assert repo.Saved[0] == "o1:accepted"
+    assert (repo.Saved ?? throw error("missing saved"))[0] == "o1:accepted"
 
-    let shortInventory = fake.NewInventory(3)
+    let shortInventory = fake.NewInventory(3) ?? throw error("missing inventory")
     let shortStock = handle(sample("o2", "book", 5, 20, "ada"), today, shortInventory, repo)
     assert responseIs(shortStock, 409, "out-of-stock:book:3")
     assert shortInventory.Available("book") == 3
@@ -36,8 +36,8 @@ test "订单四条路径与限购分支" {
 }
 
 test "数据库故障与重试幂等" {
-    let stock = fake.NewInventory(10)
-    let repo = fake.NewRepository()
+    let stock = fake.NewInventory(10) ?? throw error("missing inventory")
+    let repo = fake.NewRepository() ?? throw error("missing repository")
     let order = sample("retry-1", "book", 3, 20, "ada")
     repo.FailNext(true)
     let first = handle(order, 10, stock, repo) catch err {
