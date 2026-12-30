@@ -2943,6 +2943,7 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected %d arguments for %s", len(f.params), f.name)
 	}
 	startErrors := len(tc.diags.items)
+	inferPos := map[string]scanner.Position{}
 	for i, a := range e.args {
 		if i >= len(f.params) {
 			if a != nil {
@@ -2971,11 +2972,24 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 			tc.requireMutable(a, scope)
 		}
 		if !actual.IsZero() && !isVoidType(actual) {
+			wasUnbound := map[string]bool{}
+			for _, tp := range f.generic {
+				if b[tp.name].IsZero() {
+					wasUnbound[tp.name] = true
+				}
+			}
 			b.infer(p.typ, actual)
+			for _, tp := range f.generic {
+				if wasUnbound[tp.name] && !b[tp.name].IsZero() {
+					if _, ok := inferPos[tp.name]; !ok {
+						inferPos[tp.name] = a.pos
+					}
+				}
+			}
 		}
 	}
 	if len(e.args) == len(f.params) {
-		for _, tp := range f.generic {
+		for i, tp := range f.generic {
 			concrete := b[tp.name]
 			if concrete.IsZero() {
 				if len(tc.diags.items) == startErrors {
@@ -2989,7 +3003,13 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 				if reason != "" {
 					msg += " (" + reason + ")"
 				}
-				tc.diags.reportCode(e.pos, "gofa.semantic-error", msg)
+				pos := e.pos
+				if i < len(e.types) && e.types[i].pos.IsValid() {
+					pos = e.types[i].pos
+				} else if p, ok := inferPos[tp.name]; ok && p.IsValid() {
+					pos = p
+				}
+				tc.diags.reportCode(pos, "gofa.semantic-error", msg)
 			}
 		}
 	}
@@ -4301,15 +4321,22 @@ func (tc *typeChecker) satisfiesConstraint(actual, constraint Type) (bool, strin
 	}
 	if gt := tc.c.lookupType(constraint); gt != nil {
 		if iface, ok := gt.Underlying().(*types.Interface); ok {
+			reason := ""
+			if text := goConstraintTypeSet(iface); text != "" {
+				reason = "requires " + text
+			}
 			if actualGo := tc.goTypeOf(actual); actualGo != nil {
-				return types.Implements(actualGo, iface), "does not implement " + constraint.String()
+				if types.Satisfies(actualGo, iface) {
+					return true, ""
+				}
+				return false, reason
 			}
 			if rec, _ := tc.c.recordType(actual); rec != nil {
 				ok, _ := tc.gofaImplementsGoInterface(actual, iface)
 				if ok {
 					return true, ""
 				}
-				return false, "does not implement " + constraint.String()
+				return false, reason
 			}
 		}
 	}
@@ -4341,8 +4368,11 @@ func (tc *typeChecker) isComparable(t Type) bool {
 	if name, args, ok := t.Instance(); ok {
 		if c, exists := tc.generics()[name]; exists && len(args) == 0 {
 			// Match Go's generic rules: an interface-constrained type parameter
-			// is not comparable until its constraint explicitly says comparable.
-			return c.IsNamed("comparable")
+			// is not comparable until its constraint promises comparable types.
+			if c.IsNamed("comparable") {
+				return true
+			}
+			return tc.constraintComparable(t)
 		}
 		if rec := tc.c.syms.lookupRecord(name); rec != nil {
 			if len(args) != len(rec.generic) {
@@ -4381,14 +4411,17 @@ func (tc *typeChecker) basicInfo(t Type) types.BasicInfo {
 		return 0
 	}
 	gt := tc.goTypeOf(t)
-	if gt == nil {
-		return 0
+	if gt != nil {
+		b, ok := gt.Underlying().(*types.Basic)
+		if !ok {
+			return 0
+		}
+		return b.Info()
 	}
-	b, ok := gt.Underlying().(*types.Basic)
-	if !ok {
-		return 0
+	if info, ok := tc.constraintBasicInfo(t); ok {
+		return info
 	}
-	return b.Info()
+	return 0
 }
 
 func (tc *typeChecker) isNumericType(t Type) bool {

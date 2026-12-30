@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"go/token"
 	"go/types"
@@ -35,7 +36,7 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 		if len(targs) != len(e.types) {
 			return nil, false
 		}
-		return tc.instantiateGoTypeArgs(e, fn, name, targs)
+		return tc.instantiateGoTypeArgs(e, fn, name, targs, nil)
 	}
 	params := fn.Params()
 	nparams := params.Len()
@@ -49,6 +50,7 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 		return nil, false
 	}
 	infer := map[*types.TypeParam]Type{}
+	inferFrom := map[*types.TypeParam]int{}
 	for i, arg := range e.args {
 		pattern := goCallParamType(fn, i, e.spread)
 		if pattern == nil || !goContainsTypeParam(pattern) || goArgNeedsContext(arg) || !goPatternHasUnbound(pattern, infer) {
@@ -63,8 +65,13 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 			actual = elem
 		}
 		tc.inferGoPattern(pattern, actual, infer)
+		for tp := range infer {
+			if _, ok := inferFrom[tp]; !ok {
+				inferFrom[tp] = i
+			}
+		}
 	}
-	tc.inferGoCallbackResults(e, scope, fn, infer, prechecked)
+	tc.inferGoCallbackResults(e, scope, fn, infer, prechecked, inferFrom)
 	targs := make([]types.Type, 0, tparams.Len())
 	missing := false
 	for i := 0; i < tparams.Len(); i++ {
@@ -86,13 +93,30 @@ func (tc *typeChecker) instantiateGoSignature(e *expr, scope *typedScope, fn *ty
 	if missing {
 		return nil, false
 	}
-	return tc.instantiateGoTypeArgs(e, fn, name, targs)
+	return tc.instantiateGoTypeArgs(e, fn, name, targs, inferFrom)
 }
 
-func (tc *typeChecker) instantiateGoTypeArgs(e *expr, fn *types.Signature, name string, targs []types.Type) (*types.Signature, bool) {
+func (tc *typeChecker) instantiateGoTypeArgs(e *expr, fn *types.Signature, name string, targs []types.Type, inferFrom map[*types.TypeParam]int) (*types.Signature, bool) {
 	inst, err := types.Instantiate(nil, fn, targs, true)
 	if err != nil {
-		tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot instantiate Go function %s: %v", name, err)
+		pos := e.pos
+		detail := err
+		var ae *types.ArgumentError
+		if errors.As(err, &ae) {
+			detail = ae.Err
+			idx := ae.Index
+			if len(e.types) > 0 && idx >= 0 && idx < len(e.types) {
+				if p := e.types[idx].pos; p.IsValid() {
+					pos = p
+				}
+			} else if idx >= 0 && fn.TypeParams() != nil && idx < fn.TypeParams().Len() {
+				tp := fn.TypeParams().At(idx)
+				if argIdx, ok := inferFrom[tp]; ok && argIdx >= 0 && argIdx < len(e.args) {
+					pos = e.args[argIdx].pos
+				}
+			}
+		}
+		tc.diags.reportCode(pos, "gofa.semantic-error", "cannot instantiate Go function %s: %v", name, detail)
 		return nil, false
 	}
 	sig, ok := inst.(*types.Signature)
@@ -108,7 +132,7 @@ func (tc *typeChecker) instantiateGoTypeArgs(e *expr, fn *types.Signature, name 
 // already known but whose result determines one or more unbound Go type
 // parameters. The lambda body is checked once and cached in prechecked so the
 // later argument pass does not report or record the same expression twice.
-func (tc *typeChecker) inferGoCallbackResults(e *expr, scope *typedScope, fn *types.Signature, infer map[*types.TypeParam]Type, prechecked map[int]Type) {
+func (tc *typeChecker) inferGoCallbackResults(e *expr, scope *typedScope, fn *types.Signature, infer map[*types.TypeParam]Type, prechecked map[int]Type, inferFrom map[*types.TypeParam]int) {
 	for {
 		progress := false
 		for i, arg := range e.args {
@@ -172,6 +196,11 @@ func (tc *typeChecker) inferGoCallbackResults(e *expr, scope *typedScope, fn *ty
 			if !actual.IsZero() && !isVoidType(actual) {
 				actualFunc = typeFunc(params, actual)
 				tc.inferGoPattern(resultPattern, actual, infer)
+				for tp := range infer {
+					if _, ok := inferFrom[tp]; !ok {
+						inferFrom[tp] = i
+					}
+				}
 				progress = true
 			}
 			prechecked[i] = actualFunc

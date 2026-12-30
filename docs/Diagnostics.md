@@ -59,6 +59,7 @@ fn main() {
 - `throw requires throws`：主动返回错误需要在函数签名中声明 `throws`。
 - `unreachable statement`：删除 `return`/`throw`/`break` 后不可达的语句。
 - 多方法 Go 接口需要显式结构体方法；单方法接口可由函数/Lambda 适配。
+- Go 泛型约束错误（如 `bool does not satisfy cmp.Ordered (requires ~int | ... | ~string)` 或 `cannot instantiate Go function ...`）会指向实际出错的实参与显式类型实参，并附上约束类型集；Gofa 泛型以 Go 接口为约束时，满足约束的类型参数可使用该类型集共同支持的比较/算术运算，与约束不匹配的调用同样定位到实参/类型实参。
 
 ### 非穷尽匹配（`gofa.non-exhaustive-match`）
 
