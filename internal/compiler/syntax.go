@@ -16,6 +16,39 @@ type variant struct {
 	fields []param
 	tag    int
 }
+type patternKind uint8
+
+const (
+	patternWildcard patternKind = iota
+	patternBinding
+	patternLiteral
+	patternNil
+	patternSome
+	patternEnum
+	patternRecord
+)
+
+type pattern struct {
+	kind            patternKind
+	pos, ownerPos   scanner.Position
+	name            string
+	literals        []string
+	owner, variant  string
+	elem            *pattern
+	args            []*pattern
+	fields          []patternField
+	resolvedVariant variant
+	resolvedRecord  *record
+}
+
+type patternField struct {
+	name    string
+	pos     scanner.Position
+	pattern *pattern
+	field   *field
+	typ     Type
+}
+
 type matchArm struct {
 	flow                    controlFlow
 	scopeStart, scopeEnd    int
@@ -25,6 +58,7 @@ type matchArm struct {
 	pos, ownerPos           scanner.Position
 	owner, variant, binding string
 	names, literals         []string
+	pattern                 *pattern
 	guard                   *expr
 	body                    []statement
 }
@@ -111,63 +145,9 @@ func (p *parser) match(pos scanner.Position) *expr {
 	p.need("{")
 	for !p.take("}") {
 		a := matchArm{pos: p.pos, scopeStart: p.pos.Offset}
-		switch {
-		case p.take("_"):
-			a.binding = "_"
-		case p.word == "nil":
-			p.next()
-			a.nilPattern = true
-		case p.tok == scanner.Int || p.tok == scanner.Float || p.tok == scanner.String || p.tok == scanner.RawString || p.tok == scanner.Char || p.word == "true" || p.word == "false":
-			for {
-				if p.tok != scanner.Int && p.tok != scanner.Float && p.tok != scanner.String && p.tok != scanner.RawString && p.tok != scanner.Char && p.word != "true" && p.word != "false" {
-					fail(p.pos, "expected literal pattern")
-				}
-				a.literals = append(a.literals, p.word)
-				p.next()
-				if !p.take("|") {
-					break
-				}
-			}
-		default:
-			a.ownerPos = a.pos
-			name := p.ident()
-			if name == "Some" && p.take("(") {
-				a.somePattern = true
-				a.bindingPos = append(a.bindingPos, p.pos)
-				if p.take("_") {
-					a.names = append(a.names, "_")
-				} else {
-					a.names = append(a.names, p.ident())
-				}
-				p.need(")")
-			} else if p.take(".") {
-				secondPos := p.pos
-				second := p.ident()
-				if p.take(".") {
-					a.owner = name + "." + second
-					a.ownerPos = secondPos
-					a.variant = p.ident()
-				} else {
-					a.owner = name
-					a.variant = second
-				}
-				if p.take("(") {
-					for !p.take(")") {
-						a.bindingPos = append(a.bindingPos, p.pos)
-						if p.take("_") {
-							a.names = append(a.names, "_")
-						} else {
-							a.names = append(a.names, p.ident())
-						}
-						if !p.take(",") {
-							p.need(")")
-							break
-						}
-					}
-				}
-			} else {
-				a.binding = name
-			}
+		pat := p.pattern()
+		if !setLegacyPattern(&a, pat) {
+			a.pattern = pat
 		}
 		if p.take("if") {
 			a.guard = p.beforeArrow()
@@ -188,6 +168,145 @@ func (p *parser) match(pos scanner.Position) *expr {
 	}
 	return e
 }
+
+func setLegacyPattern(a *matchArm, p *pattern) bool {
+	switch p.kind {
+	case patternWildcard:
+		a.binding = "_"
+		return true
+	case patternBinding:
+		a.binding = p.name
+		return true
+	case patternLiteral:
+		a.literals = p.literals
+		return true
+	case patternNil:
+		a.nilPattern = true
+		return true
+	case patternSome:
+		if p.elem == nil || p.elem.kind != patternBinding && p.elem.kind != patternWildcard {
+			return false
+		}
+		a.somePattern = true
+		if p.elem.kind == patternWildcard {
+			a.names = []string{"_"}
+		} else {
+			a.names = []string{p.elem.name}
+		}
+		a.bindingPos = []scanner.Position{p.elem.pos}
+		return true
+	case patternEnum:
+		for _, arg := range p.args {
+			if arg.kind != patternBinding && arg.kind != patternWildcard {
+				return false
+			}
+			if arg.kind == patternWildcard {
+				a.names = append(a.names, "_")
+			} else {
+				a.names = append(a.names, arg.name)
+			}
+			a.bindingPos = append(a.bindingPos, arg.pos)
+		}
+		a.owner, a.variant, a.ownerPos = p.owner, p.variant, p.ownerPos
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *parser) pattern() *pattern {
+	pos := p.pos
+	if p.take("_") {
+		return &pattern{kind: patternWildcard, pos: pos}
+	}
+	if p.word == "nil" {
+		p.next()
+		return &pattern{kind: patternNil, pos: pos}
+	}
+	if p.tok == scanner.Int || p.tok == scanner.Float || p.tok == scanner.String || p.tok == scanner.RawString || p.tok == scanner.Char || p.word == "true" || p.word == "false" {
+		pat := &pattern{kind: patternLiteral, pos: pos}
+		for {
+			if p.tok != scanner.Int && p.tok != scanner.Float && p.tok != scanner.String && p.tok != scanner.RawString && p.tok != scanner.Char && p.word != "true" && p.word != "false" {
+				fail(p.pos, "expected literal pattern")
+			}
+			pat.literals = append(pat.literals, p.word)
+			p.next()
+			if !p.take("|") {
+				break
+			}
+		}
+		return pat
+	}
+	namePos := p.pos
+	name := p.ident()
+	if name == "Some" && p.take("(") {
+		elem := p.pattern()
+		p.need(")")
+		return &pattern{kind: patternSome, pos: pos, ownerPos: namePos, elem: elem}
+	}
+	if p.take(".") {
+		secondPos := p.pos
+		second := p.ident()
+		if p.take(".") {
+			variantPos := p.pos
+			variant := p.ident()
+			pat := &pattern{kind: patternEnum, pos: pos, ownerPos: secondPos, owner: name + "." + second, variant: variant}
+			pat.args = p.patternArgs()
+			_ = variantPos
+			return pat
+		}
+		if p.word == "{" {
+			return p.recordPattern(name+"."+second, pos, secondPos)
+		}
+		pat := &pattern{kind: patternEnum, pos: pos, owner: name, ownerPos: namePos, variant: second}
+		pat.args = p.patternArgs()
+		return pat
+	}
+	if p.word == "{" {
+		return p.recordPattern(name, pos, namePos)
+	}
+	if p.word == "(" {
+		fail(p.pos, "expected pattern")
+	}
+	return &pattern{kind: patternBinding, pos: pos, name: name}
+}
+
+func (p *parser) patternArgs() []*pattern {
+	if !p.take("(") {
+		return nil
+	}
+	var args []*pattern
+	for !p.take(")") {
+		args = append(args, p.pattern())
+		if !p.take(",") {
+			p.need(")")
+			break
+		}
+	}
+	return args
+}
+
+func (p *parser) recordPattern(owner string, pos, ownerPos scanner.Position) *pattern {
+	pat := &pattern{kind: patternRecord, pos: pos, owner: owner, ownerPos: ownerPos}
+	p.need("{")
+	for !p.take("}") {
+		fieldPos := p.pos
+		name := p.ident()
+		var sub *pattern
+		if p.take(":") {
+			sub = p.pattern()
+		} else {
+			sub = &pattern{kind: patternBinding, pos: fieldPos, name: name}
+		}
+		pat.fields = append(pat.fields, patternField{name: name, pos: fieldPos, pattern: sub})
+		if !p.take(",") {
+			p.need("}")
+			break
+		}
+	}
+	return pat
+}
+
 func (p *parser) selectCases() []statement {
 	p.need("{")
 	var cases []statement

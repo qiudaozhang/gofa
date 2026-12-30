@@ -271,6 +271,15 @@ func (v *validator) expr(e *expr, scope *localScope) {
 func (v *validator) matchExpr(e *expr, scope *localScope) {
 	v.expr(e.base, scope)
 	for _, arm := range e.arms {
+		child := newScope(scope, arm.scopeStart, arm.scopeEnd)
+		if arm.pattern != nil {
+			v.pattern(arm.pattern, child, scope)
+			if arm.guard != nil {
+				v.expr(arm.guard, child)
+			}
+			v.block(arm.body, child)
+			continue
+		}
 		if alias, _, ok := strings.Cut(arm.owner, "."); ok {
 			v.aliasUse(alias, arm.pos)
 		}
@@ -285,7 +294,6 @@ func (v *validator) matchExpr(e *expr, scope *localScope) {
 				continue
 			}
 		}
-		child := newScope(scope, arm.scopeStart, arm.scopeEnd)
 		for i, name := range arm.names {
 			v.declare(child, name, arm.bindingPos[i])
 		}
@@ -296,6 +304,40 @@ func (v *validator) matchExpr(e *expr, scope *localScope) {
 			v.expr(arm.guard, child)
 		}
 		v.block(arm.body, child)
+	}
+}
+
+func (v *validator) pattern(p *pattern, child, outer *localScope) {
+	if p == nil {
+		return
+	}
+	switch p.kind {
+	case patternBinding:
+		if p.name != "" && p.name != "_" {
+			v.declare(child, p.name, p.pos)
+		}
+	case patternSome:
+		v.pattern(p.elem, child, outer)
+	case patternEnum:
+		if alias, _, ok := strings.Cut(p.owner, "."); ok {
+			v.aliasUse(alias, p.pos)
+		}
+		if p.owner != "" {
+			v.typeBinding(p.owner, p.ownerPos)
+		}
+		for _, arg := range p.args {
+			v.pattern(arg, child, outer)
+		}
+	case patternRecord:
+		if alias, _, ok := strings.Cut(p.owner, "."); ok {
+			v.aliasUse(alias, p.pos)
+		}
+		if p.owner != "" {
+			v.typeBinding(p.owner, p.ownerPos)
+		}
+		for _, f := range p.fields {
+			v.pattern(f.pattern, child, outer)
+		}
 	}
 }
 

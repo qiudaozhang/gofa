@@ -145,9 +145,18 @@ func (g *lowerer) matchValue(e *expr) value {
 	for _, arm := range e.arms {
 		restore := g.scope()
 		g.mark(arm.pos)
-		pattern := matchPattern(arm, irIdent(subject), tag)
+		var pattern irExpr
+		var bind func()
+		if arm.pattern != nil {
+			subjectValue := value{irIdent(subject), input.typ}
+			pattern = g.patternCondition(arm.pattern, subjectValue)
+			bind = func() { g.patternBind(arm.pattern, subjectValue) }
+		} else {
+			pattern = matchPattern(arm, irIdent(subject), tag)
+			bind = func() { g.bindPattern(arm, value{irIdent(subject), input.typ}, importedEnum) }
+		}
 		armBody := g.collect(func() {
-			g.bindPattern(arm, value{irIdent(subject), input.typ}, importedEnum)
+			bind()
 			finish := func() {
 				g.emit(irOne("=", irIdent(done), irLit{"true"}))
 				dst := yield
@@ -204,6 +213,121 @@ func matchPattern(arm matchArm, subject, tag irExpr) irExpr {
 		}
 	}
 	return test
+}
+
+func andPatternCond(a, b irExpr) irExpr {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return irBinary{op: "&&", x: a, y: b}
+}
+
+func orPatternCond(a, b irExpr) irExpr {
+	if a == nil {
+		return b
+	}
+	return irBinary{op: "||", x: a, y: b}
+}
+
+func (g *lowerer) enumPatternField(subject value, v variant, index int, imported bool) value {
+	typ := v.fields[index].typ
+	if imported {
+		getter := irCallExpr(irSel(subject.code, enumGetterName(v, index)))
+		return g.convertFromForeign(value{getter, typ}, typ)
+	}
+	return value{irSel(subject.code, v.slot(index)), typ}
+}
+
+func (g *lowerer) recordPatternField(subject value, p *pattern, pf patternField) value {
+	code := irSel(subject.code, pf.field.goName())
+	v := value{code, pf.typ}
+	if p.resolvedRecord != nil && strings.Contains(p.resolvedRecord.name, ".") && pf.field.typ.HasOptional() {
+		return g.convertFromForeign(v, pf.field.typ)
+	}
+	return v
+}
+
+func (g *lowerer) patternCondition(p *pattern, subject value) irExpr {
+	if p == nil {
+		return nil
+	}
+	switch p.kind {
+	case patternWildcard, patternBinding, patternRecord:
+		var cond irExpr
+		if p.kind == patternRecord {
+			for _, pf := range p.fields {
+				if pf.field == nil {
+					continue
+				}
+				cond = andPatternCond(cond, g.patternCondition(pf.pattern, g.recordPatternField(subject, p, pf)))
+			}
+		}
+		return cond
+	case patternLiteral:
+		var cond irExpr
+		for _, lit := range p.literals {
+			cond = orPatternCond(cond, irBinary{op: "==", x: subject.code, y: irLit{lit}})
+		}
+		return cond
+	case patternNil:
+		return irNot(irSel(subject.code, "ok"))
+	case patternSome:
+		elem, _ := subject.typ.OptionalElem()
+		inner := g.patternCondition(p.elem, value{irSel(subject.code, "item"), elem})
+		return andPatternCond(irSel(subject.code, "ok"), inner)
+	case patternEnum:
+		v := p.resolvedVariant
+		if v.tag == 0 {
+			fail(p.pos, "missing match resolution")
+		}
+		d := g.compiler.syms.lookupEnum(subject.typ.String())
+		imported := d != nil && enumPackage(d) != ""
+		var tag irExpr = irSel(subject.code, "tag")
+		if imported {
+			tag = irCallExpr(irSel(subject.code, "GofaTag"))
+		}
+		var cond irExpr = irBinary{op: "==", x: tag, y: irLit{strconv.Itoa(v.tag)}}
+		for i, arg := range p.args {
+			cond = andPatternCond(cond, g.patternCondition(arg, g.enumPatternField(subject, v, i, imported)))
+		}
+		return cond
+	}
+	return nil
+}
+
+func (g *lowerer) patternBind(p *pattern, subject value) {
+	if p == nil {
+		return
+	}
+	switch p.kind {
+	case patternBinding:
+		if p.name == "" || p.name == "_" {
+			return
+		}
+		g.emit(irOne(":=", irIdent(p.name), subject.code))
+		g.emit(irOne("=", irIdent("_"), irIdent(p.name)))
+		g.bind(p.name, subject.typ, false)
+	case patternSome:
+		elem, _ := subject.typ.OptionalElem()
+		g.patternBind(p.elem, value{irSel(subject.code, "item"), elem})
+	case patternEnum:
+		v := p.resolvedVariant
+		d := g.compiler.syms.lookupEnum(subject.typ.String())
+		imported := d != nil && enumPackage(d) != ""
+		for i, arg := range p.args {
+			g.patternBind(arg, g.enumPatternField(subject, v, i, imported))
+		}
+	case patternRecord:
+		for _, pf := range p.fields {
+			if pf.field == nil {
+				continue
+			}
+			g.patternBind(pf.pattern, g.recordPatternField(subject, p, pf))
+		}
+	}
 }
 
 func (g *lowerer) bindPattern(arm matchArm, subject value, imported bool) {
