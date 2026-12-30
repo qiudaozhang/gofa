@@ -212,6 +212,9 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage,
 		imported.params = append([]param(nil), f.params...)
 		for i, par := range imported.params {
 			imported.params[i].typ = applyType(par.typ)
+			if par.defaultRef != "" {
+				imported.params[i].defaultRef = alias + "." + par.defaultRef
+			}
 		}
 		imported.generic = append([]param(nil), f.generic...)
 		for i := range imported.generic {

@@ -51,6 +51,47 @@ var helpers = []struct{ name, src string }{
  for i,v:=range items{out[i]=f(v)}
  return out
  }`},
+	{"findErr", `func __gofaFindErr[T any](items []T, f func(T)(bool,error)) (__gofaOption[T],error) {
+ for _,v:=range items{if ok,err:=f(v);err!=nil{return __gofaOption[T]{},err}else if ok{return __gofaOption[T]{v,true},nil}}
+ return __gofaOption[T]{},nil
+ }`},
+	{"anyErr", `func __gofaAnyErr[T any](items []T, f func(T)(bool,error)) (bool,error) {
+ for _,v:=range items{if ok,err:=f(v);err!=nil{return false,err}else if ok{return true,nil}}
+ return false,nil
+ }`},
+	{"allErr", `func __gofaAllErr[T any](items []T, f func(T)(bool,error)) (bool,error) {
+ for _,v:=range items{if ok,err:=f(v);err!=nil{return false,err}else if !ok{return false,nil}}
+ return true,nil
+ }`},
+	{"flatMapErr", `func __gofaFlatMapErr[T,U any](items []T,f func(T)([]U,error)) ([]U,error) {
+ out:=make([]U,0)
+ for _,v:=range items{r,err:=f(v);if err!=nil{var zero []U;return zero,err};out=append(out,r...)}
+ return out,nil
+ }`},
+	{"sumErr", `func __gofaSumErr[T any,N ~int|~int8|~int16|~int32|~int64|~uint|~uint8|~uint16|~uint32|~uint64|~uintptr|~float32|~float64|~complex64|~complex128](items []T,f func(T)(N,error)) (N,error) {
+ var total N
+ for _,v:=range items{n,err:=f(v);if err!=nil{return total,err};total+=n}
+ return total,nil
+ }`},
+	{"filterErr", `func __gofaFilterErr[T any](items []T,f func(T)(bool,error)) ([]T,error) {
+ out:=make([]T,0,len(items))
+ for _,v:=range items{ok,err:=f(v);if err!=nil{var zero []T;return zero,err};if ok{out=append(out,v)}}
+ return out,nil
+ }`},
+	{"mapErr", `func __gofaMapErr[T,U any](items []T,f func(T)(U,error)) ([]U,error) {
+ out:=make([]U,len(items))
+ for i,v:=range items{r,err:=f(v);if err!=nil{var zero []U;return zero,err};out[i]=r}
+ return out,nil
+ }`},
+	{"sortedByErr", `func __gofaSortedByErr[T any,K __gofaCmp.Ordered](items []T, key func(T)(K,error)) ([]T,error) {
+ type entry struct { key K; index int }
+ order := make([]entry,len(items))
+ for i,v:=range items{k,err:=key(v);if err!=nil{var zero []T;return zero,err};order[i]=entry{key:k,index:i}}
+ __gofaSlices.SortStableFunc(order,func(a,b entry) int{return __gofaCmp.Compare(a.key,b.key)})
+ out:=make([]T,len(items))
+ for i,e:=range order {out[i]=items[e.index]}
+ return out,nil
+ }`},
 	{"get", `func __gofaGet[T any](items []T,i int) __gofaOption[T] {
  if i<0||i>=len(items){return __gofaOption[T]{}}
  return __gofaOption[T]{items[i],true}
@@ -273,14 +314,37 @@ func (g *lowerer) lambda(e *expr, elem Type) value {
 	}
 	sub.bind(e.atom, elem, false)
 	result := sub.eval(e.right)
-	body = append(body, irReturn{values: []irExpr{result.code}})
+	funcResult := result.typ.String()
+	retValues := []irExpr{result.code}
+	if e.throws {
+		funcResult = "(" + result.typ.String() + ",error)"
+		retValues = append(retValues, irLit{"nil"})
+	}
+	body = append(body, irReturn{values: retValues})
 	g.seq = sub.seq
 	fn := irFuncLit{
 		params: []irParam{{name: e.atom, typ: elem.String()}},
-		result: result.typ.String(),
+		result: funcResult,
+		throws: e.throws,
+		value:  result.typ,
 		body:   body,
 	}
 	return value{fn, result.typ}
+}
+
+func (g *lowerer) throwingCollection(v value, e *expr) (irCall, Type) {
+	elem, _ := v.typ.ListElem()
+	g.helpers[e.atom+"Err"] = true
+	if e.atom == "find" {
+		g.helpers["option"] = true
+	}
+	lambda := g.lambda(e.args[0], elem)
+	if e.atom == "sortedBy" {
+		g.imports["slices"] = "__gofaSlices"
+		g.imports["cmp"] = "__gofaCmp"
+	}
+	name := "__gofa" + exported(e.atom) + "Err"
+	return irCall{callee: irName{name}, args: []irExpr{v.code, lambda.code}}, e.call.result
 }
 func (g *lowerer) collection(v value, e *expr, statement bool) value {
 	elem, list := v.typ.ListElem()

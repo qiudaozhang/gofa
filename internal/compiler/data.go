@@ -493,9 +493,7 @@ func (g *lowerer) tupleCallExpr(e *expr) (irExpr, string) {
 				sig.callee = irTypeApply{base: sig.callee, args: concrete}
 			}
 		}
-		o := operands{g: g}
-		g.appendCallArgs(&o, e, targetPkg)
-		return irCallExpr(sig.callee, o.values...), targetPkg
+		return g.prepareCall(e, sig.callee, targetPkg), targetPkg
 	case callGofaMethod:
 		receiver := g.eval(e.base)
 		f := e.target
@@ -503,10 +501,7 @@ func (g *lowerer) tupleCallExpr(e *expr) (irExpr, string) {
 		if !f.explicit {
 			g.generate(f)
 		}
-		o := operands{g: g}
-		o.add(irSel(receiver.code, f.goName()))
-		g.appendCallArgs(&o, e, targetPkg)
-		return irCallExpr(o.values[0], o.values[1:]...), targetPkg
+		return g.prepareCall(e, irSel(receiver.code, f.goName()), targetPkg), targetPkg
 	default:
 		fail(e.pos, "tuple calls require destructuring")
 	}

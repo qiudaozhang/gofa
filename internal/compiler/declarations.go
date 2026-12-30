@@ -95,8 +95,17 @@ func (v *validator) declarations(prog program) {
 		for _, gp := range f.generic {
 			v.constraint(gp, generics)
 		}
+		genericScope := len(f.generic) > 0
+		if f.owner != "" {
+			if rec := v.c.syms.lookupRecord(f.owner); rec != nil && len(rec.generic) > 0 {
+				genericScope = true
+			}
+		}
 		for _, p := range f.params {
 			v.checkType(p.typ, p.pos, generics)
+			if p.defaultExpr != nil && genericScope {
+				v.diags.reportCode(p.pos, "gofa.semantic-error", "default parameters are not supported on generic functions or methods")
+			}
 		}
 		if !f.result.IsZero() {
 			v.checkType(f.result, f.result.pos, generics)

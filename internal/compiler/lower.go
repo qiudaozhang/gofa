@@ -443,6 +443,11 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 	}
 	if c.kind == callCollection {
 		receiver := g.eval(e.base)
+		if c.throws {
+			code, typ := g.throwingCollection(receiver, e)
+			sig := signature{result: typ, throws: true}
+			return g.finishLoweredCall(e, c, sig, code, "", statement, discard, nil)
+		}
 		return g.collection(receiver, e, statement)
 	}
 	var sig signature
@@ -495,6 +500,10 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 		sig.callee = qualifiedIRName(sig.name)
 	}
 	call := g.prepareCall(e, sig.callee, targetPkg)
+	return g.finishLoweredCall(e, c, sig, call, targetPkg, statement, discard, f)
+}
+
+func (g *lowerer) finishLoweredCall(e *expr, c *callResolution, sig signature, call irCall, targetPkg string, statement, discard bool, f *function) value {
 	args := call.args
 	sig.callee = call.callee
 	if e.async {

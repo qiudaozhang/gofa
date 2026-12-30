@@ -72,7 +72,85 @@ func (tc *typeChecker) planCallArg(e *expr, i int, typ Type, mode argMode) {
 
 // Preserve left-to-right evaluation: a method receiver or function value
 // must be captured before any argument that may change it.
+func hasDefaultArgs(e *expr) bool {
+	if e.call == nil || e.call.kind != callGofaFree && e.call.kind != callGofaMethod {
+		return false
+	}
+	for _, a := range e.args {
+		if a == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *lowerer) prepareDefaultCall(e *expr, callee irExpr, pkg string) irCall {
+	f := e.target
+	if f == nil {
+		fail(e.pos, "missing default argument target")
+	}
+	var recv irExpr
+	if e.call.kind == callGofaMethod {
+		sel, ok := callee.(irSelector)
+		if !ok {
+			fail(e.pos, "missing method receiver for default arguments")
+		}
+		recvTemp := g.temp()
+		if f.mutable {
+			g.emit(irOne(":=", irIdent(recvTemp), irUnary{op: "&", x: sel.x, paren: true}))
+		} else {
+			g.emit(irOne(":=", irIdent(recvTemp), sel.x))
+		}
+		recv = irIdent(recvTemp)
+		callee = irSelector{x: recv, name: sel.name}
+	}
+	args := make([]irExpr, len(f.params))
+	order := e.sourceOrder
+	if order == nil {
+		for i, a := range e.args {
+			if a != nil {
+				order = append(order, i)
+			}
+		}
+	}
+	for _, i := range order {
+		if i >= len(e.args) || e.args[i] == nil {
+			continue
+		}
+		v := g.callArgValue(e, i)
+		if pkg != "" && e.call != nil && i < len(e.call.args) {
+			plan := e.call.args[i]
+			if plan.mode == argValue && plan.typ.HasOptional() {
+				v = g.convertToForeign(v, f.params[i].typ, pkg)
+			}
+		}
+		t := g.temp()
+		g.emit(irOne(":=", irIdent(t), v.code))
+		args[i] = irIdent(t)
+	}
+	for i, p := range f.params {
+		if args[i] != nil {
+			continue
+		}
+		if p.defaultRef == "" {
+			fail(e.pos, "missing argument for parameter %s", p.name)
+		}
+		var helperArgs []irExpr
+		if e.call.kind == callGofaMethod {
+			helperArgs = append(helperArgs, recv)
+		}
+		helperArgs = append(helperArgs, args[:i]...)
+		t := g.temp()
+		g.emit(irOne(":=", irIdent(t), irCallNamed(p.defaultRef, helperArgs...)))
+		args[i] = irIdent(t)
+	}
+	return irCall{callee: callee, args: args}
+}
+
 func (g *lowerer) prepareCall(e *expr, callee irExpr, pkg string) irCall {
+	if hasDefaultArgs(e) {
+		return g.prepareDefaultCall(e, callee, pkg)
+	}
 	o := operands{g: g}
 	kind := e.call.kind
 	capture := kind == callGoValue || kind == callGoMethod || kind == callFunctionValue || kind == callGofaMethod
@@ -118,7 +196,20 @@ func (e *expr) discardRecovery() bool {
 // Resolve labels before generic inference. Keep a permutation so lowering
 // can evaluate arguments in their original order before making the call.
 func (tc *typeChecker) orderNamed(e *expr, params []param) {
-	if e.labels == nil || e.sourceOrder != nil || len(e.args) != len(params) || e.spread {
+	if e.sourceOrder != nil || e.spread {
+		return
+	}
+	hasDefault := false
+	for _, p := range params {
+		if p.defaultExpr != nil {
+			hasDefault = true
+			break
+		}
+	}
+	if e.labels == nil && !hasDefault {
+		return
+	}
+	if len(e.args) > len(params) && e.labels == nil || e.labels != nil && len(e.labels) != len(e.args) {
 		return
 	}
 	indices := map[string]int{}
@@ -126,19 +217,31 @@ func (tc *typeChecker) orderNamed(e *expr, params []param) {
 		indices[p.name] = i
 	}
 	args := make([]*expr, len(params))
-	order := make([]int, len(params))
-	for pos, label := range e.labels {
+	order := make([]int, 0, len(e.args))
+	for pos, a := range e.args {
+		label := ""
+		if e.labels != nil {
+			label = e.labels[pos]
+		}
 		i := pos
 		if label != "" {
 			var ok bool
 			i, ok = indices[label]
 			if !ok || args[i] != nil {
-				tc.diags.reportCode(e.args[pos].pos, CodeSemanticError, "unknown or repeated parameter %s", label)
+				tc.diags.reportCode(a.pos, CodeSemanticError, "unknown or repeated parameter %s", label)
 				return
 			}
+		} else if pos >= len(params) || args[pos] != nil {
+			tc.diags.reportCode(a.pos, CodeSemanticError, "expected at most %d arguments", len(params))
+			return
 		}
-		args[i] = e.args[pos]
-		order[pos] = i
+		args[i] = a
+		order = append(order, i)
+	}
+	for i, p := range params {
+		if args[i] == nil && p.defaultExpr == nil {
+			tc.diags.reportCode(e.pos, CodeSemanticError, "missing argument for parameter %s", p.name)
+		}
 	}
 	e.args, e.sourceOrder = args, order
 }

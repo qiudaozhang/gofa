@@ -743,8 +743,53 @@ func (c *compiler) generate(f *function) {
 	body = optimizeIR(body, c.imports)
 	var rendered strings.Builder
 	renderIRBody(&rendered, body, "", f)
-	c.generated[f.key()] = fmt.Sprintf("//line %s:%d:%d\nfunc %s(%s) %s {\n%s}\n", f.pos.Filename, f.pos.Line, f.pos.Column, receiver+f.goName()+f.genericDecl(), strings.Join(params, ","), result, rendered.String())
+	generated := fmt.Sprintf("//line %s:%d:%d\nfunc %s(%s) %s {\n%s}\n", f.pos.Filename, f.pos.Line, f.pos.Column, receiver+f.goName()+f.genericDecl(), strings.Join(params, ","), result, rendered.String())
+	for i := range f.params {
+		if f.params[i].defaultExpr != nil {
+			generated += c.defaultHelperSource(f, i)
+		}
+	}
+	c.generated[f.key()] = generated
 	delete(c.active, f.key())
+}
+
+func (c *compiler) defaultHelperSource(f *function, index int) string {
+	p := f.params[index]
+	var body []irStmt
+	g := &lowerer{
+		compiler: c, f: &function{name: "default", generic: f.generic}, body: &body,
+		vars: map[string]Type{}, mutable: map[string]bool{}, ref: map[string]bool{}, iterating: map[string]bool{},
+	}
+	var params []string
+	if f.owner != "" {
+		owner := f.owner
+		selfType := typeNamed(owner, nil)
+		if rec := c.syms.lookupRecord(owner); rec != nil {
+			owner = rec.receiver()
+			var args []Type
+			for _, t := range rec.generic {
+				args = append(args, typeNamed(t.name, nil))
+			}
+			selfType = typeNamed(rec.name, args)
+		}
+		g.vars["self"] = selfType
+		g.mutable["self"] = f.mutable
+		g.ref["self"] = f.mutable
+		params = append(params, "self "+pointer(f.mutable)+owner)
+	}
+	for j := 0; j < index; j++ {
+		prev := f.params[j]
+		params = append(params, prev.name+" "+pointer(prev.mutable)+prev.typ.String())
+		g.vars[prev.name] = prev.typ
+		g.mutable[prev.name] = prev.mutable
+		g.ref[prev.name] = prev.mutable
+	}
+	v := g.expected(p.defaultExpr, p.typ)
+	body = append(body, irReturn{values: []irExpr{v.code}})
+	body = optimizeIR(body, c.imports)
+	var rendered strings.Builder
+	renderIRBody(&rendered, body, "", g.f)
+	return fmt.Sprintf("//line %s:%d:%d\nfunc %s(%s) %s {\n%s}\n", p.defaultExpr.pos.Filename, p.defaultExpr.pos.Line, p.defaultExpr.pos.Column, p.defaultRef, strings.Join(params, ","), p.typ.String(), rendered.String())
 }
 
 // programExposesOptional reports whether any public declaration mentions an

@@ -64,6 +64,7 @@ type funcCheckCtx struct {
 	resultKnown bool
 	explicit    bool
 	throws      bool
+	propagates  bool
 	test        bool
 	generics    map[string]Type
 }
@@ -423,9 +424,6 @@ func (tc *typeChecker) ensureFunction(f *function) {
 		}
 		scope.declare("self", self, f.mutable)
 	}
-	for _, p := range f.params {
-		scope.declare(p.name, p.typ, p.mutable)
-	}
 	prev, prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt := tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall
 	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = ctx, 0, 0, map[string]bool{}, nil, nil
 	validated := map[string]bool{}
@@ -435,6 +433,20 @@ func (tc *typeChecker) ensureFunction(f *function) {
 	}
 	if !f.result.IsZero() {
 		tc.validateTypeSeen(f.result, f.result.pos, validated)
+	}
+	for _, p := range f.params {
+		if p.defaultExpr != nil {
+			throws := tc.current.throws
+			tc.current.throws = false
+			actual := tc.expr(p.defaultExpr, scope, p.typ)
+			tc.current.throws = throws
+			if isVoidType(actual) {
+				tc.diags.reportCode(p.defaultExpr.pos, "gofa.semantic-error", "expression has no value")
+			} else {
+				tc.require(p.defaultExpr, actual, p.typ, " in default value for "+p.name)
+			}
+		}
+		scope.declare(p.name, p.typ, p.mutable)
 	}
 	flow := tc.block(f.body, scope)
 	tc.current, tc.loopDepth, tc.cleanup, tc.iterating, tc.discardCall, tc.statementCall = prev, prevLoops, prevCleanup, prevIterating, prevDiscard, prevStmt
@@ -665,7 +677,9 @@ func (tc *typeChecker) checkThrow(pos scanner.Position) {
 	}
 	if tc.current == nil || !tc.current.throws || tc.cleanup > 0 {
 		tc.diags.reportCode(pos, "gofa.semantic-error", "throw requires throws on %s", name)
+		return
 	}
+	tc.current.propagates = true
 }
 
 func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
@@ -1761,7 +1775,7 @@ func (tc *typeChecker) lambdaExpr(e *expr, scope *typedScope, want Type) Type {
 	rawResult := result
 	result = callbackInput(want, result)
 	var actual Type
-	tc.withLambdaContext(result, true, func() {
+	tc.withLambdaContext(result, true, false, func() {
 		actual = tc.expr(e.right, child, result)
 	})
 	if result.IsZero() {
@@ -2463,6 +2477,10 @@ func (tc *typeChecker) checkFixedArgs(e *expr, scope *typedScope, params []param
 			continue
 		}
 		p := params[i]
+		if a == nil {
+			tc.planCallArg(e, i, p.typ, argValue)
+			continue
+		}
 		mode := argValue
 		if a.mutable {
 			mode = argPointer
@@ -2514,7 +2532,12 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 	startErrors := len(tc.diags.items)
 	for i, a := range e.args {
 		if i >= len(f.params) {
-			tc.expr(a, scope, Type{})
+			if a != nil {
+				tc.expr(a, scope, Type{})
+			}
+			continue
+		}
+		if a == nil {
 			continue
 		}
 		p := f.params[i]
@@ -2558,7 +2581,10 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 		}
 	}
 	for i, a := range e.args {
-		if i >= len(f.params) {
+		if i >= len(f.params) || a == nil {
+			if i < len(f.params) {
+				tc.planCallArg(e, i, b.apply(f.params[i].typ), argValue)
+			}
 			continue
 		}
 		mode := argValue
@@ -2601,6 +2627,9 @@ func (tc *typeChecker) finishCall(e *expr, scope *typedScope, result Type, throw
 	}
 	if throws && e.handler == "" && e != tc.discardCall {
 		canPropagate := tc.current != nil && tc.current.throws && tc.cleanup == 0 && !e.deferred
+		if canPropagate {
+			tc.current.propagates = true
+		}
 		if !canPropagate {
 			message := "unhandled error from %s; declare throws or use a catch block"
 			if e.deferred || tc.cleanup > 0 {
@@ -3207,6 +3236,15 @@ func (tc *typeChecker) resolvedMethod(e *expr, scope *typedScope, receiver Type)
 		}
 	}
 	if result, ok := tc.collectionCall(e, scope, receiver); ok {
+		if e.throws {
+			tc.resolveCall(e, callCollection)
+			tc.planCollectionArgs(e, receiver)
+			return tc.finishCall(e, scope, result, true, e.atom)
+		}
+		if e.handler != "" {
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "invalid collection call")
+			return Type{}
+		}
 		call := tc.resolveCall(e, callCollection)
 		if !isVoidType(result) {
 			call.result = result
@@ -3222,7 +3260,7 @@ func (tc *typeChecker) resolvedMethod(e *expr, scope *typedScope, receiver Type)
 	return Type{}
 }
 
-func (tc *typeChecker) withLambdaContext(result Type, resultKnown bool, check func()) {
+func (tc *typeChecker) withLambdaContext(result Type, resultKnown bool, allowThrows bool, check func()) bool {
 	prev := tc.current
 	prevCleanup, prevLoops, prevDiscard, prevStmt := tc.cleanup, tc.loopDepth, tc.discardCall, tc.statementCall
 	ctx := &funcCheckCtx{
@@ -3234,9 +3272,11 @@ func (tc *typeChecker) withLambdaContext(result Type, resultKnown bool, check fu
 	if prev != nil {
 		ctx.generics = prev.generics
 	}
+	ctx.throws = allowThrows
 	tc.current, tc.cleanup, tc.loopDepth, tc.discardCall, tc.statementCall = ctx, 0, 0, nil, nil
 	check()
 	tc.current, tc.cleanup, tc.loopDepth, tc.discardCall, tc.statementCall = prev, prevCleanup, prevLoops, prevDiscard, prevStmt
+	return ctx.propagates
 }
 
 func (tc *typeChecker) callbackLambda(e *expr, elem Type, scope *typedScope, want Type) Type {
@@ -3259,9 +3299,10 @@ func (tc *typeChecker) callbackLambda(e *expr, elem Type, scope *typedScope, wan
 	child := newTypedScope(scope)
 	child.declare(names[0], elem, false)
 	var actual Type
-	tc.withLambdaContext(want, !want.IsZero(), func() {
+	propagates := tc.withLambdaContext(want, !want.IsZero(), true, func() {
 		actual = tc.expr(e.right, child, want)
 	})
+	e.throws = propagates
 	if !want.IsZero() {
 		if isVoidType(actual) {
 			tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "expression has no value")
@@ -3303,7 +3344,7 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		}
 		return Type{}, true
 	}
-	if e.handler != "" || e.safe {
+	if e.safe {
 		tc.diags.reportCode(e.pos, "gofa.semantic-error", "invalid collection call")
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
@@ -3387,6 +3428,7 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		result := elem
 		if len(e.args) > 0 {
 			result = tc.callbackLambda(e.args[0], elem, scope, Type{})
+			e.throws = e.args[0].throws
 		}
 		if !tc.isNumericType(result) {
 			tc.diags.reportCode(e.pos, CodeSemanticError, "sum requires a numeric value")
@@ -3394,6 +3436,7 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		return result, true
 	case "find", "any", "all":
 		tc.callbackLambda(e.args[0], elem, scope, typeBasic("bool"))
+		e.throws = e.args[0].throws
 		if e.atom == "find" {
 			if elem.IsOptional() {
 				tc.diags.reportCode(e.pos, CodeSemanticError, "nested optional value")
@@ -3403,18 +3446,22 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		return typeBasic("bool"), true
 	case "flatMap":
 		result := tc.callbackLambda(e.args[0], elem, scope, Type{})
+		e.throws = e.args[0].throws
 		if _, ok := result.ListElem(); !ok {
 			tc.diags.reportCode(e.pos, CodeSemanticError, "flatMap requires a List result")
 		}
 		return result, true
 	case "sortedBy":
 		tc.callbackLambda(e.args[0], elem, scope, Type{})
+		e.throws = e.args[0].throws
 		return receiver, true
 	case "filter":
 		tc.callbackLambda(e.args[0], elem, scope, typeBasic("bool"))
+		e.throws = e.args[0].throws
 		return receiver, true
 	case "map":
 		result := tc.callbackLambda(e.args[0], elem, scope, Type{})
+		e.throws = e.args[0].throws
 		if !tc.usable(result) {
 			return Type{}, true
 		}

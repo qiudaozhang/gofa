@@ -64,10 +64,12 @@ type field struct {
 	pos              scanner.Position
 }
 type param struct {
-	name    string
-	typ     Type
-	mutable bool
-	pos     scanner.Position
+	name        string
+	typ         Type
+	defaultExpr *expr
+	defaultRef  string
+	mutable     bool
+	pos         scanner.Position
 }
 type function struct {
 	bodyStart, bodyEnd       int
@@ -165,6 +167,7 @@ type expr struct {
 	async                               bool
 	raw, deferred                       bool
 	expectThrow, keepOptional, narrowed bool
+	throws                              bool
 	widenInt                            bool
 	base, index                         *expr
 	kind                                string
@@ -325,7 +328,11 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 			}
 			for !p.take("}") {
 				m := p.signature(public, name)
-
+				for _, par := range m.params {
+					if par.defaultExpr != nil {
+						fail(par.pos, "interface method %s cannot have default parameters", m.name)
+					}
+				}
 				m.explicit = true
 				out.interfaces[name] = append(out.interfaces[name], m)
 			}
@@ -937,6 +944,19 @@ func (p *parser) typeName() Type {
 	}
 	return typ
 }
+func defaultHelperName(owner, name, param string, index int) string {
+	raw := "GofaDefault_" + owner + "_" + name + "_" + strconv.Itoa(index) + "_" + param
+	var b strings.Builder
+	for _, r := range raw {
+		if r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
+}
+
 func (p *parser) signature(public bool, owner string) *function {
 	f := &function{pos: p.pos, public: public, owner: owner}
 	p.need("fn")
@@ -952,10 +972,27 @@ func (p *parser) signature(public bool, owner string) *function {
 		pos := p.pos
 		name := p.ident()
 		p.need(":")
-		f.params = append(f.params, param{name: name, typ: p.typeName(), mutable: mut, pos: pos})
+		par := param{name: name, typ: p.typeName(), mutable: mut, pos: pos}
+		if p.take("=") {
+			if mut {
+				fail(pos, "mutable parameter %s cannot have a default value", name)
+			}
+			par.defaultExpr = p.expression(0)
+		}
+		f.params = append(f.params, par)
 		if !p.take(",") {
 			p.need(")")
 			break
+		}
+	}
+	seenDefault := false
+	for i := range f.params {
+		par := &f.params[i]
+		if par.defaultExpr != nil {
+			seenDefault = true
+			par.defaultRef = defaultHelperName(f.owner, f.name, par.name, i)
+		} else if seenDefault {
+			fail(par.pos, "required parameter %s cannot follow a parameter with a default value", par.name)
 		}
 	}
 	f.explicit = p.take("->")

@@ -77,6 +77,9 @@ func (v *validator) function(f *function) {
 		scope.names["self"] = scanner.Position{} // implicit receiver has no source token
 	}
 	for _, p := range f.params {
+		if p.defaultExpr != nil {
+			v.expr(p.defaultExpr, scope)
+		}
 		v.declare(scope, p.name, p.pos)
 	}
 	prevGenerics := v.generics

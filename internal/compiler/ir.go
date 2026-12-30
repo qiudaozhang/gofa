@@ -123,6 +123,8 @@ type irParam struct {
 type irFuncLit struct {
 	params []irParam
 	result string
+	throws bool
+	value  Type
 	body   []irStmt
 }
 
@@ -377,7 +379,11 @@ func writeIRExpr(b *strings.Builder, e irExpr) {
 			b.WriteString(x.result)
 		}
 		b.WriteString(" {\n")
-		renderIRBody(b, x.body, "", nil)
+		var ctx *function
+		if x.throws {
+			ctx = &function{name: "lambda", explicit: true, throws: true, result: x.value}
+		}
+		renderIRBody(b, x.body, "", ctx)
 		b.WriteString("}")
 	default:
 		panic(fmt.Sprintf("unknown IR expression %T", e))

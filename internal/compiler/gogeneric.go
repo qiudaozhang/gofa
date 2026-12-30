@@ -165,7 +165,7 @@ func (tc *typeChecker) inferGoCallbackResults(e *expr, scope *typedScope, fn *ty
 				child.declare(name, callbackInput(Type{origin: sig}, params[j]), false)
 			}
 			var actual Type
-			tc.withLambdaContext(Type{}, false, func() {
+			tc.withLambdaContext(Type{}, false, false, func() {
 				actual = tc.expr(arg.right, child, Type{})
 			})
 			actualFunc := typeFunc(params, Type{})
