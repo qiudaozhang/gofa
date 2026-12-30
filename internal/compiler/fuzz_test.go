@@ -56,3 +56,26 @@ func TestParserDepthBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Exercise type checking and lowering without resolving arbitrary imports.
+func FuzzCompileBody(f *testing.F) {
+	for _, body := range []string{
+		"discard check(1)", "discard check(0) catch err { println(err) }",
+		"let xs = [1,2] println(xs.sum())", "discard missing(",
+		"if true { return }", "println(1 + false)", "match nil {",
+	} {
+		f.Add(body)
+	}
+	f.Fuzz(func(t *testing.T, body string) {
+		if len(body) > 4096 {
+			t.Skip()
+		}
+		src := "fn check(n: int) -> int throws { if n > 0 { throw error(\"limit\") } return n }\nfn main() throws { " + body + "\n}"
+		prog, err := parse("body.gofa", strings.NewReader(src))
+		if err != nil || len(prog.imports) > 0 {
+			return
+		}
+		prog.name = "main"
+		_, _ = compileUnit("body.gofa", prog, "main", resolverFor(".", goEnvironment{}))
+	})
+}

@@ -509,3 +509,47 @@ func TestQuickFixInValueContext(t *testing.T) {
 		t.Fatalf("after value quick fix: %s", result.Raw)
 	}
 }
+
+func TestDiagnosticsFollowUnopenedSource(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "main.gofa")
+	other := filepath.Join(root, "other.gofa")
+	write := func(file, src string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "go.mod"), "module example.org/diagnostics\n\ngo 1.23\n")
+	code := "import \"fmt\"\nfn main() throws { fmt.Println(value()) }\n"
+	write(main, code)
+	write(other, "fn value() -> int {\n return missing()\n}\n")
+	var out bytes.Buffer
+	s := server{out: &out, docs: map[string]document{main: {URI: uriOf(main), Text: code, Version: 1}}}
+	s.diagnose()
+	r := bufio.NewReader(&out)
+	dep := readPublished(t, r, out.String())
+	entry := readPublished(t, r, out.String())
+	if dep.URI != uriOf(other) || len(dep.Diagnostics) == 0 || dep.Diagnostics[0].Range.Start.Line != 1 || entry.URI != uriOf(main) || len(entry.Diagnostics) != 0 {
+		t.Fatalf("%s / %s", dep.Raw, entry.Raw)
+	}
+	write(other, "fn value() -> int => 1\n")
+	s.diagnose()
+	clear := readPublished(t, r, out.String())
+	if clear.URI != uriOf(other) || len(clear.Diagnostics) != 0 {
+		t.Fatal(string(clear.Raw))
+	}
+}
+
+func TestTestCodeLens(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "suite_test.gofa")
+	s := server{docs: map[string]document{file: {Text: "// test \"ignored\" {}\ntest \"费用 / A+B\" { assert true }"}}}
+	reply, err := s.handle("textDocument/codeLens", params{TextDocument: document{URI: uriOf(file)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := reply.([]object)
+	if len(items) != 2 || items[0]["range"].(span).Start.Line != 1 || items[1]["command"].(object)["arguments"].([]any)[1] != `^费用 / A\+B$` {
+		t.Fatal(items)
+	}
+}

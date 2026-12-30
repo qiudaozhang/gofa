@@ -134,3 +134,36 @@ func TestFunctionCacheExistsOnDisk(t *testing.T) {
 		t.Fatalf("missing declaration digest: %+v", unit.declDigests)
 	}
 }
+
+func TestIncrementalMatchesCleanAfterRecovery(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "main.gofa")
+	put(t, filepath.Join(root, "go.mod"), "module example.org/recovery\n\ngo 1.23\n")
+	warm := &Checker{ctx: context.Background()}
+	generate := func(c *Checker, src string) string {
+		t.Helper()
+		p, err := c.prepare(root, false, map[string][]byte{file: []byte(src)})
+		if err == nil {
+			err = p.Load(p.Target)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(p.MappedFiles["gofa.go"])
+	}
+	for _, body := range []string{"return xs.sum()", "return 1", "return xs.len()", "return xs.sum()"} {
+		src := "fn total(xs: List<int>) -> int { " + body + " }\nfn main() { println(total([1, 2])) }\n"
+		put(t, file, src)
+		if got, want := generate(warm, src), generate(&Checker{ctx: context.Background()}, src); got != want {
+			t.Fatalf("after %s, incremental:\n%s\nclean:\n%s", body, got, want)
+		}
+		for _, bad := range []string{"fn main( {", "fn main() { missing() }"} {
+			if err := warm.Check(file, map[string][]byte{file: []byte(bad)}); err == nil {
+				t.Fatalf("accepted %s", bad)
+			}
+		}
+	}
+	if warm.resolver.functionCacheHits == 0 {
+		t.Fatal("expected function reuse")
+	}
+}

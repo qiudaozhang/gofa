@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -68,7 +69,9 @@ func execute(args []string) error {
 	}
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	var cover, race, check, tests, noCache, lines, replace bool
-	var output string
+	var output, runPattern string
+	var failfast bool
+	var filter *regexp.Regexp
 	if action == "build" || action == "run" || action == "test" {
 		flags.BoolVar(&noCache, "no-cache", false, "bypass the Gofa build or test result cache")
 	}
@@ -78,6 +81,8 @@ func execute(args []string) error {
 		flags.StringVar(&output, "o", "", "output path")
 	case "test":
 		flags.BoolVar(&cover, "cover", false, "report Gofa source line coverage (and Go statement coverage)")
+		flags.StringVar(&runPattern, "run", "", "match Gofa test names with a regular expression")
+		flags.BoolVar(&failfast, "failfast", false, "stop starting tests in a package after a failure")
 		flags.BoolVar(&race, "race", false, "detect data races")
 	case "fmt":
 		flags.BoolVar(&check, "check", false, "report formatting differences")
@@ -91,6 +96,13 @@ func execute(args []string) error {
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
+	}
+	if runPattern != "" {
+		re, err := regexp.Compile(runPattern)
+		if err != nil {
+			return fmt.Errorf("invalid -run: %w", err)
+		}
+		filter = re
 	}
 	if replace && output == "" {
 		return errors.New("--replace requires an explicit -o path")
@@ -167,6 +179,7 @@ func execute(args []string) error {
 		if err != nil {
 			return err
 		}
+		p.TestFilter = filter
 		if recursive {
 			visited := map[string]bool{}
 			found := false
@@ -200,6 +213,15 @@ func execute(args []string) error {
 					}
 					visited["module:"+child.Root] = true
 					nested := []string{action}
+					if noCache {
+						nested = append(nested, "--no-cache")
+					}
+					if failfast {
+						nested = append(nested, "-failfast")
+					}
+					if filter != nil {
+						nested = append(nested, "-run", runPattern)
+					}
 					if tests {
 						nested = append(nested, "--tests")
 					}
@@ -256,6 +278,9 @@ func execute(args []string) error {
 		}
 		if action == "test" {
 			a := []string{"test", "-count=1", "-v"}
+			if failfast {
+				a = append(a, "-failfast")
+			}
 			if cover {
 				a = append(a, "-cover")
 			}
@@ -271,7 +296,7 @@ func execute(args []string) error {
 				a = append(a, "-coverprofile="+profilePath)
 			}
 			cachePath := ""
-			if !noCache {
+			if !noCache && filter == nil && !failfast {
 				if key, keyErr := testResultCacheKey(tmp, target, filepath.Join(p.Root, p.Target), cover, race); keyErr == nil {
 					cachePath = cachedTestPath(key)
 					if cachePath != "" {

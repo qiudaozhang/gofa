@@ -4,13 +4,13 @@ Gofa 的 VS Code 扩展提供语法高亮、代码片段、格式化、保存/�
 
 ## 安装
 
-在 VS Code 扩展面板的“…”菜单中选择“从 VSIX 安装”，选择 `gofa-language-0.0.12-beta.vsix`。也可以用命令行安装：
+在 VS Code 扩展面板的“…”菜单中选择“从 VSIX 安装”，选择 `gofa-language-0.0.13-beta.vsix`。也可以用命令行安装：
 
 ```sh
-code --install-extension gofa-language-0.0.12-beta.vsix
+code --install-extension gofa-language-0.0.13-beta.vsix
 ```
 
-可以在仓库根目录运行 `python3 editors/vscode/package.py` 重新生成与 `package.json` 一致的 VSIX（当前为 `0.0.12-beta`，公开 Beta 预览期采用 `0.0.x-beta`）；版本对应关系见[版本对应与本地安装包](../../docs/Versioning.md)。安装或更新扩展后请重新加载窗口。
+可以在仓库根目录运行 `python3 editors/vscode/package.py` 重新生成与 `package.json` 一致的 VSIX（当前为 `0.0.13-beta`，公开 Beta 预览期采用 `0.0.x-beta`）；版本对应关系见[版本对应与本地安装包](../../docs/Versioning.md)。安装或更新扩展后请重新加载窗口。
 
 ## 配置
 
@@ -35,6 +35,15 @@ code --install-extension gofa-language-0.0.12-beta.vsix
 - 通过标准输入输出启动 `gofa lsp`，使用 UTF-16 坐标和全文同步；
 - `gofa` 调试类型：按 F5 启动 `Debug Gofa`，在 `.gofa` 源码设置断点、单步、查看调用栈和变量（需要本机 `dlv`，由 `gofa dap` 调用；可通过环境变量 `GOFA_DLV` 指定 Delve 路径）。
 
+## 运行与调试
+
+在受信任工作区内打开本地 `.gofa` 文件。编辑器右上角的运行和调试按钮以当前文件所在包为目标；在 `_test.gofa` 文件中会执行该包测试。目录由多个各自包含 `main` 的独立脚本组成时，仅启动当前脚本。普通运行使用 VS Code 任务终端，不需要 Delve。点击前会保存当前文件。
+
+- `fn main()` 上方显示 **Run / Debug**。
+- `test "名称"` 上方显示 **Run Test / Debug Test**。按原名精确匹配，同包内同名用例会一起执行。
+- 看不到行内入口时检查 `editor.codeLens`，并确认编译器与扩展已一起升级。源码无法解析时仍可使用工具栏查看诊断。
+- 扩展提供青色 G 文件图标。文件图标主题可以覆盖语言图标。
+
 ## 调试测试用例
 
 在 `_test.gofa` 的可执行语句上设置断点。没有启动配置时，打开该文件按 F5 即可调试所在包。已有配置时，选择 `Debug Gofa Tests`，或将下面的配置加入 `.vscode/launch.json` 的 `configurations` 数组。
@@ -56,6 +65,6 @@ code --install-extension gofa-language-0.0.12-beta.vsix
 
 请从项目根目录打开工作区。跨文件导航优先支持同一模块的 Gofa 函数；已导入 Go 包提供导出名称补全和签名悬停，暂不提供完整 Go 源码导航。[语义重命名](../../docs/Engineering-M13.md) 区分同名形参、局部绑定和函数，支持插值、解构、Lambda 和模式变量。入口函数、方法、字段、类型和包别名暂不支持重命名。名称冲突、受影响包无法检查或等待期间打开的文档发生修改时，请修正后重试。监听范围外的依赖可通过保存刷新，详见 [M12 工程记录](../../docs/Engineering-M12.md)。
 
-每次调试一个包；生成 Go 的临时变量 `__gofaN` 可能在变量面板可见。未安装 Delve 时启动调试会报错。
+每次调试一个包；变量面板隐藏形如 `__gofa123` 的生成临时变量。未安装 Delve 时启动调试会报错。
 
 更多文档见 [文档中心](../../docs/README.md)、[根 README](../../README.md) 和 [架构说明](../../docs/Architecture.md)。

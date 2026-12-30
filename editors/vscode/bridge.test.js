@@ -11,7 +11,7 @@ const file = path.join(dir,'main.gofa');
 let text='fn main() {\nprintln(broken())\n}\n';
 fs.writeFileSync(file,text);
 const doc={languageId:'gofa',version:1,uri:{scheme:'file',toString:()=>pathToFileURL(file).href},getText:()=>text};
-const providers={};
+const providers={},commands={};
 let diagnostics,change,notify,open,close,disposed=false;
 fs.mkdirSync(path.join(dir,'lib'));
 fs.writeFileSync(path.join(dir,'go.work'),'go 1.23\nuse (\n .\n ./lib\n)\n');
@@ -28,7 +28,7 @@ async function until(predicate) {
 }
 const vscode={
     workspace:{
-        isTrusted:true,textDocuments:[doc],
+        getWorkspaceFolder:()=>({}),isTrusted:true,textDocuments:[doc],
         getConfiguration:()=>({get:()=>exe}),
         onDidChangeTextDocument:f=>{change=f},
         onDidOpenTextDocument(f){open=f},onDidSaveTextDocument(){},onDidCloseTextDocument(f){close=f},
@@ -47,6 +47,11 @@ const vscode={
             return (_,p)=>{providers[key]=p};
         }
     }),
+    CodeLens:class{constructor(range,command){this.range=range;this.command=command}},
+    commands:{registerCommand(name,fn){commands[name]=fn}},
+    ProcessExecution:class{constructor(exe,args,options){Object.assign(this,{exe,args,options})}},
+    Task:class{constructor(def,scope,name,source,execution){this.execution=execution}},
+    tasks:{executeTask:task=>task.execution},
     Uri:{parse:u=>u},WorkspaceEdit:class {
         changes=[];
         replace(uri,range,text){this.changes.push({uri,range,text})}
@@ -57,7 +62,7 @@ const vscode={
     CodeAction:class{constructor(title,kind){this.title=title;this.kind=kind}},CodeActionKind:{QuickFix:1},
     DebugAdapterExecutable:class{constructor(command,args){this.command=command;this.args=args}},
     debug:{
-        configProvider:null,factory:null,
+        configProvider:null,factory:null,startDebugging:(folder,config)=>config,
         registerDebugConfigurationProvider(type,provider){assert.equal(type,'gofa');this.configProvider=provider;return{dispose(){}}},
         registerDebugAdapterDescriptorFactory(type,factory){assert.equal(type,'gofa');this.factory=factory;return{dispose(){}}}
     }
@@ -80,6 +85,24 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     vscode.window.activeTextEditor=previousEditor;
     const adapter=vscode.debug.factory.createDebugAdapterDescriptor();
     assert.equal(adapter.command,exe); assert.equal(adapter.args.length,1); assert.equal(adapter.args[0],'dap');
+    const lenses=await providers.registerCodeLensProvider.provideCodeLenses(doc);
+    assert.equal(lenses.map(l=>l.command.title).join(','),'Run,Debug');
+    const mainURI={scheme:'file',fsPath:file,toString:()=>pathToFileURL(file).href};
+    const task=await commands['gofa.run'](mainURI);
+    assert.equal(task.args.join(' '),'run .');
+    assert.equal(task.options.cwd,dir);
+    if (process.platform==='darwin') assert.ok(task.options.env.PATH.split(':').includes('/opt/homebrew/bin'));
+    const sibling=path.join(dir,'hello.gofa');
+    fs.writeFileSync(sibling,'fn main() {}');
+    assert.equal((await commands['gofa.run'](mainURI)).args[1],file);
+    assert.equal((await commands['gofa.debug'](mainURI)).program,file);
+    fs.unlinkSync(sibling);
+    const pattern='^A/B 中文$';
+    const selected=await commands['gofa.run']({scheme:'file',fsPath:testFile},pattern);
+    assert.equal(selected.args.join('|'),'test|--no-cache|-run|'+pattern+'|.');
+    const debug=await commands['gofa.debug']({scheme:'file',fsPath:testFile},pattern);
+    assert.equal(debug.testRun,pattern);
+    assert.equal(debug.mode,'test');
     const complete=()=>providers.registerCompletionItemProvider.provideCompletionItems(doc,{line:1,character:0});
     await complete();
     assert.match(diagnostics[0].message,/broken/);

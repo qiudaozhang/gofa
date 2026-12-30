@@ -51,7 +51,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | `cmd/gofa/cache.go` | `build`/`run` 二进制与 `test` 成功结果缓存：缓存目录、键计算、本地 `replace`/工作区模块/vendor 树及源码树哈希、原子存取 |
 | `cmd/gofa/coverage.go` | `test -cover` 源码级覆盖率：解析 Go coverprofile、按生成 Go 的 `//line` 映射回 Gofa 文件/行、排除测试与无映射辅助函数并输出汇总 |
 | `cmd/gofa/project.go` | `init` 脚手架、`version` 输出、`tidy`/`vendor` 的 `.gofa` 导入投影、临时 Go 包、统一差异输出、清单/vendor 快照回滚与 dry-run、Gofa 源模块 vendoring |
-| `internal/version/version.go` | 编译器、内嵌标准库、LSP、VS Code 扩展版本及 Go 版本基线的唯一来源（当前统一 `0.0.12-beta`，Beta 预览期采用 `0.0.x-beta`） |
+| `internal/version/version.go` | 编译器、内嵌标准库、LSP、VS Code 扩展版本及 Go 版本基线的唯一来源（当前统一 `0.0.13-beta`，Beta 预览期采用 `0.0.x-beta`） |
 | `scripts/local_toolchain.py` | 本地可校验安装包构建与安装/升级/回退/卸载，验证逐文件 SHA256SUMS 与侧车校验 |
 
 ### 源模型与解析
@@ -213,7 +213,7 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 - **编辑器 Go 导航**：Go 成员补全/悬停使用导出信息，尚未建立完整 Go 源码索引；
 - **回调适配**：单方法 Go 接口由函数/Lambda 适配；多方法接口依赖显式结构体方法实现，并在 Gofa 类型检查阶段核对参数、结果和 `throws` 错误尾项；可变参数接口方法和 Lambda `throws` 尚未支持；Go 函数值变量/结构体函数字段可直接调用；
 - **泛型约束**：Go 接口约束的类型集（联合/交叉、`~` 近似项）由 `go/types` 满足性校验，并映射到出错的实参/显式类型实参位置；Gofa 泛型参数可根据 Go 约束的类型集推导可比较、有序和数值运算能力，诊断附所需类型集；
-- **调试**：`gofa dap` 通过 Delve 后端提供断点、单步、调用栈与变量查看，`//line` 映射到 `.gofa`；可调试生产入口包及测试包，依赖本机 `dlv`（`GOFA_DLV`/`--dlv` 可覆盖），生成临时变量隐藏待后续完善；
+- **调试**：`gofa dap` 通过 Delve 后端提供断点、单步、调用栈与变量查看，`//line` 映射到 `.gofa`；可调试生产入口包及测试包，依赖本机 `dlv`（`GOFA_DLV`/`--dlv` 可覆盖），变量列表过滤数字编号的编译器临时变量；
 - **模块环境**：支持当前模块所属活动 `go.work`、工作区 `replace`、模块/工作区 `vendor`、本地 `replace` 与跨模块 Gofa 源码导入；`gofa vendor` 当前只生成独立模块 vendor（工作区继续使用 `go.work` 或 `go work vendor`）；workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 路径仍受 Go vendor 一致性规则限制；未全面覆盖任意 CGO 交叉编译环境；
 - **单文件边界**：`CompileStandalone` 只预处理标准库导入，含本地/跨模块 `import gofa` 的项目需通过目录/包命令编译；
 - **后续扩展建议**：

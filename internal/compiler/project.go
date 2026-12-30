@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,6 +93,8 @@ func (p *Project) addStdlibFiles() {
 }
 
 type Project struct {
+	// TestFilter selects original test labels before Go normalizes subtest names. Set before Load.
+	TestFilter           *regexp.Regexp
 	Overlay              map[string][]byte
 	Root, Module, Target string
 	Files                map[string][]byte
@@ -226,6 +229,9 @@ func (p *Project) Load(rel string) error {
 	h := sha256.New()
 	fmt.Fprintf(h, "gofa-package-cache-v2\x00%s\x00%s\x00", p.cacheSeed, p.Module)
 	fmt.Fprintf(h, "%s\x00", rel)
+	if p.TestFilter != nil {
+		fmt.Fprintf(h, "filter\x00%q\x00", p.TestFilter.String())
+	}
 	all := program{interfaces: map[string][]*function{}, interfacePos: map[string]scanner.Position{}, publicInterfaces: map[string]bool{}}
 	files := 0
 	var deps []string
@@ -390,6 +396,15 @@ func (p *Project) Load(rel string) error {
 	for _, f := range all.funcs {
 		if f.test == "" {
 			continue
+		}
+		if p.TestFilter != nil {
+			label, err := strconv.Unquote(f.test)
+			if err != nil {
+				return err
+			}
+			if !p.TestFilter.MatchString(label) {
+				continue
+			}
 		}
 		if f.pos.Filename != "" && f.pos.Line > 0 {
 			fmt.Fprintf(&tests, "//line %s:%d:1\n", f.pos.Filename, f.pos.Line)

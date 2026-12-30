@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -64,6 +65,7 @@ type server struct {
 	checker  compiler.Checker
 	shutdown bool
 	// Incremental lexical index: unchanged files reuse their scan result.
+	external   map[string]bool
 	indexCache map[string]indexedSource
 	indexScans int
 	fixes      map[string]map[diagnosticInfo]compiler.ErrorFixes
@@ -287,6 +289,7 @@ func (s *server) diagnose() {
 		overlay[file] = []byte(d.Text)
 	}
 	reports := map[string][]object{}
+	external := map[string]string{}
 	s.fixes = make(map[string]map[diagnosticInfo]compiler.ErrorFixes)
 	seen := map[string]bool{}
 	for file := range s.docs {
@@ -301,6 +304,18 @@ func (s *server) diagnose() {
 			target := file
 			if _, ok := s.docs[p.File]; ok {
 				target = p.File
+			} else if filepath.IsAbs(p.File) && strings.HasSuffix(p.File, ".gofa") {
+				if _, ok := external[p.File]; !ok {
+					if data, readErr := os.ReadFile(p.File); readErr == nil {
+						external[p.File] = string(data)
+					}
+				}
+				if _, ok := external[p.File]; ok {
+					target = p.File
+				} else {
+					p.Message = err.Error()
+					p.Line, p.Column = 1, 1
+				}
 			} else if p.File != "" && p.File != file {
 				p.Message = err.Error()
 				p.Line = 1
@@ -311,7 +326,11 @@ func (s *server) diagnose() {
 				continue
 			}
 			seen[key] = true
-			lines := strings.Split(s.docs[target].Text, "\n")
+			text := s.docs[target].Text
+			if src, ok := external[target]; ok {
+				text = src
+			}
+			lines := strings.Split(text, "\n")
 			l := min(len(lines)-1, max(0, p.Line-1))
 			chars := []rune(lines[l])
 			lineText := ""
@@ -341,6 +360,18 @@ func (s *server) diagnose() {
 			reports[target] = append(reports[target], diagnostic)
 		}
 	}
+	// Disk diagnostics have no editor version. Clear old reports even when
+	// the last importing document closes.
+	for file := range s.external {
+		if _, open := s.docs[file]; !open && reports[file] == nil {
+			s.send(object{"method": "textDocument/publishDiagnostics", "params": object{"uri": uriOf(file), "diagnostics": []object{}}})
+		}
+	}
+	s.external = map[string]bool{}
+	for file := range external {
+		s.external[file] = true
+		s.send(object{"method": "textDocument/publishDiagnostics", "params": object{"uri": uriOf(file), "diagnostics": reports[file]}})
+	}
 	for file, d := range s.docs {
 		// Drop results computed for a document that changed while checking.
 		if current, ok := s.docs[file]; !ok || current.Version != d.Version {
@@ -363,7 +394,7 @@ func (s *server) handle(method string, p params) (any, error) {
 			"textDocumentSync": object{"openClose": true, "change": 1, "save": true},
 			"positionEncoding": "utf-16", "documentFormattingProvider": true,
 			"completionProvider": object{"triggerCharacters": []string{"."}},
-			"codeActionProvider": true,
+			"codeActionProvider": true, "codeLensProvider": object{"resolveProvider": false},
 			"definitionProvider": true, "hoverProvider": true, "referencesProvider": true,
 			"renameProvider": object{"prepareProvider": true}, "documentSymbolProvider": true, "workspaceSymbolProvider": true,
 		}}, nil
@@ -426,6 +457,33 @@ func (s *server) handle(method string, p params) (any, error) {
 			return nil, err
 		}
 		return []object{{"range": span{position{}, at(doc.Text, len(doc.Text))}, "newText": string(b)}}, nil
+	case "gofa/isStandalone":
+		files, err := compiler.IndependentCommands(filepath.Dir(file))
+		if err != nil {
+			return false, nil
+		}
+		for _, script := range files {
+			if script == file {
+				return true, nil
+			}
+		}
+		return false, nil
+	case "textDocument/codeLens":
+		items := []object{}
+		for _, entry := range compiler.EntryPoints(file, doc.Text) {
+			pos := at(doc.Text, entry.Offset)
+			for _, action := range []string{"run", "debug"} {
+				title := "Run"
+				if action == "debug" {
+					title = "Debug"
+				}
+				if entry.TestPattern != "" {
+					title += " Test"
+				}
+				items = append(items, object{"range": span{pos, pos}, "command": object{"title": title, "command": "gofa." + action, "arguments": []any{doc.URI, entry.TestPattern}}})
+			}
+		}
+		return items, nil
 	case "textDocument/codeAction":
 		return s.codeActions(file, p), nil
 	}

@@ -4,7 +4,7 @@
   "publisher": "gofa-local",
   "license": "MIT",
   "description": "Gofa language server, navigation, diagnostics, debugging, syntax and snippets.",
-  "version": "0.0.12-beta",
+  "version": "0.0.13-beta",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -35,7 +35,11 @@
         "extensions": [
           ".gofa"
         ],
-        "configuration": "./language.json"
+        "configuration": "./language.json",
+        "icon": {
+          "dark": "./gofa.svg",
+          "light": "./gofa.svg"
+        }
       }
     ],
     "grammars": [
@@ -82,7 +86,11 @@
             "properties": {
               "mode": {
                 "type": "string",
-                "enum": ["auto", "debug", "test"],
+                "enum": [
+                  "auto",
+                  "debug",
+                  "test"
+                ],
                 "default": "auto",
                 "description": "Use test to debug the package tests. A _test.gofa file selects tests automatically."
               },
@@ -111,6 +119,10 @@
               "env": {
                 "type": "object",
                 "description": "Environment variables for the debugged program"
+              },
+              "testRun": {
+                "type": "string",
+                "description": "Match original Gofa test labels with a regular expression in test mode."
               }
             }
           }
@@ -144,6 +156,42 @@
           }
         ]
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "gofa.run",
+        "title": "Gofa: Run Package or Tests",
+        "icon": "$(play)"
+      },
+      {
+        "command": "gofa.debug",
+        "title": "Gofa: Debug Package or Tests",
+        "icon": "$(debug-alt)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "gofa.run",
+          "when": "resourceLangId == gofa && resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gofa.debug",
+          "when": "resourceLangId == gofa && resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "gofa.run",
+          "when": "resourceLangId == gofa && resourceScheme == file && isWorkspaceTrusted"
+        },
+        {
+          "command": "gofa.debug",
+          "when": "resourceLangId == gofa && resourceScheme == file && isWorkspaceTrusted"
+        }
+      ]
+    }
   }
 }

@@ -177,7 +177,7 @@ fn main() {
 | `gofa fmt [--check] <路径>` | 格式化或只检查差异 |
 | `gofa emit [--lines] <路径>` | 输出目标包生成 Go；`--lines` 附带 `//line` 源映射；多包项目对每个子包目录/文件分别执行 |
 | `gofa run <路径> [-- 参数...]` / `gofa build [--replace] [-o out] <路径>` | 路径后的 `--` 分隔程序参数。构建默认拒绝覆盖，`--replace` 需显式指定 `-o`，只替换已有 Go 二进制 |
-| `gofa test [-race] [-cover] [--no-cache] <路径...>` | 编译运行 `_test.gofa`。直接比较失败显示两侧值。覆盖率按生成的 Go 包统计语句。默认缓存成功结果，`--no-cache` 绕过测试结果缓存；`-cover` 额外输出按 Gofa 源码行汇总的覆盖率，排除测试文件与无源码映射的生成辅助代码 |
+| `gofa test [-run 正则] [-failfast] [-race] [-cover] [--no-cache] <路径...>` | 编译运行 `_test.gofa`。`-run` 匹配原始用例名，`-failfast` 在包内失败后停止启动新用例，两者都绕过结果缓存。直接比较失败显示两侧值。覆盖率按生成的 Go 包统计语句。默认缓存成功结果，`--no-cache` 绕过测试结果缓存；`-cover` 额外输出按 Gofa 源码行汇总的覆盖率，排除测试文件与无源码映射的生成辅助代码 |
 | `gofa tidy [--dry-run]` / `gofa vendor [--dry-run]` | 维护 Go 依赖与 vendor（含 Gofa 源码模块） |
 | `gofa version [--json]` / `gofa cache clean` | 组件版本与缓存管理 |
 | `gofa lsp` | 标准输入输出语言服务器 |

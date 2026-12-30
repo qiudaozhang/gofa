@@ -63,6 +63,16 @@ fn main() {
 	}
 }
 
+func TestRejectTestRunOutsideTestMode(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "main.gofa"), "fn main() {}")
+	for _, args := range []string{`{"program":"main.gofa","testRun":"example"}`, `{"mode":"test","testRun":"["}`, `{"mode":"test","testRun":1}`} {
+		if _, _, err := prepareLaunch(json.RawMessage(args), root); err == nil || !strings.Contains(err.Error(), "testRun") {
+			t.Fatalf("%s: %v", args, err)
+		}
+	}
+}
+
 func TestPrepareLaunchRejectsInvalidProgram(t *testing.T) {
 	if _, _, err := prepareLaunch(json.RawMessage(`{"program":"/does/not/exist.gofa"}`), t.TempDir()); err == nil {
 		t.Fatal("expected error for missing program")
@@ -189,7 +199,7 @@ fn main() {
 }
 `)
 		launchArgs["mode"] = "test"
-		launchArgs["args"] = []string{"-test.run=^TestGofa$/^addition$"}
+		launchArgs["testRun"] = "^addition$"
 	}
 	c := newTestClient(t, Options{Dlv: dlv})
 	resp := c.waitResponse(c.request("initialize", map[string]any{
@@ -340,5 +350,13 @@ test "other" { assert false }
 	cmd.Dir = launch.Cwd
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "TestGofa/selected") {
 		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestHideTemporaries(t *testing.T) {
+	msg := map[string]json.RawMessage{"body": json.RawMessage(`{"variables":[{"name":"__gofa15"},{"name":"__gofa15x","variablesReference":42},{"name":"sum"}],"extra":true}`)}
+	hideTemporaries(msg)
+	if got := string(msg["body"]); strings.Contains(got, `"__gofa15"`) || !strings.Contains(got, `"variablesReference":42`) || !strings.Contains(got, `"sum"`) || !strings.Contains(got, `"extra":true`) {
+		t.Fatal(got)
 	}
 }

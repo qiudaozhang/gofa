@@ -128,11 +128,17 @@ fn main() {
 `gofa dap` 从标准输入输出提供 Debug Adapter Protocol，并通过 Delve（`dlv`，或 `GOFA_DLV`/`--dlv` 指定）驱动调试：
 
 1. 适配器为 `.gofa` 文件或包目录生成带 `//line` 的映射 Go 模块，并用 `go build -gcflags=all=-N -l` 构建调试二进制（临时目录在会话结束时清理）。
-2. 适配器把 `launch` 请求改写为 Delve 的 `exec` 调试；Delve 消费 `//line` 调试信息，因此断点、单步、调用栈与源码显示指向 `.gofa` 文件和行号，局部变量保持 Gofa 名称（编译器临时变量 `__gofaN` 可能可见）。
+2. 适配器把 `launch` 请求改写为 Delve 的 `exec` 调试；Delve 消费 `//line` 调试信息，因此断点、单步、调用栈与源码显示指向 `.gofa` 文件和行号，局部变量保持 Gofa 名称（默认隐藏 `__gofa` 后接数字的临时变量）。
 3. VS Code 扩展贡献 `gofa` 调试类型；打开 Gofa 项目后创建 `type: "gofa"` 的启动配置，`program` 为 `.gofa` 文件或包目录，可选 `args`、`cwd`、`stopOnEntry`、`env`。
 4. 依赖：需要在本机安装 Delve（`dlv`）并确保可执行文件能被 `gofa dap` 找到。构建失败会直接作为 `launch` 错误返回，并在调试控制台显示编译诊断。
 
+### 首行 import 标红
+
+先在“问题”面板查看完整诊断。依赖文件中的错误会直接标在对应文件上，即使未打开它。若提示找不到 `go`，检查 VS Code 启动环境。macOS 扩展会在原路径后附加 Homebrew、官方 Go 安装目录和 `~/go/bin`。工具装在其他位置时，可从能执行 `go version` 的终端启动 VS Code。
+
 ### 调试测试用例
+
+点击测试声明上方的 **Debug Test** 可直接筛选用例。手动配置可用 `"testRun": "^费用 / A[+]B$"` 匹配原始用例名，包括空格和斜线。下例展示兼容的 Go 测试参数写法。
 
 在 `_test.gofa` 的可执行语句上设置断点。没有启动配置时，打开该文件按 F5 即可调试所在包。已有配置时，选择 `Debug Gofa Tests`，或将下面的配置加入 `.vscode/launch.json` 的 `configurations` 数组。
 

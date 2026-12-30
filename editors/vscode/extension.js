@@ -2,9 +2,21 @@ const vscode = require('vscode');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
+// GUI launches on macOS may omit the Go and Delve directories from PATH.
+// Preserve explicitly configured tools and leave the extension host untouched.
+function toolEnvironment() {
+    const env = {...process.env};
+    if (process.platform === 'darwin') {
+        const dirs = [env.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/local/go/bin'];
+        if (env.HOME) dirs.push(path.join(env.HOME,'go','bin'));
+        env.PATH = dirs.filter(Boolean).join(path.delimiter);
+    }
+    return env;
+}
+
 // Small stdio client. The Go server is also usable by other LSP clients.
 function connect(exe, publish, output) {
-    const child = spawn(exe, ['lsp'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(exe, ['lsp'], { env:toolEnvironment(), stdio: ['pipe', 'pipe', 'pipe'] });
     const pending = new Map();
     let buffer = Buffer.alloc(0), next = 0, closed = false;
     const close = error => {
@@ -92,7 +104,7 @@ async function start(context) {
             }),
             vscode.debug.registerDebugAdapterDescriptorFactory('gofa', {
                 createDebugAdapterDescriptor() {
-                    return new vscode.DebugAdapterExecutable(exe, ['dap']);
+                    return new vscode.DebugAdapterExecutable(exe, ['dap'], {env:toolEnvironment()});
                 },
                 dispose() {}
             })
@@ -100,8 +112,9 @@ async function start(context) {
     }
     const client = connect(exe, ({uri,version,diagnostics:items}) => {
         const doc = vscode.workspace.textDocuments.find(d => d.uri.toString() === uri);
-        if (!doc || doc.version !== version) return;
-        diagnostics.set(doc.uri,items.map(item => {
+        if (version !== undefined && (!doc || doc.version !== version)) return;
+        if (version === undefined && doc) return;
+        diagnostics.set(doc?.uri || vscode.Uri.parse(uri),items.map(item => {
             const d = new vscode.Diagnostic(range(item.range),item.message,vscode.DiagnosticSeverity.Error);
             d.source = 'gofa'; d.code = item.code;
             return d;
@@ -157,6 +170,30 @@ async function start(context) {
         return client.request('textDocument/'+method,{textDocument:document(d),position,...extra},token);
     }
     const w = vscode.workspace, l = vscode.languages;
+    async function launch(debug, resource, pattern) {
+        const uri = typeof resource === 'string' ? vscode.Uri.parse(resource) : resource || vscode.window.activeTextEditor?.document.uri;
+        if (!uri || uri.scheme !== 'file' || !uri.fsPath.endsWith('.gofa') || !w.isTrusted) return;
+        const doc = w.textDocuments.find(d=>d.uri.toString()===uri.toString());
+        if (doc?.isDirty && !await doc.save()) return;
+        const dir = path.dirname(uri.fsPath);
+        const tests = uri.fsPath.endsWith('_test.gofa');
+        const name = tests ? 'Gofa Tests' : 'Gofa';
+        // Match the compiler's treatment of directories containing independent scripts.
+        const standalone = !tests && await client.request('gofa/isStandalone',{textDocument:{uri:uri.toString()}});
+        if (typeof pattern !== 'string') pattern = undefined;
+        const folder = w.getWorkspaceFolder(uri);
+        if (debug) {
+            const config = {name,type:'gofa',request:'launch',program:standalone ? uri.fsPath : dir,cwd:dir,mode:tests?'test':'debug'};
+            if (tests && pattern) config.testRun=pattern;
+            return vscode.debug.startDebugging(folder,config);
+        }
+        const args = tests ? ['test','--no-cache'] : ['run'];
+        if (tests && pattern) args.push('-run',pattern);
+        args.push(standalone ? uri.fsPath : '.');
+        const execution = new vscode.ProcessExecution(exe,args,{cwd:dir,env:toolEnvironment()});
+        const task = new vscode.Task({type:'gofa',file:uri.fsPath,pattern},folder || vscode.TaskScope.Workspace,name,'Gofa',execution);
+        return vscode.tasks.executeTask(task);
+    }
     w.textDocuments.forEach(open);
     await refreshRoots();
     context.subscriptions.push(
@@ -185,6 +222,13 @@ async function start(context) {
             client.send('textDocument/didClose',{textDocument:document(d)});
             refreshRoots();
         }),
+        vscode.commands.registerCommand('gofa.run',(uri,pattern)=>launch(false,uri,pattern)),
+        vscode.commands.registerCommand('gofa.debug',(uri,pattern)=>launch(true,uri,pattern)),
+        l.registerCodeLensProvider(selector,{async provideCodeLenses(d,token){
+            const version=d.version;
+            const items=await call('codeLens',d,undefined,{},token);
+            return version===d.version ? items.map(i=>new vscode.CodeLens(range(i.range),i.command)) : [];
+        }}),
         l.registerCompletionItemProvider(selector,{async provideCompletionItems(d,p,token){
             return (await call('completion',d,p,{},token)).map(i=>{
                 const entry = new vscode.CompletionItem(i.label,({3:1,6:5,14:13})[i.kind]);

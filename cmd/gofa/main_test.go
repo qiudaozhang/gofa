@@ -496,3 +496,56 @@ func TestCacheTracksTestOnlyReplacement(t *testing.T) {
 		t.Fatal("stale cache after test-only dependency changed")
 	}
 }
+
+func TestRunFilterAndFailfast(t *testing.T) {
+	bin, root := buildCLI(t), t.TempDir()
+	mustWrite(t, filepath.Join(root, "go.mod"), "module example.org/filters\n\ngo 1.23\n")
+	mustWrite(t, filepath.Join(root, "suite_test.gofa"), `package suite
+test "first" { assert false }
+test "充值 / A+B" { println("selected-marker") }
+test "last" { println("last-marker") }
+`)
+	run := func(args ...string) (string, error) {
+		return runCLI(t, bin, root, []string{"GOFA_CACHE_DIR=" + filepath.Join(root, "cache")}, append([]string{"test"}, args...)...)
+	}
+	if out, err := run("-run", `^充值 / A\+B$`, "-cover", "./..."); err != nil || !strings.Contains(out, "selected-marker") || strings.Contains(out, "last-marker") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if out, err := run("-run", "["); err == nil || !strings.Contains(out, "invalid -run") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if out, err := run("-failfast"); err == nil || strings.Contains(out, "selected-marker") || !strings.Contains(out, "TestGofa/first") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if out, err := run(); err == nil || !strings.Contains(out, "last-marker") {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestCouponValidationStopsSideEffects(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "go.mod"), "module example.org/coupon\n\ngo 1.23\n")
+	mustWrite(t, filepath.Join(root, "coupon.gofa"), `package coupon
+fn validate(remaining: int) -> int throws {
+    if remaining <= 0 { throw error("claim limit") }
+    return remaining
+}
+fn claim(remaining: int) -> int throws {
+    discard validate(remaining)
+    println("issued")
+    return remaining - 1
+}
+`)
+	mustWrite(t, filepath.Join(root, "coupon_test.gofa"), `package coupon
+test "超限禁止发券" {
+    expectThrow claim(0) catch err { println(err) }
+}
+test "正常发券" {
+    assert claim(1) == 0
+}
+`)
+	out, err := runCLI(t, buildCLI(t), root, nil, "test", "--no-cache", ".")
+	if err != nil || strings.Count(out, "issued") != 1 || !strings.Contains(out, "claim limit") {
+		t.Fatalf("%v: %s", err, out)
+	}
+}

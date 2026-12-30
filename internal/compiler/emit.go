@@ -29,19 +29,21 @@ type signature struct {
 	throws bool
 }
 type compiler struct {
-	syms      *packageSymbols
-	local     map[string]bool
-	foreign   map[string]types.Type
-	aliases   map[string]string
-	helpers   map[string]bool
-	packages  map[string]*types.Package
-	generated map[string]string
-	wrap      bool
-	active    map[string]bool
-	imports   map[string]string
-	imp       types.Importer
-	probe     *probeState
-	pathName  string
+	syms           *packageSymbols
+	local          map[string]bool
+	foreign        map[string]types.Type
+	aliases        map[string]string
+	helpers        map[string]bool
+	packageHelpers map[string]bool
+	packageWrap    bool
+	packages       map[string]*types.Package
+	generated      map[string]string
+	wrap           bool
+	active         map[string]bool
+	imports        map[string]string
+	imp            types.Importer
+	probe          *probeState
+	pathName       string
 	// Synthetic go/types view of declarations in the package being compiled.
 	// It is used only while type checking generic Go interoperability; the
 	// authoritative definitions are the generated Go source checked afterwards.
@@ -427,9 +429,11 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	c.declareConstants(&declarations, prog)
 	c.declareEnums(&declarations, prog)
 	c.declareInterfaces(&declarations, prog)
+	c.packageHelpers, c.packageWrap = c.helpers, c.wrap
 	for _, f := range prog.funcs {
 		c.generate(f)
 	}
+	c.helpers, c.wrap = c.packageHelpers, c.packageWrap
 	var body strings.Builder
 	body.WriteString(declarations.String())
 	c.emitData(&body, prog)
@@ -726,6 +730,21 @@ func (c *compiler) generate(f *function) {
 	}
 	if c.active[f.key()] {
 		fail(f.pos, "recursive inference requires an explicit return type for %s", f.name)
+	}
+	// A snapshot owns only this function's requirements. Inferred callees
+	// may generate recursively and must contribute directly to the package.
+	if c.packageHelpers != nil {
+		outer, wrap := c.helpers, c.wrap
+		c.helpers, c.wrap = map[string]bool{}, false
+		defer func() {
+			for name, active := range c.helpers {
+				if active {
+					c.packageHelpers[name] = true
+				}
+			}
+			c.packageWrap = c.packageWrap || c.wrap
+			c.helpers, c.wrap = outer, wrap
+		}()
 	}
 	cacheKey := c.functionCacheKey(f)
 	if len(c.autoImports) > 0 {
