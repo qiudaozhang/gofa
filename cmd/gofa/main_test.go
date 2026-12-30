@@ -396,6 +396,60 @@ func TestSummaryExample(t *testing.T) {
 	}
 }
 
+func TestSourceLevelCoverage(t *testing.T) {
+	root := t.TempDir()
+	bin := buildCLI(t)
+	cache := filepath.Join(root, "cache")
+	writeTestFile(t, filepath.Join(root, "go.mod"), "module example.org/sourcecov\n\ngo 1.23\n")
+	writeTestFile(t, filepath.Join(root, "main.gofa"), "fn main() {}\n")
+	writeTestFile(t, filepath.Join(root, "lib", "lib.gofa"), `package lib
+pub fn classify(n: int) -> string {
+    if n < 0 {
+        return "neg"
+    }
+    if n == 0 {
+        return "zero"
+    }
+    return "pos"
+}
+pub fn doubled(xs: List<int>) -> int {
+    return xs.map(x => x * 2).sum()
+}
+`)
+	writeTestFile(t, filepath.Join(root, "lib", "lib_test.gofa"), `package lib
+test "positive" {
+    assert classify(1) == "pos"
+    assert doubled([1, 2]) == 6
+}
+`)
+	env := []string{"GOFA_CACHE_DIR=" + cache}
+	first, err := runCLI(t, bin, root, env, "test", "-cover", "./...")
+	if err != nil {
+		t.Fatalf("%v: %s", err, first)
+	}
+	for _, want := range []string{
+		"coverage:",
+		"Gofa source coverage:",
+		"lib/lib.gofa: 66.7% (4/6 lines)",
+		"main.gofa: 0.0% (0/1 lines)",
+		"total: 57.1% (4/7 lines)",
+	} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("coverage output missing %q:\n%s", want, first)
+		}
+	}
+	for _, unwanted := range []string{"lib_test.gofa:", "gofa.go:", "__gofa_std"} {
+		if strings.Contains(first, unwanted) {
+			t.Fatalf("coverage output included %q:\n%s", unwanted, first)
+		}
+	}
+	// Cached coverage replay must keep the Gofa source report.
+	second, err := runCLI(t, bin, root, env, "test", "-cover", "./...")
+	if err != nil || second != first {
+		t.Fatalf("cached coverage run: %v: %q want %q", err, second, first)
+	}
+}
+
 func TestBeta7CoverageAndAssertionDetails(t *testing.T) {
 	root := t.TempDir()
 	bin := buildCLI(t)

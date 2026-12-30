@@ -42,7 +42,7 @@
 
 ## 3. CLI 与生成 Go 边界
 
-- **命令**：`check [--tests]`、`fmt [--check]`、`emit [--lines]`、`run`、`build [-o out] [-no-cache]`、`test [-race] [-cover] [-no-cache]`、`lsp`、`cache clean`、`init [--module path]`、`tidy [--dry-run]`、`vendor [--dry-run]`、`version [--json]`；`./...` 递归用于 `check`/`fmt`/`test`。错误统一写标准错误并以非零退出；`run`/`test` 透传被运行程序的失败退出码。诊断 CLI 格式为 `文件:行:列: error: 信息`（不显示数字编号）；LSP 诊断附带符号 `code`（如 `gofa.unhandled-error`）。
+- **命令**：`check [--tests]`、`fmt [--check]`、`emit [--lines]`、`run`、`build [-o out] [-no-cache]`、`test [-race] [-cover] [-no-cache]`、`lsp`、`cache clean`、`init [--module path]`、`tidy [--dry-run]`、`vendor [--dry-run]`、`version [--json]`；`./...` 递归用于 `check`/`fmt`/`test`；`test -cover` 在 Go 语句覆盖率之外输出 Gofa 源码行覆盖率，过滤测试文件与编译器生成的辅助函数。错误统一写标准错误并以非零退出；`run`/`test` 透传被运行程序的失败退出码。诊断 CLI 格式为 `文件:行:列: error: 信息`（不显示数字编号）；LSP 诊断附带符号 `code`（如 `gofa.unhandled-error`）。
 - **模块布局**：`go.mod` 最低 `go 1.23`；SQLite Issueboard 示例要求 Go 1.26+；内嵌标准库生成到 `__gofa_std/<name>`，跨模块 Gofa 源码生成到 `__gofa_deps/<导入路径>`，vendor 源码清单为 `vendor/gofa-modules.json`，用户不得直接导入保留目录。
 - **生成 Go**：干净输出不包含本地路径与 `//line`；`emit --lines`/运行时映射使用 `.gofa` 源码位置。公开 Gofa 函数/结构体/枚举/方法生成可调用的 Go 导出 API；可选值跨 Gofa 包边界使用 `GofaUnwrap`/`GofaMakeOption`/`__gofaOption[T]`。内部 IR、临时变量名、生成文件具体排版与私有辅助函数不作为稳定契约，允许在 Beta 修复中调整。
 - **工具链事实来源**：当前统一 Beta 预览版本 `0.0.9-beta`（`0.0.x-beta` 版本线），组件版本来自 `internal/version`；不承诺按包标准库版本或独立升级。
@@ -50,7 +50,7 @@
 ## 4. 已知限制
 
 - 调试采用 M20 方案 A：无 DAP、断点、单步或变量查看；用运行时堆栈与 `gofa emit --lines`/生成 Go 调试。
-- 增量分析为包粒度，无函数级增量；`gofa test` 只缓存成功结果，`--no-cache` 可绕过，外部环境变量、网络、时间或随机输入不纳入缓存键。固定项目实测见 [M21 工程记录](Engineering-M21.md) 21.2 与后续生成优化：单文件改动约 188ms，运行时分配为 `81,432 ns/op / 141,328 B/op / 2,304 allocs/op`（等价手写 Go 为 `176,227 ns/op / 100,600 B/op / 2,305 allocs/op`；关键路径以 `gofa emit` 与基准为准）。
+- 增量分析为包粒度，无函数级增量；`gofa test` 只缓存成功结果，`--no-cache` 可绕过，外部环境变量、网络、时间或随机输入不纳入缓存键；源码覆盖率按生成代码的 `//line` 映射到 Gofa 行，同一行包含多个表达式时按行合并，不提供分支级覆盖。固定项目实测见 [M21 工程记录](Engineering-M21.md) 21.2 与后续生成优化：单文件改动约 188ms，运行时分配为 `81,432 ns/op / 141,328 B/op / 2,304 allocs/op`（等价手写 Go 为 `176,227 ns/op / 100,600 B/op / 2,305 allocs/op`；关键路径以 `gofa emit` 与基准为准）。
 - 不支持带块 Lambda、泛型函数/方法默认参数、泛型结构体运算符重载、`&&`/`||`/`??`/赋值/下标重载、`any` 到具体类型的动态转换。
 - `std/json` 为递归 `Value` 树，无结构体反射/标签与流式增量编码；`std/time` 无时区数据库/本地化格式；`std/context` 不暴露 `Value` 或自定义 Deadline 构造，阻塞系统调用只能协作式取消。
 - `std/io`/`std/fs` 的单文件覆盖写不是原子替换；`examples/inventory` 等需要原子替换的调用方自行使用同目录临时文件 + 重命名。批量工具不依赖结构体 JSON 反射。

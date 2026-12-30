@@ -220,7 +220,7 @@ go build -o bin/gofa ./cmd/gofa
 | `gofa emit [--lines] <路径>` | 输出单个包的格式化 Go 源码；`--lines` 附带 `//line` 源映射用于运行时排查 |
 | `gofa build [--no-cache] [--replace] [-o 输出] <路径>` | 默认拒绝覆盖已有输出。显式指定 `--replace -o 路径` 时，构建成功后替换已有 Go 二进制 |
 | `gofa run [--no-cache] <路径> [-- 程序参数...]` | 构建并运行，保留调用者工作目录。路径后用 `--` 分隔程序参数 |
-| `gofa test [--race] [--cover] [--no-cache] <路径...>` | 编译并运行 `_test.gofa` 中的 `test`/`assert`，在原始源码目录执行；默认复用内容未变的成功结果 |
+| `gofa test [--race] [--cover] [--no-cache] <路径...>` | 编译并运行 `_test.gofa` 中的 `test`/`assert`，在原始源码目录执行；默认复用内容未变的成功结果；`--cover` 追加按 Gofa 源码行汇总的覆盖率（排除测试文件与编译器生成的辅助函数） |
 | `gofa init [--module 路径] [目录]` | 在空目录创建 `go.mod`、格式化 `main.gofa` 与 `main_test.gofa`，拒绝覆盖非空目录 |
 | `gofa version [--json]` | 输出编译器/标准库/LSP/VS Code 版本及最低 Go 版本要求 |
 | `gofa tidy [--dry-run] [目录]` | 让 Go 依赖整理看见 `.gofa` 导入与 Gofa 源码模块；展示清单差异，dry-run 不改盘，失败回滚 |
@@ -332,7 +332,7 @@ cd examples/issueboard
 
 ## 实现状态与当前边界
 
-已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、按文件增量符号索引、失败诊断缓存、构建二进制缓存、测试结果缓存、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展与快速修复、诊断范围/取消恢复、运行时堆栈 Gofa 源定位与 `emit --lines`、可运行文档示例、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`、`std/money`、`std/decimal`）。
+已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、按文件增量符号索引、失败诊断缓存、构建二进制缓存、测试结果缓存、Gofa 源码级覆盖率、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展与快速修复、诊断范围/取消恢复、运行时堆栈 Gofa 源定位与 `emit --lines`、可运行文档示例、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`、`std/money`、`std/decimal`）。
 
 仍未完成或需要谨慎使用：
 

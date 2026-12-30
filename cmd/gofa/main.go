@@ -65,7 +65,7 @@ func execute(args []string) error {
 		flags.BoolVar(&replace, "replace", false, "replace an existing Go binary at -o after a successful build")
 		flags.StringVar(&output, "o", "", "output path")
 	case "test":
-		flags.BoolVar(&cover, "cover", false, "report Go statement coverage for generated packages")
+		flags.BoolVar(&cover, "cover", false, "report Gofa source line coverage (and Go statement coverage)")
 		flags.BoolVar(&race, "race", false, "detect data races")
 	case "fmt":
 		flags.BoolVar(&check, "check", false, "report formatting differences")
@@ -253,6 +253,11 @@ func execute(args []string) error {
 			if recursive {
 				target += "/..."
 			}
+			profilePath := ""
+			if cover {
+				profilePath = filepath.Join(tmp, "gofa-cover.out")
+				a = append(a, "-coverprofile="+profilePath)
+			}
 			cachePath := ""
 			if !noCache {
 				if key, keyErr := testResultCacheKey(tmp, target, filepath.Join(p.Root, p.Target), cover, race); keyErr == nil {
@@ -267,11 +272,21 @@ func execute(args []string) error {
 					testCacheMisses.Add(1)
 				}
 			}
-			output, err := runGoCaptured(tmp, append(a, target)...)
-			if err == nil && cachePath != "" {
+			output, runErr := runGoCaptured(tmp, append(a, target)...)
+			if cover {
+				files, covErr := gofaSourceCoverage(profilePath, p.Root, p.Module, p.Files, p.MappedFiles)
+				if covErr == nil {
+					report := []byte(formatSourceCoverage(files))
+					output = append(output, report...)
+					_, _ = os.Stdout.Write(report)
+				} else if runErr == nil {
+					return covErr
+				}
+			}
+			if runErr == nil && cachePath != "" {
 				_ = storeTestCache(cachePath, output)
 			}
-			return err
+			return runErr
 		}
 		if (action == "run" || action == "build") && !p.Executable() {
 			return errors.New("expected executable package with fn main()")

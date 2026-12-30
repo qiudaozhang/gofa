@@ -17,7 +17,7 @@ import (
 
 const (
 	buildCacheVersion = "gofa-build-cache-v2"
-	testCacheVersion  = "gofa-test-cache-v1"
+	testCacheVersion  = "gofa-test-cache-v2"
 	maxTestCacheBytes = 16 << 20
 )
 

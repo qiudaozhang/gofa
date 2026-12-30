@@ -49,6 +49,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 |---|---|
 | `cmd/gofa/main.go` | 命令入口、参数解析、单文件/项目编译、临时 Go 模块构建、`check`/`fmt`/`emit`/`build`/`run`/`test`/`lsp`/`init`/`version`/`tidy`/`vendor` 调度 |
 | `cmd/gofa/cache.go` | `build`/`run` 二进制与 `test` 成功结果缓存：缓存目录、键计算、本地 `replace`/工作区模块/vendor 树及源码树哈希、原子存取 |
+| `cmd/gofa/coverage.go` | `test -cover` 源码级覆盖率：解析 Go coverprofile、按生成 Go 的 `//line` 映射回 Gofa 文件/行、排除测试与无映射辅助函数并输出汇总 |
 | `cmd/gofa/project.go` | `init` 脚手架、`version` 输出、`tidy`/`vendor` 的 `.gofa` 导入投影、临时 Go 包、统一差异输出、清单/vendor 快照回滚与 dry-run、Gofa 源模块 vendoring |
 | `internal/version/version.go` | 编译器、内嵌标准库、LSP、VS Code 扩展版本及 Go 版本基线的唯一来源（当前统一 `0.0.9-beta`，Beta 预览期采用 `0.0.x-beta`） |
 | `scripts/local_toolchain.py` | 本地可校验安装包构建与安装/升级/回退/卸载，验证逐文件 SHA256SUMS 与侧车校验 |
@@ -203,7 +204,7 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 2. 每个包独立执行语义检查、lowering、Go 渲染和最终校验；导入符号绑定会按导入方别名重定位外部公开类型限定符；
 3. `Project.Write` 生成临时 Go 模块，保留 `go.mod`/`go.sum` 并改写相对 `replace` 为原根绝对路径；工作区项目生成对应 `go.work`，vendor 项目链接/复制原始 vendor 并保持 go.mod 与 `modules.txt` 的路径拼写一致；生成文件路径统一用斜杠校验，兼容 Windows 路径；
 4. `gofa test` 生成 `gofa_test.go` 调用 `_test.gofa` 中的 `test`/`assert`，在源码目录执行，使相对文件访问符合开发预期；
-5. `gofa build`/`run` 在构建前后计算/命中二进制缓存；`gofa test` 计算/命中成功结果缓存，未命中时仍由 Go 自身构建/测试缓存加速。
+5. `gofa build`/`run` 在构建前后计算/命中二进制缓存；`gofa test` 计算/命中成功结果缓存，未命中时仍由 Go 自身构建/测试缓存加速。测试带 `-cover` 时额外输出 Go coverprofile 到临时目录，按生成文件的 `//line` 指令还原生成的 Gofa 行列；无源码映射的编译器辅助函数、标准库虚拟文件和 `_test.gofa` 不计入，按文件汇总可执行 Gofa 行覆盖并随输出一起缓存。
 
 ## 6. 当前架构边界与扩展点
 
