@@ -4,7 +4,7 @@ func ScanInto[T any](rows *dbsql.Rows, target *[]T) (err error) {
 	defer rows.Close()
 	typ := reflect.TypeOf((*T)(nil)).Elem()
 	if typ.Kind() != reflect.Struct {
-		return fmt.Errorf("SQL scan requires a struct, got %s", typ)
+		return __gofaFmt.Errorf("SQL scan requires a struct, got %s", typ)
 	}
 	columns, err := rows.Columns()
 	if err != nil {
@@ -22,7 +22,7 @@ func ScanInto[T any](rows *dbsql.Rows, target *[]T) (err error) {
 		}
 		name = strings.ToLower(name)
 		if _, exists := fields[name]; exists {
-			return fmt.Errorf("duplicate SQL field %q", name)
+			return __gofaFmt.Errorf("duplicate SQL field %q", name)
 		}
 		fields[name] = i
 	}
@@ -31,7 +31,7 @@ func ScanInto[T any](rows *dbsql.Rows, target *[]T) (err error) {
 		key := strings.ToLower(col)
 		field, ok := fields[key]
 		if !ok {
-			return fmt.Errorf("unknown or duplicate SQL column %q", col)
+			return __gofaFmt.Errorf("unknown or duplicate SQL column %q", col)
 		}
 		index[i] = field
 		delete(fields, key)
@@ -44,7 +44,7 @@ func ScanInto[T any](rows *dbsql.Rows, target *[]T) (err error) {
 				name = f.Name
 			}
 			if j, ok := fields[strings.ToLower(name)]; ok && j == i {
-				return fmt.Errorf("missing SQL column %q", name)
+				return __gofaFmt.Errorf("missing SQL column %q", name)
 			}
 		}
 	}
@@ -75,7 +75,7 @@ func ScanInto[T any](rows *dbsql.Rows, target *[]T) (err error) {
 				if nullable[i] {
 					continue
 				}
-				return fmt.Errorf("SQL column %q is NULL", columns[i])
+				return __gofaFmt.Errorf("SQL column %q is NULL", columns[i])
 			}
 			dest := row.Field(j)
 			if nullable[i] {

@@ -2,7 +2,7 @@
 func UnmarshalStrict[T any](text string, target *T) error {
 	raw := codec.RawMessage(text)
 	if !codec.Valid(raw) {
-		return fmt.Errorf("$: invalid JSON")
+		return __gofaFmt.Errorf("$: invalid JSON")
 	}
 	var next T
 	if err := strictValue(raw, reflect.ValueOf(&next).Elem(), "$"); err != nil {
@@ -18,7 +18,7 @@ type optionalTarget interface{ GofaOptionalTarget() any }
 func strictObject(raw codec.RawMessage, path string, visit func(string, codec.RawMessage) error) error {
 	dec := codec.NewDecoder(strings.NewReader(string(raw)))
 	if tok, err := dec.Token(); err != nil || tok != codec.Delim('{') {
-		return fmt.Errorf("%s: expected object", path)
+		return __gofaFmt.Errorf("%s: expected object", path)
 	}
 	seen := make(map[string]bool)
 	for dec.More() {
@@ -28,7 +28,7 @@ func strictObject(raw codec.RawMessage, path string, visit func(string, codec.Ra
 		}
 		key := tok.(string)
 		if seen[key] {
-			return fmt.Errorf("%s.%s: duplicate field", path, key)
+			return __gofaFmt.Errorf("%s.%s: duplicate field", path, key)
 		}
 		seen[key] = true
 		var member codec.RawMessage
@@ -51,7 +51,7 @@ func strictValue(raw codec.RawMessage, dst reflect.Value, path string) error {
 		return strictValue(raw, reflect.ValueOf(opt.GofaOptionalTarget()).Elem(), path)
 	}
 	if null {
-		return fmt.Errorf("%s: unexpected null", path)
+		return __gofaFmt.Errorf("%s: unexpected null", path)
 	}
 	switch dst.Kind() {
 	case reflect.Struct:
@@ -75,7 +75,7 @@ func strictValue(raw codec.RawMessage, dst reflect.Value, path string) error {
 		err := strictObject(raw, path, func(key string, member codec.RawMessage) error {
 			i, ok := fields[key]
 			if !ok {
-				return fmt.Errorf("%s.%s: unknown field", path, key)
+				return __gofaFmt.Errorf("%s.%s: unknown field", path, key)
 			}
 			delete(fields, key)
 			return strictValue(member, dst.Field(i), path+"."+key)
@@ -85,7 +85,7 @@ func strictValue(raw codec.RawMessage, dst reflect.Value, path string) error {
 		}
 		for _, key := range required {
 			if _, missing := fields[key]; missing {
-				return fmt.Errorf("%s.%s: missing required field", path, key)
+				return __gofaFmt.Errorf("%s.%s: missing required field", path, key)
 			}
 		}
 		return nil
@@ -95,18 +95,18 @@ func strictValue(raw codec.RawMessage, dst reflect.Value, path string) error {
 		}
 		var list []codec.RawMessage
 		if err := codec.Unmarshal(raw, &list); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+			return __gofaFmt.Errorf("%s: %w", path, err)
 		}
 		dst.Set(reflect.MakeSlice(dst.Type(), len(list), len(list)))
 		for i, item := range list {
-			if err := strictValue(item, dst.Index(i), fmt.Sprintf("%s[%d]", path, i)); err != nil {
+			if err := strictValue(item, dst.Index(i), __gofaFmt.Sprintf("%s[%d]", path, i)); err != nil {
 				return err
 			}
 		}
 		return nil
 	case reflect.Map:
 		if dst.Type().Key().Kind() != reflect.String {
-			return fmt.Errorf("%s: expected string map keys", path)
+			return __gofaFmt.Errorf("%s: expected string map keys", path)
 		}
 		dst.Set(reflect.MakeMap(dst.Type()))
 		return strictObject(raw, path, func(key string, item codec.RawMessage) error {
@@ -119,7 +119,7 @@ func strictValue(raw codec.RawMessage, dst reflect.Value, path string) error {
 		})
 	}
 	if err := codec.Unmarshal(raw, dst.Addr().Interface()); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return __gofaFmt.Errorf("%s: %w", path, err)
 	}
 	return nil
 }

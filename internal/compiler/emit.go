@@ -401,6 +401,14 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	if c.helpers["jsonOption"] {
 		c.imports["encoding/json"] = "__gofaJSON"
 	}
+	// Embedded Go helpers must not depend on transitive exports, which
+	// vary between Go toolchains.
+	switch prog.embeddedStdlib {
+	case "sql":
+		c.imports["strings"], c.imports["fmt"] = "strings", "__gofaFmt"
+	case "json":
+		c.imports["reflect"], c.imports["fmt"] = "reflect", "__gofaFmt"
+	}
 	var missing []string
 	for name := range c.imports {
 		if imp.exports[name] == "" {
@@ -414,7 +422,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	} else if err := imp.loadExports(missing); err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"fmt", "os", "errors", "sort", "cmp", "maps", "slices", "strconv", "encoding/json"} {
+	for _, name := range []string{"fmt", "os", "errors", "sort", "cmp", "maps", "slices", "strconv", "encoding/json", "strings", "reflect"} {
 		if alias := c.imports[name]; alias != "" {
 			addImport(fmt.Sprintf("import %s %q\n", alias, name), scanner.Position{})
 		}
@@ -457,14 +465,10 @@ func (v *__gofaOption[T]) UnmarshalJSON(data []byte) error {
 	}
 	for _, f := range prog.funcs {
 		if prog.embeddedStdlib == "sql" && f.key() == "scanInto" {
-			addImport("import \"strings\"\n", scanner.Position{})
-			addImport("import \"fmt\"\n", scanner.Position{})
 			body.WriteString(scanSQLSource)
 			continue
 		}
 		if prog.embeddedStdlib == "json" && f.key() == "unmarshalStrict" {
-			addImport("import \"reflect\"\n", scanner.Position{})
-			addImport("import \"fmt\"\n", scanner.Position{})
 			body.WriteString(strictJSONSource)
 			continue
 		}
