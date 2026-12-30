@@ -80,8 +80,11 @@ async function start(context) {
             vscode.debug.registerDebugConfigurationProvider('gofa', {
                 resolveDebugConfiguration(folder, config) {
                     if (!config.type && !config.request && !config.name) {
-                        const program = folder?.uri?.fsPath || '${workspaceFolder}';
-                        config = {type:'gofa', request:'launch', name:'Debug Gofa', program};
+                        const file = vscode.window.activeTextEditor?.document?.uri?.fsPath;
+                        const test = file?.endsWith('_test.gofa');
+                        const program = test ? file : folder?.uri?.fsPath || '${workspaceFolder}';
+                        config = {type:'gofa', request:'launch', name:test ? 'Debug Gofa Tests' : 'Debug Gofa', program};
+                        if (test) config.mode = 'test';
                     }
                     if (!config.program) config.program = folder?.uri?.fsPath || '${workspaceFolder}';
                     return config;

@@ -156,6 +156,11 @@ func delveSupportsGoVersion(version string) bool {
 }
 
 func TestDAPServeWithDelveBreakpoint(t *testing.T) {
+	t.Run("program", func(t *testing.T) { checkBreakpoint(t, false) })
+	t.Run("test", func(t *testing.T) { checkBreakpoint(t, true) })
+}
+
+func checkBreakpoint(t *testing.T, tests bool) {
 	dlv, err := exec.LookPath("dlv")
 	if err != nil {
 		t.Skip("dlv is not installed")
@@ -175,6 +180,17 @@ fn main() {
     println("value", value)
 }
 `)
+	launchArgs := map[string]any{"program": root}
+	if tests {
+		source = filepath.Join(root, "main_test.gofa")
+		writeTestFile(t, source, `test "addition" {
+    let sum = add(2, 3)
+    assert sum == 5
+}
+`)
+		launchArgs["mode"] = "test"
+		launchArgs["args"] = []string{"-test.run=^TestGofa$/^addition$"}
+	}
 	c := newTestClient(t, Options{Dlv: dlv})
 	resp := c.waitResponse(c.request("initialize", map[string]any{
 		"adapterID": "gofa", "clientID": "gofa-test", "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path",
@@ -182,7 +198,7 @@ fn main() {
 	if resp["success"] != true {
 		t.Fatalf("initialize failed: %+v", resp)
 	}
-	launchSeq := c.request("launch", map[string]any{"program": root})
+	launchSeq := c.request("launch", launchArgs)
 	// Wait for launch and configuration sequence while ignoring output/initialized events.
 	launch := c.waitResponse(launchSeq, 30*time.Second)
 	if launch["success"] != true {
@@ -270,5 +286,59 @@ func TestDAPServeMissingDelve(t *testing.T) {
 	var out strings.Builder
 	if err := Serve(inR, &out, Options{Dlv: missing}); err == nil {
 		t.Fatal("expected missing delve error")
+	}
+}
+
+func TestFrameBoundaries(t *testing.T) {
+	for _, raw := range []string{"Content-Length: 2\r\n", "Content-Length: 2\r\n\r\n", "X: value\n"} {
+		if _, err := readFrame(bufio.NewReader(strings.NewReader(raw))); err != io.ErrUnexpectedEOF {
+			t.Fatalf("%q: %v", raw, err)
+		}
+	}
+	raw := "X: " + strings.Repeat("x", 16384) + "\nContent-Length: 0\n\n"
+	if _, err := readFrame(bufio.NewReader(strings.NewReader(raw))); err == nil {
+		t.Fatal("accepted oversized header")
+	}
+	done := make(chan struct{})
+	defer close(done)
+	frames := readFrames(strings.NewReader("Content-Length: 2\r\n\r\n{}"), done)
+	if f := <-frames; string(f.body) != "{}" || f.err != nil {
+		t.Fatalf("lost final frame: %+v", f)
+	}
+	if f := <-frames; f.err != io.EOF {
+		t.Fatalf("expected EOF: %+v", f)
+	}
+}
+
+func TestLaunchTestFile(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "go.mod"), "module example.org/debugtests\n\ngo 1.23\n")
+	writeTestFile(t, filepath.Join(root, "lib", "math.gofa"), "package math\nfn answer() -> int => 42\n")
+	if _, _, err := prepareLaunch(json.RawMessage(`{"program":"lib","mode":"test"}`), root); err == nil || !strings.Contains(err.Error(), "no Gofa tests") {
+		t.Fatalf("missing tests: %v", err)
+	}
+	writeTestFile(t, filepath.Join(root, "lib", "math_test.gofa"), `package math
+test "selected" { assert answer() == 42 }
+test "other" { assert false }
+`)
+	raw, tmp, err := prepareLaunch(json.RawMessage(`{"program":"lib/math_test.gofa","args":["-test.v","-test.run=^TestGofa$/^selected$"]}`), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmp)
+	var launch struct {
+		Program, Cwd, Mode string
+		Args               []string
+	}
+	if err := json.Unmarshal(raw, &launch); err != nil {
+		t.Fatal(err)
+	}
+	if launch.Mode != "exec" || launch.Cwd != filepath.Join(root, "lib") {
+		t.Fatal(string(raw))
+	}
+	cmd := exec.Command(launch.Program, launch.Args...)
+	cmd.Dir = launch.Cwd
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "TestGofa/selected") {
+		t.Fatalf("%v: %s", err, out)
 	}
 }

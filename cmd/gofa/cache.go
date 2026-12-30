@@ -60,7 +60,7 @@ func cachedTestPath(key string) string {
 // and target environment. The random temporary build directory is not part of
 // the key.
 func binaryCacheKey(tmp, target string) (string, error) {
-	return cacheKey(buildCacheVersion, tmp, target, "", nil)
+	return cacheKey(buildCacheVersion, tmp, target, "", false, false)
 }
 
 // testResultCacheKey also covers the source module tree so fixture and data
@@ -77,10 +77,10 @@ func testResultCacheKey(tmp, target, sourceRoot string, cover, race bool) (strin
 		return "", err
 	}
 	extra := fmt.Sprintf("target=%s\x00cover=%t\x00race=%t\x00source=%s\x00", target, cover, race, tree)
-	return cacheKey(testCacheVersion, tmp, target, extra, nil)
+	return cacheKey(testCacheVersion, tmp, target, extra, true, race)
 }
 
-func cacheKey(version, tmp, target, extra string, inputs func(io.Writer) error) (string, error) {
+func cacheKey(version, tmp, target, extra string, tests, race bool) (string, error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00", version)
 	if extra != "" {
@@ -127,13 +127,8 @@ func cacheKey(version, tmp, target, extra string, inputs func(io.Writer) error) 
 		h.Write(data)
 		h.Write([]byte{0})
 	}
-	if err := hashBuildInputs(h, tmp, target); err != nil {
+	if err := hashBuildInputs(h, tmp, target, tests, race); err != nil {
 		return "", err
-	}
-	if inputs != nil {
-		if err := inputs(h); err != nil {
-			return "", err
-		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -214,10 +209,17 @@ func withEnv(env []string, updates ...string) []string {
 // Let the Go tool resolve workspace modules, transitive local replacements,
 // build tags and vendor selection exactly as it will for the build. Hash the
 // selected files, including embeds, rather than walking unrelated directories.
-func hashBuildInputs(h io.Writer, tmp, target string) error {
+func hashBuildInputs(h io.Writer, tmp, target string, tests, race bool) error {
 	const fields = "Standard,ImportPath,Dir,Module,GoFiles,CgoFiles,CFiles,CXXFiles,MFiles," +
 		"HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles"
-	cmd := goCommand(tmp, "list", "-deps", "-json="+fields, target)
+	args := []string{"list", "-deps", "-json=" + fields}
+	if tests {
+		args = append(args, "-test")
+	}
+	if race {
+		args = append(args, "-race")
+	}
+	cmd := goCommand(tmp, append(args, target)...)
 	out, err := cmd.Output()
 	if err != nil {
 		return err
@@ -256,6 +258,10 @@ func hashBuildInputs(h io.Writer, tmp, target string) error {
 			pkg.FFiles, pkg.SFiles, pkg.SwigFiles, pkg.SwigCXXFiles, pkg.SysoFiles, pkg.EmbedFiles,
 		} {
 			for _, name := range group {
+				// go list -test includes an absolute cache path for the synthetic test main.
+				if tests && filepath.IsAbs(name) && strings.HasSuffix(pkg.ImportPath, ".test") {
+					continue
+				}
 				data, err := os.ReadFile(filepath.Join(pkg.Dir, name))
 				if err != nil {
 					return err

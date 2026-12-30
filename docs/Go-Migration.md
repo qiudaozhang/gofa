@@ -159,7 +159,7 @@ example.org 8080
 
 ## 常见差异与边界
 
-- `throws` 函数自动传播错误，忽略错误必须显式写 `discard`。
+- `throws` 函数自动传播错误，`discard` 仅忽略成功值。
 - 不支持带块 Lambda 及动态值的隐式类型转换；集合回调中的可失败 Lambda、嵌套模式、默认参数、命名实参、结构体通用运算符重载和 `std/decimal` 任意精度小数已支持。
 - 方法声明必须写在结构体或接口块内；转发、指针/值接收者等细节由编译器生成并交给 Go 校验。
 - 可通过 `gofa dap` 使用 Delve 后端调试 `.gofa`（断点、单步、调用栈、变量），运行时 panic 堆栈也会定位到 `.gofa` 源文件与行号；要求本机安装 `dlv`，见[诊断手册](Diagnostics.md#dap-调试)。
@@ -193,4 +193,6 @@ fn main() throws {
 
 ### 迁移旧版错误语法
 
-把 `try f()` 改为 `f()`，把 `try f() catch err { ... }` 改为 `f() catch err { ... }`。原来的 `discard try f()` 应改成直接调用 `f()`，这样仍会传播错误。保留 `discard f()` 会同时丢弃错误。
+把 `try f()` 改为 `f()`，把 `try f() catch err { ... }` 改为 `f() catch err { ... }`。原来的 `discard try f()` 应改成直接调用 `f()`，这样仍会传播错误。
+
+**从 0.0.11-beta 迁移**：逐处检查普通 `discard f()`。现在失败会提前退出 `throws` 函数，在非 `throws` 函数中会产生未处理错误诊断。需要继续执行时写 `f() catch err { println(err) }`，确认可以忽略错误时可显式写 `f() catch err {}`。延迟清理 `defer discard f()` 仍丢弃结果和错误。

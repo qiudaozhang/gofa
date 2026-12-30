@@ -98,13 +98,13 @@ func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 		t.Fatalf("action = %+v", first)
 	}
 	edit := first["edit"].(object)["changes"].(object)[uriOf(file)].([]object)[0]
-	if edit["newText"] != "discard " {
+	if edit["newText"] != " catch err { println(err) }" {
 		t.Fatalf("quick fix edit = %+v", edit)
 	}
 	rng := edit["range"].(span)
 	// Apply the client edit and verify the fixed document is accepted.
 	offset := offsetAt(code, rng.Start)
-	fixed := code[:offset] + "discard " + code[offset:]
+	fixed := code[:offset] + edit["newText"].(string) + code[offset:]
 	out.Reset()
 	doc.Text, doc.Version = fixed, 2
 	if _, err := s.handle("textDocument/didChange", params{
@@ -122,9 +122,9 @@ func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 	if got := s.codeActions(file, stale); len(got) != 0 {
 		t.Fatalf("offered obsolete fix: %v", got)
 	}
-	// Discard is offered as an alternative for a throwing call used as a
+	// Catch is offered as an alternative for a throwing call used as a
 	// statement, even when the enclosing function does not declare throws.
-	code2 := "fn risky() throws {}\nfn main() {\n    risky()\n}\n"
+	code2 := "fn risky() throws {}\nfn main() {\n    discard risky()\n}\n"
 	file2 := filepath.Join(root, "discard.gofa")
 	if err := os.WriteFile(file2, []byte(code2), 0600); err != nil {
 		t.Fatal(err)
@@ -140,18 +140,18 @@ func TestDiagnosticRangeAndCodeAction(t *testing.T) {
 		Context: struct {
 			IncludeDeclaration bool
 			Diagnostics        []diagnosticInfo
-		}{Diagnostics: []diagnosticInfo{{Code: "gofa.unhandled-error", Message: "unhandled error from risky; declare throws or use a catch block", Range: span{position{2, 4}, position{2, 9}}}}},
+		}{Diagnostics: []diagnosticInfo{{Code: "gofa.unhandled-error", Message: "unhandled error from risky; declare throws or use a catch block", Range: span{position{2, 12}, position{2, 17}}}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	actions = result.([]object)
 	if len(actions) != 1 {
-		t.Fatalf("non-throwing caller should only offer discard: %v", actions)
+		t.Fatalf("non-throwing caller should offer catch: %v", actions)
 	}
 	second := actions[0]["edit"].(object)["changes"].(object)[uriOf(file2)].([]object)[0]
-	if second["newText"] != "discard " {
-		t.Fatalf("discard fix = %+v", second)
+	if second["newText"] != " catch err { println(err) }" || second["range"] != (span{position{2, 19}, position{2, 19}}) {
+		t.Fatalf("catch fix = %+v", second)
 	}
 }
 

@@ -41,7 +41,12 @@ type lockedBuffer struct {
 func (l *lockedBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.b.Write(p)
+	// Keep draining Delve after collecting enough startup diagnostics.
+	const limit = 64 << 10
+	if remaining := limit - l.b.Len(); remaining > 0 {
+		l.b.Write(p[:min(len(p), remaining)])
+	}
+	return len(p), nil
 }
 
 func (l *lockedBuffer) String() string {
@@ -52,17 +57,29 @@ func (l *lockedBuffer) String() string {
 
 func readFrame(r *bufio.Reader) ([]byte, error) {
 	size := -1
+	const maxHeaderSize = 16 << 10
+	used := 0
 	for {
-		line, err := r.ReadString('\n')
-		if err != nil {
-			if err == io.EOF && line == "" && size < 0 {
-				return nil, io.EOF
+		var header strings.Builder
+		for {
+			part, err := r.ReadSlice('\n')
+			used += len(part)
+			if used > maxHeaderSize {
+				return nil, errors.New("DAP headers too large")
 			}
-			if err == io.EOF && line != "" {
+			header.Write(part)
+			if err == bufio.ErrBufferFull {
+				continue
+			}
+			if err == io.EOF && used > 0 {
 				return nil, io.ErrUnexpectedEOF
 			}
-			return nil, err
+			if err != nil {
+				return nil, err
+			}
+			break
 		}
+		line := header.String()
 		line = strings.TrimSpace(line)
 		if line == "" {
 			break
@@ -87,6 +104,9 @@ func readFrame(r *bufio.Reader) ([]byte, error) {
 	}
 	body := make([]byte, size)
 	if _, err := io.ReadFull(r, body); err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, err
 	}
 	return body, nil
@@ -121,7 +141,7 @@ func (b *backend) close() {
 		}
 		if b.cmd != nil && b.cmd.Process != nil {
 			_ = b.cmd.Process.Kill()
-			_, _ = b.cmd.Process.Wait()
+			_ = b.cmd.Wait()
 		}
 	})
 }
@@ -159,17 +179,17 @@ func startBackend(dlvPath string, log io.Writer) (*backend, error) {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, prefix) {
 			_ = cmd.Process.Kill()
-			_, _ = cmd.Process.Wait()
+			_ = cmd.Wait()
 			return nil, fmt.Errorf("unexpected dlv dap output %q: %s", line, strings.TrimSpace(stderr.String()))
 		}
 		addr = strings.TrimSpace(strings.TrimPrefix(line, prefix))
 	case err := <-errCh:
 		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+		_ = cmd.Wait()
 		return nil, fmt.Errorf("dlv dap failed to start: %v: %s", err, strings.TrimSpace(stderr.String()))
 	case <-time.After(15 * time.Second):
 		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+		_ = cmd.Wait()
 		return nil, fmt.Errorf("timed out waiting for dlv dap to listen: %s", strings.TrimSpace(stderr.String()))
 	}
 	go func() { _, _ = io.Copy(io.Discard, reader) }()
@@ -184,7 +204,7 @@ func startBackend(dlvPath string, log io.Writer) (*backend, error) {
 	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	if err != nil {
 		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+		_ = cmd.Wait()
 		return nil, fmt.Errorf("connect to dlv dap at %s: %w", addr, err)
 	}
 	return &backend{cmd: cmd, conn: conn}, nil
@@ -201,6 +221,7 @@ func prepareLaunch(rawArgs json.RawMessage, baseCwd string) (json.RawMessage, st
 	args := map[string]any{}
 	if len(rawArgs) > 0 && string(rawArgs) != "null" {
 		decoder := json.NewDecoder(bytes.NewReader(rawArgs))
+		decoder.UseNumber()
 		if err := decoder.Decode(&args); err != nil {
 			return nil, "", fmt.Errorf("invalid launch arguments: %w", err)
 		}
@@ -229,6 +250,17 @@ func prepareLaunch(rawArgs json.RawMessage, baseCwd string) (json.RawMessage, st
 	if err != nil {
 		return nil, "", fmt.Errorf("debug program %s: %w", programPath, err)
 	}
+	mode := args["mode"]
+	if mode != nil && mode != "debug" && mode != "test" && mode != "auto" {
+		return nil, "", fmt.Errorf("unsupported Gofa debug mode %v", mode)
+	}
+	tests := mode == "test" || (!info.IsDir() && strings.HasSuffix(programPath, "_test.gofa"))
+	if tests && !info.IsDir() {
+		if !strings.HasSuffix(programPath, ".gofa") {
+			return nil, "", errors.New("test program must be a .gofa file or package directory")
+		}
+		programPath = filepath.Dir(programPath)
+	}
 	tmpRoot, err := os.MkdirTemp("", "gofa-dap-")
 	if err != nil {
 		return nil, "", err
@@ -244,15 +276,17 @@ func prepareLaunch(rawArgs json.RawMessage, baseCwd string) (json.RawMessage, st
 	var p *compiler.Project
 	debugCwd := programPath
 	pkgArg := "."
-	if info.IsDir() {
-		p, err = compiler.NewProject(programPath, false)
+	if info.IsDir() || tests {
+		p, err = compiler.NewProject(programPath, tests)
 		if err != nil {
 			return cleanup(err)
 		}
 		if err = p.Load(p.Target); err != nil {
 			return cleanup(err)
 		}
-		debugCwd = programPath
+		if tests && len(p.Files[filepath.ToSlash(filepath.Join(p.Target, "gofa_test.go"))]) == 0 {
+			return cleanup(fmt.Errorf("no Gofa tests in %s", programPath))
+		}
 		if p.Target != "" && p.Target != "." {
 			pkgArg = "./" + filepath.ToSlash(p.Target)
 		}
@@ -286,7 +320,11 @@ func prepareLaunch(rawArgs json.RawMessage, baseCwd string) (json.RawMessage, st
 		binName += ".exe"
 	}
 	binPath := filepath.Join(binDir, binName)
-	build := exec.Command("go", "build", "-gcflags=all=-N -l", "-o", binPath, pkgArg)
+	buildArgs := []string{"build"}
+	if tests {
+		buildArgs = []string{"test", "-c"}
+	}
+	build := exec.Command("go", append(buildArgs, "-gcflags=all=-N -l", "-o", binPath, pkgArg)...)
 	build.Dir = genDir
 	if out, err := build.CombinedOutput(); err != nil {
 		text := strings.TrimSpace(string(out))
@@ -315,6 +353,31 @@ type dapMessage struct {
 	Arguments  json.RawMessage `json:"arguments,omitempty"`
 }
 
+type frameResult struct {
+	body []byte
+	err  error
+}
+
+// Keep EOF behind all preceding messages from the same stream.
+func readFrames(in io.Reader, done <-chan struct{}) <-chan frameResult {
+	ch := make(chan frameResult)
+	go func() {
+		reader := bufio.NewReader(in)
+		for {
+			body, err := readFrame(reader)
+			select {
+			case ch <- frameResult{body, err}:
+			case <-done:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return ch
+}
+
 // Serve runs a DAP adapter over in/out, proxying to a Delve backend.
 func Serve(in io.Reader, out io.Writer, opts Options) error {
 	dlvPath := opts.Dlv
@@ -330,32 +393,10 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 	}
 	defer backend.close()
 
-	frontCh := make(chan []byte, 8)
-	frontErr := make(chan error, 1)
-	go func() {
-		reader := bufio.NewReader(in)
-		for {
-			body, err := readFrame(reader)
-			if err != nil {
-				frontErr <- err
-				return
-			}
-			frontCh <- body
-		}
-	}()
-	backCh := make(chan []byte, 32)
-	backErr := make(chan error, 1)
-	go func() {
-		reader := bufio.NewReader(backend.conn)
-		for {
-			body, err := readFrame(reader)
-			if err != nil {
-				backErr <- err
-				return
-			}
-			backCh <- body
-		}
-	}()
+	done := make(chan struct{})
+	defer close(done)
+	frontCh := readFrames(in, done)
+	backCh := readFrames(backend.conn, done)
 
 	baseCwd, _ := os.Getwd()
 	tmpDir := ""
@@ -368,12 +409,15 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 	defer cleanup()
 	outSeq := 0
 	sendOut := func(body []byte) error {
-		var msg map[string]any
+		var msg map[string]json.RawMessage
 		if err := json.Unmarshal(body, &msg); err != nil {
-			return writeFrame(out, body)
+			return fmt.Errorf("invalid DAP response: %w", err)
 		}
 		outSeq++
-		msg["seq"] = outSeq
+		if msg == nil {
+			return errors.New("null DAP response")
+		}
+		msg["seq"] = json.RawMessage(strconv.Itoa(outSeq))
 		updated, err := json.Marshal(msg)
 		if err != nil {
 			updated = body
@@ -392,12 +436,25 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 	disconnectSeq := 0
 	for {
 		select {
-		case body := <-frontCh:
+		case frame := <-frontCh:
+			if frame.err == io.EOF {
+				return nil
+			}
+			if frame.err != nil {
+				return frame.err
+			}
+			body := frame.body
 			var msg dapMessage
 			if err := json.Unmarshal(body, &msg); err != nil {
 				return fmt.Errorf("invalid DAP request: %w", err)
 			}
 			if msg.Type == "request" && msg.Command == "launch" {
+				if tmpDir != "" {
+					if err := sendError(msg.Seq, msg.Command, "debug session already launched"); err != nil {
+						return err
+					}
+					continue
+				}
 				rewritten, dir, err := prepareLaunch(msg.Arguments, baseCwd)
 				if err != nil {
 					if err := sendError(msg.Seq, msg.Command, err.Error()); err != nil {
@@ -406,7 +463,7 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 					continue
 				}
 				tmpDir = dir
-				var req map[string]any
+				var req map[string]json.RawMessage
 				if err := json.Unmarshal(body, &req); err != nil {
 					return err
 				}
@@ -426,7 +483,14 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 			if err := backend.write(body); err != nil {
 				return err
 			}
-		case body := <-backCh:
+		case frame := <-backCh:
+			if frame.err == io.EOF {
+				return nil
+			}
+			if frame.err != nil {
+				return frame.err
+			}
+			body := frame.body
 			var msg dapMessage
 			_ = json.Unmarshal(body, &msg)
 			if err := sendOut(body); err != nil {
@@ -435,13 +499,6 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 			if msg.Type == "response" && disconnectSeq != 0 && msg.RequestSeq == disconnectSeq {
 				return nil
 			}
-		case err := <-frontErr:
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
-		case <-backErr:
-			return nil
 		}
 	}
 }

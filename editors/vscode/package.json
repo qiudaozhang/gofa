@@ -4,7 +4,7 @@
   "publisher": "gofa-local",
   "license": "MIT",
   "description": "Gofa language server, navigation, diagnostics, debugging, syntax and snippets.",
-  "version": "0.0.11-beta",
+  "version": "0.0.12-beta",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -80,6 +80,12 @@
               "program"
             ],
             "properties": {
+              "mode": {
+                "type": "string",
+                "enum": ["auto", "debug", "test"],
+                "default": "auto",
+                "description": "Use test to debug the package tests. A _test.gofa file selects tests automatically."
+              },
               "program": {
                 "type": "string",
                 "description": "Gofa file or package directory to debug",
@@ -115,6 +121,13 @@
             "request": "launch",
             "name": "Debug Gofa",
             "program": "${workspaceFolder}"
+          },
+          {
+            "type": "gofa",
+            "request": "launch",
+            "name": "Debug Gofa Tests",
+            "mode": "test",
+            "program": "${fileDirname}"
           }
         ],
         "configurationSnippets": [

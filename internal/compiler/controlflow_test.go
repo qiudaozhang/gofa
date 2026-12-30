@@ -350,7 +350,7 @@ fn pick(m: Mode) -> string {
 fn main() throws {
     println(fallback(true), fallback(false), propagate(true))
     propagate(false) catch err { println(err) 0 }
-    discard risky(false)
+    discard risky(false) catch err {}
     println(count(4), pick(Mode.A(3)), pick(Mode.B))
     var items = [1]
     for x in items { println(x) }

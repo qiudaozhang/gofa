@@ -24,7 +24,7 @@ main.gofa:12:13: error: unhandled error from load; declare throws or use a catch
 | `gofa.unknown-name` | 未知名称/导入/变体 | 检查拼写、导入别名、作用域；`unknown value`、`unknown variant` |
 | `gofa.semantic-error` | 类型不匹配、控制流或调用规则错误 | `cannot use string as int`、`missing return`、`unreachable statement`、`throw requires throws`、非穷尽以外的规则 |
 | `gofa.duplicate-declaration` | 重复声明 | 同名函数/类型/字段/参数 |
-| `gofa.unhandled-error` | 调用 `throws` 函数但未处理错误 | 使用 `catch`、`discard`（或修正签名） |
+| `gofa.unhandled-error` | 调用 `throws` 函数但未处理错误 | 使用 `catch` 或声明 `throws` |
 | `gofa.import-unresolved` | 模块、Go 工作区/vendor/外部导入无法解析 | 检查 `go.mod`/`go.work`/`replace`/vendor，运行 `gofa tidy`/`gofa vendor` |
 | `gofa.non-exhaustive-match` | `match` 未穷尽 | 补上缺失枚举变体/枚举模式，或显式 `_` |
 
@@ -44,7 +44,7 @@ fn main() {
 
 - 当前函数允许失败时，在签名末尾声明 `throws`，直接调用 `risky()`。
 - 当前函数不允许失败时使用 `risky() catch err { ... }` 就地恢复。
-- 确实需要忽略时写 `discard risky()`，或使用快速修复「使用 discard 显式忽略结果与错误」。
+- 可使用快速修复「添加 catch 并打印错误」，再按业务需求编辑处理逻辑。`discard risky()` 仍会检查错误。
 
 ### 无法解析导入/模块（`gofa.import-unresolved`）
 
@@ -77,7 +77,7 @@ fn name(color: Color) -> string => match color {
 ## 编辑器诊断与快速修复
 
 - LSP `textDocument/publishDiagnostics` 携带文档 `version`；客户端忽略版本不匹配的过期结果。诊断范围覆盖完整 token（UTF-16），而不是单个字符。
-- `textDocument/codeAction` 为 `gofa.unhandled-error` 提供 `quickfix`：在语句位置插入 `discard `。快速修复只返回当前诊断可安全推导的文本编辑；无法确认的修复不会猜测性返回。
+- `textDocument/codeAction` 为 `gofa.unhandled-error` 提供 `quickfix`：在调用语句末尾插入 ` catch err { println(err) }`。快速修复只返回当前诊断可安全推导的文本编辑；无法确认的修复不会猜测性返回。
 - VS Code 扩展已注册快速修复与诊断版本校验；桥接测试覆盖编辑后诊断清除与快速修复应用。
 - 工作区文件变化通过 `workspace/didChangeWatchedFiles` 刷新检查并清空索引缓存；词法符号索引按文件内容缓存，只重新扫描修改过的文档或磁盘文件。
 
@@ -130,7 +130,26 @@ fn main() {
 1. 适配器为 `.gofa` 文件或包目录生成带 `//line` 的映射 Go 模块，并用 `go build -gcflags=all=-N -l` 构建调试二进制（临时目录在会话结束时清理）。
 2. 适配器把 `launch` 请求改写为 Delve 的 `exec` 调试；Delve 消费 `//line` 调试信息，因此断点、单步、调用栈与源码显示指向 `.gofa` 文件和行号，局部变量保持 Gofa 名称（编译器临时变量 `__gofaN` 可能可见）。
 3. VS Code 扩展贡献 `gofa` 调试类型；打开 Gofa 项目后创建 `type: "gofa"` 的启动配置，`program` 为 `.gofa` 文件或包目录，可选 `args`、`cwd`、`stopOnEntry`、`env`。
-4. 依赖：需要在本机安装 Delve（`dlv`）并确保可执行文件能被 `gofa dap` 找到；当前调试生产 `main` 包，不调试 `_test.gofa` 测试进程。构建失败会直接作为 `launch` 错误返回，并在调试控制台显示编译诊断。
+4. 依赖：需要在本机安装 Delve（`dlv`）并确保可执行文件能被 `gofa dap` 找到。构建失败会直接作为 `launch` 错误返回，并在调试控制台显示编译诊断。
+
+### 调试测试用例
+
+在 `_test.gofa` 的可执行语句上设置断点。没有启动配置时，打开该文件按 F5 即可调试所在包。已有配置时，选择 `Debug Gofa Tests`，或将下面的配置加入 `.vscode/launch.json` 的 `configurations` 数组。
+
+```json
+{
+  "name": "Debug Gofa Tests",
+  "type": "gofa",
+  "request": "launch",
+  "mode": "test",
+  "program": "${fileDirname}",
+  "args": ["-test.run=^TestGofa$/^addition$"]
+}
+```
+
+示例只运行 `test "addition"`。删除 `args` 可运行整个包。筛选使用 Go 子测试正则，名称中的空格要写成下划线。指定 `_test.gofa` 文件也会加载整个包，包括同包的其他测试文件。每次启动都会实际执行选中的测试，连接外部服务的用例应使用测试环境。
+
+测试模式使用 `go test -c -gcflags=all="-N -l"` 构建带源码映射的测试二进制，再交给 Delve 启动。无需 `main` 函数。测试运行器会切换到源包目录；包内没有 Gofa 用例时启动失败。
 
 ## 数据安全与失败恢复
 

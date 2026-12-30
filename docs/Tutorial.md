@@ -331,7 +331,7 @@ other
 
 - `let x = call()`：失败时沿当前 `throws` 函数向上传播，成功拿到结果。
 - `call() catch err { ... }`：就地处理错误；`catch` 分支要给出与成功结果兼容的值，或者在里面 `return`/`throw`。
-- `discard call()`：明确丢弃结果与错误，适合确认不关心的操作。
+- `discard call()`：忽略成功值，仍然传播错误。例如 `discard validateCoupon(id)` 失败时会退出当前 `throws` 函数，后面的发券逻辑不会执行。
 - `call()`：丢弃结果但保留错误传播（当前函数需要 `throws` 或就地捕获）。
 - `throw error("消息")`：主动返回错误；`throw wrap(err, "上下文")` 保留底层错误链。
 
@@ -628,7 +628,7 @@ fn main() {
 | 修改函数参数 | `fn f(mut x: int)`，调用 `f(mut a)` | 忘了在调用点写 `mut` |
 | 函数返回 | `fn f() -> int`，返回值写 `return 1` 或 `=> 1` | 公开函数省略返回类型 |
 | 可能失败 | `fn f() -> T throws`，调用 `let x = f()` | 未声明 `throws` 且未处理错误 |
-| 忽略结果 | `discard f()`；想传播错误写 `f()` | 用 `_ = f()` |
+| 忽略结果 | `discard f()` 或 `f()`，两者都检查错误 | 用 `_ = f()` |
 | 条件 | `if x > 0 { ... }` | 给条件加括号 `if (x > 0)` |
 | 多分支条件 | 有值/语句级 `if` 均可写 `else if` | — |
 | 循环 | `for x in xs { ... }`、`for i in 0..<3 { ... }`、`for cond { ... }`、`loop { ... }`；各类循环都支持 `break`/`continue` | — |

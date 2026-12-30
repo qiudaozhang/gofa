@@ -436,14 +436,17 @@ func (s *server) handle(method string, p params) (any, error) {
 func (s *server) codeActions(file string, p params) []object {
 	actions := []object{}
 	for _, d := range p.Context.Diagnostics {
-		if !s.fixes[file][d].CanDiscard {
+		offset := s.fixes[file][d].CatchOffset
+		text := s.docs[file].Text
+		if offset <= 0 || offset > len(text) || text[offset-1] != ')' {
 			continue
 		}
+		end := at(text, offset)
 		actions = append(actions, object{
-			"title": "使用 discard 显式忽略结果与错误", "kind": "quickfix",
+			"title": "添加 catch 并打印错误", "kind": "quickfix",
 			"diagnostics": []object{{"source": "gofa", "code": d.Code, "message": d.Message, "range": d.Range}},
 			"edit": object{"changes": object{uriOf(file): []object{
-				{"range": span{d.Range.Start, d.Range.Start}, "newText": "discard "},
+				{"range": span{end, end}, "newText": " catch err { println(err) }"},
 			}}},
 		})
 	}

@@ -142,6 +142,7 @@ type selectorPlan struct {
 }
 
 type expr struct {
+	callEnd     int
 	labels      []string
 	sourceOrder []int
 	update      *expr
@@ -1451,6 +1452,7 @@ func (p *parser) expression(min int) *expr {
 		}
 		if p.take("(") {
 			e.args = p.items(")", e)
+			e.callEnd = p.lastEnd
 		} else if e.atom[0] >= 'A' && e.atom[0] <= 'Z' && p.take("{") {
 			p.recordLiteral(e)
 		}
@@ -1587,6 +1589,7 @@ func (p *parser) expression(min int) *expr {
 		}
 		if p.take("(") {
 			e.args = p.items(")", e)
+			e.callEnd = p.lastEnd
 		}
 	}
 	if p.take("catch") {

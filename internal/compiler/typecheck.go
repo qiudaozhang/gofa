@@ -625,16 +625,11 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		}
 		s.value.async = true
 		tc.expr(s.value, scope, Type{})
-	case "discard":
-		if s.value == nil || s.value.args == nil {
+	case "discard", "expr", "expectThrow":
+		if s.kind == "discard" && (s.value == nil || s.value.args == nil) {
 			tc.diags.reportCode(s.pos, "gofa.semantic-error", "expected function call")
 			break
 		}
-		prev := tc.discardCall
-		tc.discardCall = s.value
-		tc.expr(s.value, scope, Type{})
-		tc.discardCall = prev
-	case "expr", "expectThrow":
 		if s.kind == "expectThrow" && (tc.current == nil || !tc.current.test || tc.cleanup > 0) {
 			tc.diags.reportCode(s.pos, CodeSemanticError, "expectThrow outside test")
 		}
@@ -3070,7 +3065,9 @@ func (tc *typeChecker) finishCall(e *expr, scope *typedScope, result Type, throw
 				message = "unhandled error from %s; deferred cleanup requires a catch block or discard"
 			}
 			d := tc.diags.reportCode(e.pos, CodeUnhandledError, message, name)
-			d.CanDiscard = e == tc.statementCall || e.deferred
+			if e == tc.statementCall || e.deferred {
+				d.CatchOffset = e.callEnd
+			}
 		}
 	}
 	if e.handler != "" {

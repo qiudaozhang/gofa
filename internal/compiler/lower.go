@@ -199,7 +199,7 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 			if s.value.args == nil {
 				fail(s.pos, "expected function call")
 			}
-			g.call(s.value, true, s.kind == "discard")
+			g.call(s.value, true, false)
 		}
 	}
 	if yield != nil && !ends {

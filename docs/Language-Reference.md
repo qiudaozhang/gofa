@@ -105,7 +105,7 @@ caught: bad input
 
 - 函数在签名末尾显式声明 `throws`，编译器不会推断这个契约。调用失败时，当前 `throws` 函数立即返回错误，后续表达式不再求值。`throw err` 主动返回错误。
 - `expr catch err { ... }` 是表达式：`catch` 分支必须产生与调用成功结果 `T` 兼容的值，或在分支内 `return`/`throw` 退出；外层 `let x: T?` 标注不会让 `catch` 接受 `nil`（需要缺值时在辅助函数内 `return nil`，或让辅助函数返回 `bool` 表示是否成功）。作为独立语句的调用可用空 `catch` 块或直接写处理语句忽略/处理错误。错误值可直接 `${err}` 插值或传给 `std/errors`。
-- 普通函数必须用 `catch` 处理错误或用 `discard call()` 显式放弃结果与错误。`defer` 的清理调用不能向外传播，需写 `defer call() catch err { ... }` 或 `defer discard call()`。单独写 `call()` 只忽略成功值，仍检查错误。
+- `discard call()` 与单独写 `call()` 都只忽略成功值。调用失败时，`throws` 函数自动传播错误，普通函数必须用 `catch` 处理，否则报 `gofa.unhandled-error`。该规则也适用于无成功值的调用和多返回值调用。`defer` 的清理调用不能向外传播，需写 `defer call() catch err { ... }` 或 `defer discard call()`。
 - `wrap(err, "message")` 保留 Go `%w` 原因链；`raw call()` 保留 Go 多返回值中的有效数据与末位 `error`，配合 `if let`/解构使用。
 - `T?` 表示可能缺失的值，禁止嵌套可选。`nil` 表示缺失，零、空串和非 nil 的空集合都表示存在。取出值可用 `if let`、`match` 或 `??`。
 

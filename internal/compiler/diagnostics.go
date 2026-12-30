@@ -32,9 +32,9 @@ var diagnosticCodes = []string{
 	CodeNonExhaustiveMatch,
 }
 
-// ErrorFixes records which prefixes are valid for the checked call site.
+// ErrorFixes records safe edits for the checked call site.
 type ErrorFixes struct {
-	CanDiscard bool
+	CatchOffset int // byte offset after the closing parenthesis, or zero
 }
 
 // Diagnostic carries a source position, a symbolic identifier and a message.

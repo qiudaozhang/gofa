@@ -71,6 +71,13 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     assert.ok(vscode.debug.configProvider && vscode.debug.factory);
     const resolvedConfig=await vscode.debug.configProvider.resolveDebugConfiguration(null,{});
     assert.equal(resolvedConfig.type,'gofa'); assert.equal(resolvedConfig.request,'launch');
+    const previousEditor=vscode.window.activeTextEditor;
+    const testFile=path.join(dir,'service_test.gofa');
+    vscode.window.activeTextEditor={document:{uri:{fsPath:testFile}}};
+    const testConfig=vscode.debug.configProvider.resolveDebugConfiguration(null,{});
+    assert.equal(testConfig.mode,'test');
+    assert.equal(testConfig.program,testFile);
+    vscode.window.activeTextEditor=previousEditor;
     const adapter=vscode.debug.factory.createDebugAdapterDescriptor();
     assert.equal(adapter.command,exe); assert.equal(adapter.args.length,1); assert.equal(adapter.args[0],'dap');
     const complete=()=>providers.registerCompletionItemProvider.provideCompletionItems(doc,{line:1,character:0});
@@ -85,8 +92,8 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     await complete();
     assert.match(diagnostics[0].message,/unhandled error/);
     const actions=await providers.registerCodeActionsProvider.provideCodeActions(doc,{start:{line:2,character:0},end:{line:2,character:5}},{diagnostics});
-    assert.ok(actions.length>=1 && actions[0].title.includes('discard'));
-    assert.equal(actions[0].edit.changes[0].text,'discard ');
+    assert.ok(actions.length>=1 && actions[0].title.includes('catch'));
+    assert.equal(actions[0].edit.changes[0].text,' catch err { println(err) }');
     const pendingFix=providers.registerCodeActionsProvider.provideCodeActions(doc,diagnostics[0].range,{diagnostics});
     doc.version++;
     assert.equal((await pendingFix).length,0);

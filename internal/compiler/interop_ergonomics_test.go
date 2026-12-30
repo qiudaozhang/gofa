@@ -34,7 +34,7 @@ func TestNilInGoAnyArgumentExpression(t *testing.T) {
 	src := `
 import "fmt"
 
-fn main() {
+fn main() throws {
     discard fmt.Println(if true { nil } else { 3 })
     discard fmt.Println(if false { nil } else { 3 })
     discard fmt.Println(if true { nil } else { "x" })
@@ -53,7 +53,7 @@ func TestGoBlankImportSyntax(t *testing.T) {
 import _ "time"
 import "fmt"
 
-fn main() {
+fn main() throws {
     discard fmt.Println("ok")
 }
 `

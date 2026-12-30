@@ -246,7 +246,6 @@ import "net"
 fn pair() -> (int, int) throws { throw error("pair") }
 fn work() throws {
     discard pair()
-    pair()
     println("unreachable")
 }
 fn addr() throws { net.SplitHostPort("invalid") }
@@ -350,4 +349,36 @@ fn main() {
     println(choose(-1))
 }
 `, "subject 0\n10\nsubject 1\nguard 1\n2\nsubject -1\nguard -1\nguard 1\n30\n")
+}
+
+func TestDiscardPropagatesErrors(t *testing.T) {
+	runSnippet(t, `
+import "strconv"
+fn check(n: int) -> int throws {
+    println(n)
+    if n > 0 { throw error("limit") }
+    return n
+}
+fn stop() -> () throws { throw error("stop") }
+fn work() throws {
+    defer discard stop()
+    discard check(0)
+    discard check(1)
+    println("unreachable")
+}
+fn cleanup() throws { discard stop() }
+fn parse() throws { discard strconv.Atoi("bad") }
+fn main() {
+    work() catch err { println(err) }
+    cleanup() catch err { println(err) }
+    parse() catch err { println("parse") }
+    discard check(2) catch err { println(err) }
+}
+`, "0\n1\nlimit\nstop\nparse\n2\nlimit\n")
+	for _, result := range []string{"int", "()"} {
+		src := "fn check() -> " + result + " throws { throw error(\"limit\") }\nfn main() { discard check() }"
+		if _, err := Compile("discard.gofa", strings.NewReader(src)); err == nil || !strings.Contains(err.Error(), "unhandled error") {
+			t.Fatalf("%s: %v", result, err)
+		}
+	}
 }

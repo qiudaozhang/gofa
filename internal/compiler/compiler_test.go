@@ -103,7 +103,7 @@ fn main() throws {
     }
     display(fallback)
     broken() catch err { println(err) }
-    discard broken()
+    discard broken() catch err {}
     stop() catch err { println(err) }
 }
 fn check() throws { println("once") return true }

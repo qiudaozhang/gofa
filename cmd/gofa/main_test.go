@@ -475,3 +475,24 @@ fn next(mut x: int) -> int { x = x + 1 return x }`)
 		t.Fatalf("%v: %s", err, out)
 	}
 }
+
+func TestCacheTracksTestOnlyReplacement(t *testing.T) {
+	root := t.TempDir()
+	mod := filepath.Join(root, "app")
+	dep := filepath.Join(root, "dep")
+	writeTestFile(t, filepath.Join(mod, "go.mod"), "module example.org/app\n\ngo 1.23\nrequire example.org/dep v0.0.0\nreplace example.org/dep => ../dep\n")
+	writeTestFile(t, filepath.Join(mod, "app_test.go"), "package app\nimport _ \"example.org/dep\"\n")
+	writeTestFile(t, filepath.Join(dep, "go.mod"), "module example.org/dep\n\ngo 1.23\n")
+	key := func(value string) string {
+		t.Helper()
+		writeTestFile(t, filepath.Join(dep, "dep.go"), "package dep\nconst Value = "+value+"\n")
+		k, err := testResultCacheKey(mod, ".", mod, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	if key("1") == key("2") {
+		t.Fatal("stale cache after test-only dependency changed")
+	}
+}
