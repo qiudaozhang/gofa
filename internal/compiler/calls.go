@@ -84,6 +84,13 @@ func (g *lowerer) prepareCall(e *expr, callee irExpr, pkg string) irCall {
 	if capture {
 		callee, args = args[0], args[1:]
 	}
+	if e.sourceOrder != nil {
+		ordered := make([]irExpr, len(args))
+		for pos, i := range e.sourceOrder {
+			ordered[i] = args[pos]
+		}
+		args = ordered
+	}
 	return irCall{callee: callee, args: args, ellipsis: e.spread}
 }
 
@@ -106,4 +113,32 @@ func (e *expr) discardRecovery() bool {
 	}
 	last := e.recovery[len(e.recovery)-1]
 	return last.kind != "expr" || last.value.args != nil
+}
+
+// Resolve labels before generic inference. Keep a permutation so lowering
+// can evaluate arguments in their original order before making the call.
+func (tc *typeChecker) orderNamed(e *expr, params []param) {
+	if e.labels == nil || e.sourceOrder != nil || len(e.args) != len(params) || e.spread {
+		return
+	}
+	indices := map[string]int{}
+	for i, p := range params {
+		indices[p.name] = i
+	}
+	args := make([]*expr, len(params))
+	order := make([]int, len(params))
+	for pos, label := range e.labels {
+		i := pos
+		if label != "" {
+			var ok bool
+			i, ok = indices[label]
+			if !ok || args[i] != nil {
+				tc.diags.reportCode(e.args[pos].pos, CodeSemanticError, "unknown or repeated parameter %s", label)
+				return
+			}
+		}
+		args[i] = e.args[pos]
+		order[pos] = i
+	}
+	e.args, e.sourceOrder = args, order
 }

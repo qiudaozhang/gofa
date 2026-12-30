@@ -50,7 +50,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | `cmd/gofa/main.go` | 命令入口、参数解析、单文件/项目编译、临时 Go 模块构建、`check`/`fmt`/`emit`/`build`/`run`/`test`/`lsp`/`init`/`version`/`tidy`/`vendor` 调度 |
 | `cmd/gofa/cache.go` | `build`/`run` 二进制缓存：缓存目录、键计算、本地 `replace`/工作区模块/vendor 树哈希、原子复制 |
 | `cmd/gofa/project.go` | `init` 脚手架、`version` 输出、`tidy`/`vendor` 的 `.gofa` 导入投影、临时 Go 包、统一差异输出、清单/vendor 快照回滚与 dry-run、Gofa 源模块 vendoring |
-| `internal/version/version.go` | 编译器、内嵌标准库、LSP、VS Code 扩展版本及 Go 版本基线的唯一来源（当前统一 `0.0.6-beta`，Beta 预览期采用 `0.0.x-beta`） |
+| `internal/version/version.go` | 编译器、内嵌标准库、LSP、VS Code 扩展版本及 Go 版本基线的唯一来源（当前统一 `0.0.7-beta`，Beta 预览期采用 `0.0.x-beta`） |
 | `scripts/local_toolchain.py` | 本地可校验安装包构建与安装/升级/回退/卸载，验证逐文件 SHA256SUMS 与侧车校验 |
 
 ### 源模型与解析

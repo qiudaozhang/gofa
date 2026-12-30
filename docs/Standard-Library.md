@@ -53,6 +53,16 @@ M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17
 
 ## `std/collections`
 
+以下方法直接用于 `List<T>`，无需导入集合包。回调使用单参数表达式 Lambda。
+
+| 方法 | 语义 |
+| --- | --- |
+| `find(predicate)` | 按序返回第一个匹配的 `T?`，无匹配返回 nil。元素本身为可选值时不支持 |
+| `any(predicate)` / `all(predicate)` | 短路求值。空列表分别返回 false 和 true |
+| `flatMap(transform)` | 回调返回列表，按输入顺序拼接，空列表得到空列表 |
+| `sum()` / `sum(selector)` | 按元素或投影的数值类型累加，空列表返回相应零值。沿用普通数值溢出语义 |
+
+
 现有 `filter`、`map`、`sortedBy`、`take`、`clone` 继续作为语言集合方法使用；M17 新增通用分组包：
 
 | API | 行为与失败语义 | 复制/共享 | Go 对应 |
@@ -294,7 +304,11 @@ fn main() throws {
 
 公开可选字段可以使用 `@json`，序列化时输出值或 null。严格解码将缺键和 null 均映射为 nil。需要区分两者时使用 `json.parseObject` 和 `json.lookup`。业务约束仍由调用方检查。
 
-## 开发版的精确金额和 JSON 字段
+## 类型化金额和 JSON 字段
+
+`money.Money` 将金额存储为 i64 分。用 `money.fromYuan("19.90")` 解析十进制文本，或用 `money.fromCents(1990)` 从分构造。使用 `amount.toCents()` 与 `amount.formatYuan()` 转回分和两位小数文本。
+
+`a + b`、`a - b` 和 `a * units` 对应 `plus`、`minus` 和 `times`，会检查溢出。两种金额可加减和比较，不能与裸整数相加减。乘数必须为非负 int 或 i64。运算符要求允许传播错误，方法形式还可接 catch。该类型使用固定两位小数，不包含币种和汇率。
 
 `json.parseObject` 只接受单个对象，数字保留为 Go 的 `json.Number`。用 `dynamic.text` 取原始数字文本。`json.lookup` 将缺键、显式 null 和有值字段分开，0 和 false 都属于有值。普通 `json.parse` 的浮点行为保持不变。
 

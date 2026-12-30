@@ -150,6 +150,12 @@ func (v *validator) block(body []statement, scope *localScope) {
 			yes := newScope(scope, s.bodyStart, s.bodyEnd)
 			if s.name != "" {
 				v.declare(yes, s.name, s.namePos)
+				for _, guard := range s.guards {
+					v.expr(guard.value, yes)
+					if guard.name != "" {
+						v.declare(yes, guard.name, guard.namePos)
+					}
+				}
 			}
 			v.block(s.body, yes)
 			if s.other != nil {
@@ -193,6 +199,7 @@ func (v *validator) expr(e *expr, scope *localScope) {
 				v.expr(a, scope)
 			}
 		case "record":
+			v.expr(e.update, scope)
 			if v.c.syms.lookupRecord(e.atom) == nil {
 				v.diags.report(e.pos, "unknown struct or wrong type arguments for %s", e.atom)
 			} else {

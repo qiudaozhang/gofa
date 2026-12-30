@@ -170,6 +170,19 @@ func (g *lowerer) special(e *expr, typ Type) value {
 			}
 			o.add(v.code)
 		}
+		if e.update != nil {
+			// Evaluate explicit fields before the base, then modify a copy.
+			for i, x := range o.values {
+				o.values[i] = g.snapshot(x)
+			}
+			base := g.eval(e.update)
+			out := irIdent(g.temp())
+			g.emit(irOne(":=", out, base.code))
+			for i, f := range parts {
+				g.emit(irOne("=", irSel(out, f.key), o.values[i]))
+			}
+			return value{out, recordType}
+		}
 		for _, f := range plan.defaults {
 			key := "default:" + plan.rec.name + "." + f.name
 			if g.active[key] {

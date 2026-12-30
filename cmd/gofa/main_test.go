@@ -281,3 +281,29 @@ func TestSummaryExample(t *testing.T) {
 		t.Fatalf("bad input: %q %v", out, err)
 	}
 }
+
+func TestBeta7CoverageAndAssertionDetails(t *testing.T) {
+	root := t.TempDir()
+	bin := buildCLI(t)
+	writeTestFile(t, filepath.Join(root, "go.mod"), "module example.org/coverage\n\ngo 1.23\n")
+	writeTestFile(t, filepath.Join(root, "main.gofa"), `fn main() {}
+fn next(mut x: int) -> int { x = x + 1 return x }`)
+	file := filepath.Join(root, "main_test.gofa")
+	writeTestFile(t, file, `test "once" {
+    var n = 0
+    assert next(mut n) == 1
+    assert n == 1
+}`)
+	out, err := runCLI(t, bin, root, nil, "test", "-cover", "./...")
+	if err != nil || !strings.Contains(out, "coverage:") || !strings.Contains(out, "% of statements") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	writeTestFile(t, file, `test "difference" {
+    var n = 0
+    assert next(mut n) == 42
+}`)
+	out, err = runCLI(t, bin, root, nil, "test", ".")
+	if err == nil || !strings.Contains(out, "got:  1") || !strings.Contains(out, "want: 42") || !strings.Contains(out, "main_test.gofa:3:") {
+		t.Fatalf("%v: %s", err, out)
+	}
+}

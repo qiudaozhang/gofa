@@ -26,7 +26,7 @@ body:
     attributes:
       label: Gofa 版本
       description: 粘贴 `gofa version --json` 的输出或其中的 compiler 字段
-      placeholder: "0.0.6-beta"
+      placeholder: "0.0.7-beta"
     validations:
       required: true
   - type: input

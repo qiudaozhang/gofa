@@ -6,16 +6,16 @@
 
 组件版本标识的唯一来源是 [`internal/version/version.go`](../internal/version/version.go)，CLI `gofa version --json`、LSP `initialize` 结果、本地安装包元数据和 VSIX 打包脚本使用同一组值。测试 [`internal/version/version_test.go`](../internal/version/version_test.go) 检查组件版本与 `editors/vscode/package.json` 一致。
 
-当前 Beta 预览统一使用 **`0.0.6-beta`**，预览期版本呈现采用 **`0.0.x-beta`**（后续预览修复/构建递增 patch，如 `0.0.7-beta`）。它不是兼容性承诺：路线图约定 M 编号只用于追踪工程进度，发布版本单独决定；只有经过足够的真实项目与外部试用验证、负责人明确有把握后，才提升第二位（次版本号，如 `0.1.0`）；阶段编号、时间或提交数量本身都不触发提升。候选/1.0 发布号由项目负责人在 M22 兼容性冻结与 M23 发布时选定。
+当前 Beta 预览统一使用 **`0.0.7-beta`**，预览期版本呈现采用 **`0.0.x-beta`**（后续预览修复/构建递增 patch，如 `0.0.8-beta`）。它不是兼容性承诺：路线图约定 M 编号只用于追踪工程进度，发布版本单独决定；只有经过足够的真实项目与外部试用验证、负责人明确有把握后，才提升第二位（次版本号，如 `0.1.0`）；阶段编号、时间或提交数量本身都不触发提升。候选/1.0 发布号由项目负责人在 M22 兼容性冻结与 M23 发布时选定。
 
 | 组件 | 当前标识 | 关系 |
 |---|---|---|
-| `gofa` 编译器 | `0.0.6-beta` | Beta 预览版本；发布时作为主版本来源 |
-| 内嵌标准库 | `0.0.6-beta` | 通过 `go:embed` 随编译器发布，与编译器版本绑定；不支持单独升级 |
-| LSP | `0.0.6-beta` | 与编译器是同一个二进制（`gofa lsp`），协议随该版本交付 |
-| VS Code 扩展 | `0.0.6-beta` | 通过 `editors/vscode/package.json` 打包，需与相同标识的 `gofa lsp` 配套使用 |
-| 本地安装包 | `0.0.6-beta` | 打包上述编译器/LSP、版本元数据和配套 VSIX，并带 `SHA256SUMS` |
-| 生成 Go 代码 | `0.0.6-beta` | 由对应编译器生成，只承诺同版本内部一致；公开 Go 边界在兼容性说明中另行约定 |
+| `gofa` 编译器 | `0.0.7-beta` | Beta 预览版本；发布时作为主版本来源 |
+| 内嵌标准库 | `0.0.7-beta` | 通过 `go:embed` 随编译器发布，与编译器版本绑定；不支持单独升级 |
+| LSP | `0.0.7-beta` | 与编译器是同一个二进制（`gofa lsp`），协议随该版本交付 |
+| VS Code 扩展 | `0.0.7-beta` | 通过 `editors/vscode/package.json` 打包，需与相同标识的 `gofa lsp` 配套使用 |
+| 本地安装包 | `0.0.7-beta` | 打包上述编译器/LSP、版本元数据和配套 VSIX，并带 `SHA256SUMS` |
+| 生成 Go 代码 | `0.0.7-beta` | 由对应编译器生成，只承诺同版本内部一致；公开 Go 边界在兼容性说明中另行约定 |
 
 版本标识通过 `-ldflags -X` 可注入不同值，供本地升级/回退测试构造合成构建；这不会改变仓库默认预览版本。项目采用 MIT 许可证；公开 Beta 通过 GitHub Releases 分发预构建工具链，VS Code Marketplace 发布暂缓，扩展仅随压缩包提供本地 VSIX。
 
@@ -39,24 +39,24 @@ Windows 上 `gofa run` 使用 `.exe` 临时产物；`gofa build -o <路径>` 在
 
 ```sh
 go build -o bin/gofa ./cmd/gofa
-python3 scripts/local_toolchain.py package --compiler bin/gofa --output dist/gofa-toolchain-0.0.6-beta.zip
+python3 scripts/local_toolchain.py package --compiler bin/gofa --output dist/gofa-toolchain-0.0.7-beta.zip
 ```
 
-包内包含 `gofa-toolchain-0.0.6-beta/bin/gofa`（Windows 为 `gofa.exe`）、`share/gofa/version.json`、`extension/gofa-language-0.0.6-beta.vsix`、`README.txt` 与逐文件 `SHA256SUMS`；同时生成 `.zip.sha256` 侧车校验文件。安装包布局是单个顶层目录，安装器会拒绝路径逃逸、缺失/多余文件和哈希不匹配。
+包内包含 `gofa-toolchain-0.0.7-beta/bin/gofa`（Windows 为 `gofa.exe`）、`share/gofa/version.json`、`extension/gofa-language-0.0.7-beta.vsix`、`README.txt` 与逐文件 `SHA256SUMS`；同时生成 `.zip.sha256` 侧车校验文件。安装包布局是单个顶层目录，安装器会拒绝路径逃逸、缺失/多余文件和哈希不匹配。
 
 首次安装时，安装器会拒绝覆盖目标前缀下已有的 Gofa 二进制或安装元数据。安装后可查询当前版本。
 
 ```sh
-python3 scripts/local_toolchain.py install dist/gofa-toolchain-0.0.6-beta.zip --prefix "$HOME/.local/share/gofa"
+python3 scripts/local_toolchain.py install dist/gofa-toolchain-0.0.7-beta.zip --prefix "$HOME/.local/share/gofa"
 "$HOME/.local/share/gofa/bin/gofa" version --json
 ```
 
-要本地演练升级，可用 `-ldflags -X` 构造一个同属 `0.0.x-beta` 的合成构建（例如 `0.0.7-beta`，仅用于验证升级/回退）：
+要本地演练升级，可用 `-ldflags -X` 构造一个同属 `0.0.x-beta` 的合成构建（例如 `0.0.8-beta`，仅用于验证升级/回退）：
 
 ```sh
-go build -ldflags '-X gofa/internal/version.Compiler=0.0.7-beta -X gofa/internal/version.StandardLibrary=0.0.7-beta -X gofa/internal/version.LSP=0.0.7-beta -X gofa/internal/version.VSCodeExtension=0.0.7-beta' -o bin/gofa-next ./cmd/gofa
-python3 scripts/local_toolchain.py package --compiler bin/gofa-next --output dist/gofa-toolchain-0.0.7-beta.zip
-python3 scripts/local_toolchain.py upgrade dist/gofa-toolchain-0.0.7-beta.zip --prefix "$HOME/.local/share/gofa"
+go build -ldflags '-X gofa/internal/version.Compiler=0.0.8-beta -X gofa/internal/version.StandardLibrary=0.0.8-beta -X gofa/internal/version.LSP=0.0.8-beta -X gofa/internal/version.VSCodeExtension=0.0.8-beta' -o bin/gofa-next ./cmd/gofa
+python3 scripts/local_toolchain.py package --compiler bin/gofa-next --output dist/gofa-toolchain-0.0.8-beta.zip
+python3 scripts/local_toolchain.py upgrade dist/gofa-toolchain-0.0.8-beta.zip --prefix "$HOME/.local/share/gofa"
 python3 scripts/local_toolchain.py rollback --prefix "$HOME/.local/share/gofa"
 ```
 
@@ -76,9 +76,9 @@ python3 scripts/local_toolchain.py uninstall --prefix "$HOME/.local/share/gofa"
 
 公开 Beta 预览通过 Git tag 触发 `.github/workflows/release.yml` 发布到 GitHub Releases：
 
-- tag 格式与版本标识一致，例如 `v0.0.6-beta`；工作流校验 `internal/version` 的 `compiler` 与 tag（去掉前缀 `v`）一致。
+- tag 格式与版本标识一致，例如 `v0.0.7-beta`；工作流校验 `internal/version` 的 `compiler` 与 tag（去掉前缀 `v`）一致。
 - `scripts/release.py` 交叉构建 Linux amd64/arm64、macOS amd64/arm64、Windows amd64 的 `gofa` 二进制，并用 `scripts/local_toolchain.py package --version-json` 为每个目标写入正确的 `share/gofa/version.json` 平台/架构元数据。压缩包命名为 `gofa-toolchain-<version>-<goos>-<goarch>.zip`，每个包内部仍保留 `gofa-toolchain-<version>/` 目录布局与逐文件 `SHA256SUMS`。
 - 发布任务上传所有压缩包与合并的 `SHA256SUMS`，并标记为 prerelease；用户安装步骤见 [Beta 下载与安装](Install.md)。
-- 发布新预览版时先更新 `internal/version/version.go` 与 `editors/vscode/package.json` 的版本（例如 `0.0.6-beta`），并通过全量回归；同时新增 `docs/Beta-<主版本>.md` 发行说明，工作流要求该文件存在并将其内容直接写入 GitHub Release 正文，不在工作流里临时改版本号或生成脱节的说明。
+- 发布新预览版时先更新 `internal/version/version.go` 与 `editors/vscode/package.json` 的版本（例如 `0.0.7-beta`），并通过全量回归；同时新增 `docs/Beta-<主版本>.md` 发行说明，工作流要求该文件存在并将其内容直接写入 GitHub Release 正文，不在工作流里临时改版本号或生成脱节的说明。
 - GitHub Release 正文需要包含摘要、新特性、改进、修复、不兼容变更与迁移、升级步骤、运行环境与反馈入口；`docs/Beta-*.md` 是该版本发行说明的唯一来源。
 - 扩展在本地 VSIX 中继续随工具链包提供；VS Code Marketplace 发布暂缓，不包含在 GitHub Release 工作流中。

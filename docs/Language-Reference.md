@@ -2,7 +2,7 @@
 
 [根 README](../README.md) · [Gofa 写作指南（先读入门）](Tutorial.md) · [语言设计草案](Gofa-Design-v0.1.md) · [标准库索引](Standard-Library.md) · [诊断手册](Diagnostics.md)
 
-本文速查当前编译器实际支持的语法和语义。设计草案中的提案（默认参数、命名实参、可失败 Lambda、嵌套模式、完整调试器等）在实现前不属于语言承诺；冲突时以代码、测试和根 README 为准。
+本文速查当前编译器实际支持的语法和语义。设计草案中的提案（默认参数、可失败 Lambda、嵌套模式、完整调试器等）在实现前不属于语言承诺；冲突时以代码、测试和根 README 为准。
 
 ## 源文件与导入
 
@@ -49,9 +49,11 @@
 - 算术/比较/逻辑：`+ - * / % == != < <= > >= && || !`；`&&`/`||` 短路；字符串 `+` 与 `${expr}` 插值。
 - 基本类型：布尔运算强制求值顺序；函数实参、二元运算、记录字面量、集合字面量按源码从左到右求值一次。
 - 区间：`a..<b`（不含上界）与 `a..=b`（含上界）；切片支持 `xs[i..<j]`、`xs[i..]`、`xs[..<j]`、`xs[..]`（适用于 `string` 与 `List<T>`）。
+- Gofa 函数和方法可写 `f(b: 2, a: 1)`。位置实参只能在命名实参之前，不能漏传、重复或使用未知参数名。按源码顺序求值。可变参数写作 `f(target: mut value)`。Go 调用和函数变量仅支持位置实参。
+- `Cfg { host: "new", ..old }` 按书写顺序计算字段，再读取同型基值一次并复制，最后用显式字段覆盖。更新不重新应用默认值，集合底层存储仍可共享。
 - 三引号 `"""` 支持多行文本与 `${表达式}` 插值。起始分隔符后立即换行时移除首个换行、结束分隔符独占一行时的末尾换行和公共缩进。支持 CRLF。写 `\"""` 可以嵌入三引号。插值不会自动执行 JSON 转义或 SQL 参数绑定。
 - `opt!` 在允许抛错的位置解包，缺值时沿 `throws` 传播带行号的错误。后缀与操作数之间不能留空格。可继续访问字段，例如 `r.URL!.Path`。
-- 可选访问：`value?.field`（只支持字段，不支持 `value?.method()`）、`index ?? fallback`（右侧惰性求值；`??` 优先级最低且右结合，比较时写 `(value ?? 0) == 1`）、`match opt { nil => ... Some(x) => ... }`、`if let x = opt { ... }`。
+- 可选访问：`value?.field`、`value?.method()`、`index ?? fallback`（右侧惰性求值；`??` 优先级最低且右结合，比较时写 `(value ?? 0) == 1`）、`match opt { nil => ... Some(x) => ... }`、`if let x = opt { ... }`。
 - 字符串插值 `"文本 ${expr}"` 内可直接写嵌套字符串字面量、原始字符串、花括号与注释；反引号 `\`...\`` 为原始字符串。
 - 字符串方法：`len()` / `byteLen()` 返回字节长度，`bytes() -> List<byte>`、`runes() -> List<rune>` 返回拷贝。
 - `if cond { ... } else { ... }` 可作有值表达式，两个分支须产生兼容类型；有值和语句级 `if` 都支持连续 `else if`。
@@ -67,6 +69,7 @@
 - `if` / `if let`（支持 `if let x = opt { ... } else if ... else { ... }`）；`for` 区间与集合迭代、`for (index, value) in values.enumerated()`、`for` 通道迭代；`for cond { ... }` 条件循环；`loop { ... }` 无限循环。
 - `break`、`continue`、`return`；`break`/`continue` 可用于 `loop`、条件 `for` 和集合/区间 `for` 循环；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
 - `go call()` 启动不返回结果的非 `throws` 调用；`select` 支持通道发送/接收与 `default`。
+- `if let x = a && let y = x.next && y.ready { ... }` 从左到右短路。后续条件可引用已绑定的变量，else 分支不可见。可选方法调用在缺失时跳过实参和调用，有值时沿用原有错误传播。普通结果自动包装，可选结果保持一层。无返回值调用可作语句。可变 Gofa 方法、多值结果、raw、defer 和 go 不适用。
 - 测试声明：`test "名称" { ... }`，`assert condition` 和 `expectThrow call()` 仅在测试中可用。后者在调用成功时失败，可接 `catch err { assert ... }` 检查错误。
 
 ## 错误与可选值
@@ -140,7 +143,7 @@ fn main() {
 
 ## 集合方法
 
-- `List<T>`：`len()`、`push(x)`、`get(i) -> T?`、`filter(fn)`、`map(fn)`、`sortedBy(fn)`、`take(n)`、`clone()`；下标越界 panic，`get` 返回可选值；列表/Map 没有 `==` 结构比较，需逐项比较。
+- `List<T>`：`len()`、`push(x)`、`get(i) -> T?`、`filter(fn)`、`map(fn)`、`sortedBy(fn)`、`take(n)`、`clone()`、`sum()`、`sum(fn)`、`find(fn)`、`any(fn)`、`all(fn)`、`flatMap(fn)`；下标越界 panic，`get` 返回可选值；列表/Map 没有 `==` 结构比较，需逐项比较。
 - `string` 上也可调用 `bytes()`/`runes()`/`byteLen()`，与 `std/text` 的文本函数配合。
 - `Map<K, V>`：键必须可比较（如 `string`、整数、枚举）；下标读取返回 `V?`；`let (value, ok) = map.getEntry(key)` 区分缺失与有效空值，`value` 的类型是普通 `V`（不是 `V?`；缺失时为零值且 `ok == false`）；`getEntry` 仅支持两变量解构，不能作一等值或单独赋值；`len()`、`remove(key)`、`clone()`；键必须可比较。
 - `for` 迭代 Map 的顺序不保证；需要稳定顺序请先排序；集合回调对空集合不调用。
@@ -170,7 +173,7 @@ fn main() {
 | `gofa fmt [--check] <路径>` | 格式化或只检查差异 |
 | `gofa emit [--lines] <路径>` | 输出目标包生成 Go；`--lines` 附带 `//line` 源映射；多包项目对每个子包目录/文件分别执行 |
 | `gofa run <路径> [-- 参数...]` / `gofa build [--replace] [-o out] <路径>` | 路径后的 `--` 分隔程序参数。构建默认拒绝覆盖，`--replace` 需显式指定 `-o`，只替换已有 Go 二进制 |
-| `gofa test [-race] <路径...>` | 编译运行 `_test.gofa` |
+| `gofa test [-race] [-cover] <路径...>` | 编译运行 `_test.gofa`。直接比较失败显示两侧值。覆盖率按生成的 Go 包统计语句 |
 | `gofa tidy [--dry-run]` / `gofa vendor [--dry-run]` | 维护 Go 依赖与 vendor（含 Gofa 源码模块） |
 | `gofa version [--json]` / `gofa cache clean` | 组件版本与缓存管理 |
 | `gofa lsp` | 标准输入输出语言服务器 |
@@ -179,4 +182,4 @@ fn main() {
 
 ## 已实现与尚未实现
 
-已实现范围以根 README 和 M1–M21 工程记录为准。当前仍不支持或有意延期：默认参数、命名实参、可失败 Lambda、嵌套模式、完整 DAP 调试适配器、函数级增量编译、`gofa test` 结果缓存、标准库独立版本、复杂 Go 联合/交叉约束的本地化诊断、动态值的隐式转换。
+已实现范围以根 README 和 M1–M21 工程记录为准。当前仍不支持或有意延期：默认参数、可失败 Lambda、嵌套模式、完整 DAP 调试适配器、函数级增量编译、`gofa test` 结果缓存、标准库独立版本、复杂 Go 联合/交叉约束的本地化诊断、动态值的隐式转换。

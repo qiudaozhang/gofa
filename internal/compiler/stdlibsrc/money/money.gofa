@@ -62,3 +62,29 @@ pub fn multiply(cents: i64, quantity: int) -> i64 throws {
     }
     return total
 }
+
+// A Money value always stores signed hundredths. Conversions at the
+// application boundary are explicit; raw i64 values cannot be added to it.
+pub struct Money {
+    cents: i64
+
+    pub fn toCents() -> i64 => self.cents
+    pub fn formatYuan() -> string => format(self.cents)
+    pub fn plus(other: Money) -> Money throws => fromCents(add(self.cents, other.cents))
+    pub fn minus(other: Money) -> Money throws => fromCents(subtract(self.cents, other.cents))
+
+    pub fn times(units: i64) -> Money throws {
+        if units < 0 {
+            throw error("negative quantity")
+        }
+        let total = self.cents * units
+        if units != 0 && total / units != self.cents {
+            throw error("money multiplication overflow")
+        }
+        return fromCents(total)
+    }
+}
+
+pub fn fromCents(cents: i64) -> Money => Money { cents: cents }
+
+pub fn fromYuan(text: string) -> Money throws => fromCents(parse(text))

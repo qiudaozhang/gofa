@@ -134,6 +134,15 @@ func (c *compiler) membersOf(t Type) []Member {
 		add(Member{Name: "get", Detail: "fn get(index: int) -> " + elem.String() + "?", Kind: "method"})
 		add(Member{Name: "take", Detail: "fn take(n: int) -> " + t.String(), Kind: "method"})
 		add(Member{Name: "push", Detail: "fn push(value: " + elem.String() + ")", Kind: "method"})
+		for _, name := range []string{"any", "all", "find"} {
+			result := "bool"
+			if name == "find" {
+				result = elem.String() + "?"
+			}
+			add(Member{Name: name, Detail: "fn " + name + "(predicate: fn(" + elem.String() + ") -> bool) -> " + result, Kind: "method"})
+		}
+		add(Member{Name: "sum", Detail: "fn sum(selector: fn(" + elem.String() + ") -> N) -> N", Kind: "method"})
+		add(Member{Name: "flatMap", Detail: "fn flatMap(transform: fn(" + elem.String() + ") -> List<U>) -> List<U>", Kind: "method"})
 		add(Member{Name: "sortedBy", Detail: "fn sortedBy(key: fn(" + elem.String() + ") -> K) -> " + t.String(), Kind: "method"})
 		add(Member{Name: "filter", Detail: "fn filter(keep: fn(" + elem.String() + ") -> bool) -> " + t.String(), Kind: "method"})
 		add(Member{Name: "map", Detail: "fn map(transform: fn(" + elem.String() + ") -> U) -> List<U>", Kind: "method"})

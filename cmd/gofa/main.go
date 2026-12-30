@@ -54,7 +54,7 @@ func execute(args []string) error {
 		return lsp.Serve(os.Stdin, os.Stdout)
 	}
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
-	var race, check, tests, noCache, lines, replace bool
+	var cover, race, check, tests, noCache, lines, replace bool
 	var output string
 	if action == "build" || action == "run" {
 		flags.BoolVar(&noCache, "no-cache", false, "bypass the Gofa binary cache")
@@ -64,6 +64,7 @@ func execute(args []string) error {
 		flags.BoolVar(&replace, "replace", false, "replace an existing Go binary at -o after a successful build")
 		flags.StringVar(&output, "o", "", "output path")
 	case "test":
+		flags.BoolVar(&cover, "cover", false, "report Go statement coverage for generated packages")
 		flags.BoolVar(&race, "race", false, "detect data races")
 	case "fmt":
 		flags.BoolVar(&check, "check", false, "report formatting differences")
@@ -189,6 +190,9 @@ func execute(args []string) error {
 					if tests {
 						nested = append(nested, "--tests")
 					}
+					if cover {
+						nested = append(nested, "-cover")
+					}
 					if race {
 						nested = append(nested, "-race")
 					}
@@ -239,6 +243,9 @@ func execute(args []string) error {
 		}
 		if action == "test" {
 			a := []string{"test", "-count=1", "-v"}
+			if cover {
+				a = append(a, "-cover")
+			}
 			if race {
 				a = append(a, "-race")
 			}

@@ -51,9 +51,24 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 				fail(s.pos, "assert outside test")
 			}
 			cond := g.eval(s.value)
-			g.imports["errors"] = "__gofaErrors"
-			msg := strconv.Quote(s.pos.String() + ": assertion failed: " + s.name)
-			ret := irReturn{values: []irExpr{irCallNamed("__gofaErrors.New", irLit{msg})}}
+			msg := irLit{strconv.Quote(s.pos.String() + ": assertion failed: " + s.name)}
+			var failure irExpr
+			// Capture both operands before comparing. Only format on failure.
+			if cmp, ok := cond.code.(irBinary); ok && precedence[cmp.op] == 3 && !isNilExpr(s.value.left) && !isNilExpr(s.value.right) {
+				cmp.x = g.snapshot(cmp.x)
+				cmp.y = g.snapshot(cmp.y)
+				cond.code = cmp
+				g.imports["fmt"] = "__gofaFmt"
+				format := "%s\n  left:  %#v\n  right: %#v"
+				if cmp.op == "==" {
+					format = "%s\n  got:  %#v\n  want: %#v"
+				}
+				failure = irCallNamed("__gofaFmt.Errorf", irLit{strconv.Quote(format)}, msg, cmp.x, cmp.y)
+			} else {
+				g.imports["errors"] = "__gofaErrors"
+				failure = irCallNamed("__gofaErrors.New", msg)
+			}
+			ret := irReturn{values: []irExpr{failure}}
 			g.emit(irIf{cond: irUnary{op: "!", x: irParen{cond.code}}, body: []irStmt{ret}})
 		case "defer":
 			if s.value.args == nil || s.value.kind != "" || g.cleanup {
@@ -78,6 +93,10 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 		case "assign":
 			g.assign(s)
 		case "if":
+			if len(s.guards) > 0 {
+				ends = g.guardChain(s)
+				continue
+			}
 			cond := g.eval(s.value)
 			restore := g.scope()
 			if s.name != "" {
@@ -341,6 +360,21 @@ func (g *lowerer) evalValue(e *expr) value {
 	o := operands{g: g}
 	o.add(left.code)
 	o.add(g.eval(e.right).code)
+	if e.moneyOp == "compare" {
+		for i, x := range o.values {
+			o.values[i] = irCallExpr(irSel(x, "ToCents"))
+		}
+	} else if e.moneyOp != "" {
+		rhs := o.values[1]
+		if e.moneyOp == "Times" {
+			rhs = irCallNamed("int64", rhs)
+		}
+		call := irCallExpr(irSel(o.values[0], e.moneyOp), rhs)
+		out, err := irIdent(g.temp()), irIdent(g.temp())
+		g.emit(irAssign(":=", []irExpr{out, err}, []irExpr{call}))
+		g.emit(irIf{cond: irBinary{op: "!=", x: err, y: irLit{"nil"}}, body: []irStmt{irPropagate{err: err}}})
+		return value{out, left.typ}
+	}
 	typ := left.typ
 	if precedence[e.atom] == 3 {
 		typ = typeBasic("bool")
@@ -372,7 +406,11 @@ func (g *lowerer) callArgValue(e *expr, i int) value {
 }
 
 func (g *lowerer) appendCallArgs(o *operands, e *expr, targetPkg string) {
-	for i := range e.args {
+	for pos := range e.args {
+		i := pos
+		if e.sourceOrder != nil {
+			i = e.sourceOrder[pos]
+		}
 		v := g.callArgValue(e, i)
 		if targetPkg != "" && e.call != nil && i < len(e.call.args) {
 			plan := e.call.args[i]
@@ -381,10 +419,18 @@ func (g *lowerer) appendCallArgs(o *operands, e *expr, targetPkg string) {
 			}
 		}
 		o.add(v.code)
+		if e.sourceOrder != nil {
+			// Preserve the evaluation order of indexing and pointer arguments
+			// even when the eventual parameter order differs.
+			o.values[len(o.values)-1] = g.snapshot(v.code)
+		}
 	}
 }
 
 func (g *lowerer) call(e *expr, statement, discard bool) value {
+	if e.safe {
+		return g.optionalMethod(e, statement, discard)
+	}
 	if e.enumType != nil {
 		return g.enumValue(e)
 	}

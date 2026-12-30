@@ -19,6 +19,28 @@ var helpers = []struct{ name, src string }{
  for i,e:=range order {out[i]=items[e.index]}
  return out
  }`},
+	{"find", `func __gofaFind[T any](items []T, f func(T)bool) __gofaOption[T] {
+ for _,v:=range items{if f(v){return __gofaOption[T]{v,true}}}
+ return __gofaOption[T]{}
+ }`},
+	{"any", `func __gofaAny[T any](items []T, f func(T)bool) bool {
+ for _,v:=range items{if f(v){return true}}
+ return false
+ }`},
+	{"all", `func __gofaAll[T any](items []T, f func(T)bool) bool {
+ for _,v:=range items{if !f(v){return false}}
+ return true
+ }`},
+	{"flatMap", `func __gofaFlatMap[T,U any](items []T,f func(T)[]U) []U {
+ out:=make([]U,0)
+ for _,v:=range items{out=append(out,f(v)...)}
+ return out
+ }`},
+	{"sum", `func __gofaSum[T any,N ~int|~int8|~int16|~int32|~int64|~uint|~uint8|~uint16|~uint32|~uint64|~uintptr|~float32|~float64|~complex64|~complex128](items []T,f func(T)N) N {
+ var total N
+ for _,v:=range items{total+=f(v)}
+ return total
+ }`},
 	{"filter", `func __gofaFilter[T any](items []T,f func(T)bool) []T {
  out:=make([]T,0,len(items))
  for _,v:=range items{if f(v){out=append(out,v)}}
@@ -325,6 +347,19 @@ func (g *lowerer) collection(v value, e *expr, statement bool) value {
 				} else {
 					code = irCallNamed("__gofaTake", o.values...)
 				}
+			case "sum", "find", "any", "all", "flatMap":
+				g.helpers[e.atom] = true
+				if e.atom == "find" {
+					g.helpers["option"] = true
+				}
+				typ = e.call.result
+				var fn irExpr
+				if len(e.args) == 0 {
+					fn = irFuncLit{params: []irParam{{name: "x", typ: elem.String()}}, result: elem.String(), body: []irStmt{irReturn{values: []irExpr{irIdent("x")}}}}
+				} else {
+					fn = g.lambda(e.args[0], elem).code
+				}
+				code = irCallNamed("__gofa"+exported(e.atom), v.code, fn)
 			case "sortedBy", "filter", "map":
 				g.helpers[e.atom] = true
 				lambda := g.lambda(e.args[0], elem)

@@ -928,6 +928,20 @@ func (tc *typeChecker) checkIf(s *statement, scope *typedScope) controlFlow {
 	} else {
 		tc.require(s.value, cond, typeBasic("bool"), " in if condition")
 	}
+	for _, guard := range s.guards {
+		guard.value.keepOptional = guard.name != ""
+		t := tc.expr(guard.value, yesScope, Type{})
+		if guard.name == "" {
+			tc.require(guard.value, t, typeBasic("bool"), " in if let guard")
+			continue
+		}
+		elem, ok := t.OptionalElem()
+		if !ok && !t.IsZero() {
+			tc.diags.reportCode(guard.pos, CodeSemanticError, "if let requires optional value")
+		}
+		yesScope.declare(guard.name, elem, false)
+		recordTypeSpan(tc.c, guard.namePos, guard.name, elem)
+	}
 	// Only an immutable local remains proven present throughout the branch.
 	noScope := newTypedScope(scope)
 	if c := s.value; s.name == "" && (c.atom == "!=" || c.atom == "==") {
@@ -1163,6 +1177,9 @@ func (tc *typeChecker) expr(e *expr, scope *typedScope, want Type) Type {
 		e.keepOptional = true
 	}
 	typ := tc.exprInner(e, scope, want)
+	if e.labels != nil && (e.call == nil || e.call.kind != callGofaFree && e.call.kind != callGofaMethod) {
+		tc.diags.reportCode(e.pos, CodeSemanticError, "named arguments require a declared Gofa function or method")
+	}
 	typ = tc.adaptGoResult(e, typ, want)
 	if !typ.IsZero() && !isVoidType(typ) && tc.c != nil {
 		e.typ = typ
@@ -1593,6 +1610,13 @@ func (tc *typeChecker) recordExpr(e *expr, scope *typedScope) Type {
 			continue
 		}
 		tc.require(e.args[i], actual, want, " in field "+name)
+	}
+	if e.update != nil {
+		want := typeNamed(rec.name, e.types)
+		actual := tc.expr(e.update, scope, want)
+		tc.require(e.update, actual, want, " in struct update")
+		e.recordPlan = plan
+		return want
 	}
 	for _, f := range rec.fields {
 		if provided[f.name] {
@@ -2132,6 +2156,10 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 			}
 			return typeBasic("bool")
 		}
+		if lt.Equal(rt) && tc.moneyType(lt) {
+			e.moneyOp = "compare"
+			return typeBasic("bool")
+		}
 		if !lt.Equal(rt) || !tc.isOrderedType(lt) {
 			tc.diags.reportCode(e.pos, "gofa.semantic-error", "cannot compare %s and %s with %s", lt, rt, op)
 		}
@@ -2143,6 +2171,21 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 				tc.diags.reportCode(e.pos, "gofa.semantic-error", "expression has no value")
 			}
 			return Type{}
+		}
+		if tc.moneyType(lt) {
+			switch {
+			case op == "+" && lt.Equal(rt):
+				e.moneyOp = "Plus"
+			case op == "-" && lt.Equal(rt):
+				e.moneyOp = "Minus"
+			case op == "*" && (rt.IsNamed("int") || rt.IsNamed("int64")):
+				e.moneyOp = "Times"
+			default:
+				tc.diags.reportCode(e.pos, CodeSemanticError, "invalid Money operation: %s %s %s", lt, op, rt)
+				return Type{}
+			}
+			tc.checkThrow(e.pos)
+			return lt
 		}
 		if op == "+" && tc.isStringType(lt) && tc.isStringType(rt) {
 			if !lt.Equal(rt) {
@@ -2259,6 +2302,10 @@ func (tc *typeChecker) comparableOperands(lt, rt Type) bool {
 }
 
 func (tc *typeChecker) callExpr(e *expr, scope *typedScope) Type {
+	if e.safe && tc.isPackageExpr(e.base, scope) {
+		tc.diags.reportCode(e.pos, CodeSemanticError, "?. requires optional receiver")
+		return Type{}
+	}
 	if e.base == nil && e.atom == "channel" {
 		return tc.channelCall(e, scope)
 	}
@@ -2394,6 +2441,7 @@ func (tc *typeChecker) callGofaFree(e *expr, scope *typedScope, f *function) Typ
 	}
 	e.target = f
 	tc.resolveCall(e, callGofaFree)
+	tc.orderNamed(e, f.params)
 	if f.owner == "" && len(f.generic) > 0 {
 		return tc.callGeneric(e, scope, f)
 	}
@@ -3063,11 +3111,36 @@ func (tc *typeChecker) callableField(receiver Type, name string) (*selectorPlan,
 }
 
 func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
-	if e.safe {
-		tc.diags.reportCode(e.pos, CodeSemanticError, "?. supports field access only; use if let for method calls")
+	receiver := tc.expr(e.base, scope, Type{})
+	if !e.safe {
+		return tc.resolvedMethod(e, scope, receiver)
+	}
+	elem, ok := receiver.OptionalElem()
+	if !ok {
+		tc.diags.reportCode(e.pos, CodeSemanticError, "?. requires optional receiver")
 		return Type{}
 	}
-	receiver := tc.expr(e.base, scope, Type{})
+	if e.deferred || e.async || e.raw {
+		tc.diags.reportCode(e.pos, CodeSemanticError, "optional method call cannot be deferred, asynchronous or raw")
+		return Type{}
+	}
+	e.safe = false
+	result := tc.resolvedMethod(e, scope, elem)
+	e.safe = true
+	if e.target != nil && e.target.mutable || e.call != nil && e.call.kind == callCollection && (e.atom == "push" || e.atom == "remove") {
+		tc.diags.reportCode(e.pos, CodeSemanticError, "optional call requires a non-mutating method")
+	}
+	if result.kind == kindTuple {
+		tc.diags.reportCode(e.pos, CodeSemanticError, "optional call cannot return a tuple")
+		return Type{}
+	}
+	if !tc.usable(result) || result.IsOptional() {
+		return result
+	}
+	return typeOptional(result)
+}
+
+func (tc *typeChecker) resolvedMethod(e *expr, scope *typedScope, receiver Type) Type {
 	if receiver.IsZero() || isVoidType(receiver) {
 		for _, a := range e.args {
 			tc.expr(a, scope, Type{})
@@ -3092,6 +3165,7 @@ func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
 		}
 		tc.c.use(e.atom, MethodSymbol, f.namePos, site, f.public, false)
 		tc.resolveCall(e, callGofaMethod)
+		tc.orderNamed(e, f.params)
 		if len(e.types) > 0 {
 			tc.diags.reportCode(e.pos, "gofa.semantic-error", "not a generic function")
 		}
@@ -3237,7 +3311,7 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		return Type{}, true
 	}
 	arity := 1
-	if e.atom == "len" || e.atom == "clone" || e.atom == "bytes" || e.atom == "runes" || e.atom == "byteLen" {
+	if e.atom == "sum" && len(e.args) == 0 || e.atom == "len" || e.atom == "clone" || e.atom == "bytes" || e.atom == "runes" || e.atom == "byteLen" {
 		arity = 0
 	}
 	if len(e.args) != arity {
@@ -3309,6 +3383,30 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 		actual := tc.expr(e.args[0], scope, typeBasic("int"))
 		tc.require(e.args[0], actual, typeBasic("int"), " in take")
 		return receiver, true
+	case "sum":
+		result := elem
+		if len(e.args) > 0 {
+			result = tc.callbackLambda(e.args[0], elem, scope, Type{})
+		}
+		if !tc.isNumericType(result) {
+			tc.diags.reportCode(e.pos, CodeSemanticError, "sum requires a numeric value")
+		}
+		return result, true
+	case "find", "any", "all":
+		tc.callbackLambda(e.args[0], elem, scope, typeBasic("bool"))
+		if e.atom == "find" {
+			if elem.IsOptional() {
+				tc.diags.reportCode(e.pos, CodeSemanticError, "nested optional value")
+			}
+			return typeOptional(elem), true
+		}
+		return typeBasic("bool"), true
+	case "flatMap":
+		result := tc.callbackLambda(e.args[0], elem, scope, Type{})
+		if _, ok := result.ListElem(); !ok {
+			tc.diags.reportCode(e.pos, CodeSemanticError, "flatMap requires a List result")
+		}
+		return result, true
 	case "sortedBy":
 		tc.callbackLambda(e.args[0], elem, scope, Type{})
 		return receiver, true
@@ -3977,4 +4075,15 @@ func (tc *typeChecker) goTypeOf(t Type) types.Type {
 		return types.NewPointer(elem)
 	}
 	return nil
+}
+
+// Only the embedded std/money package owns the checked arithmetic contract.
+func (tc *typeChecker) moneyType(t Type) bool {
+	alias, name, ok := strings.Cut(t.name, ".")
+	if !ok || name != "Money" {
+		return false
+	}
+	pkg := tc.c.packages[alias]
+	r, ok := tc.c.imp.(*resolver)
+	return ok && pkg != nil && pkg.Path() == r.stdlibImportPath("money")
 }

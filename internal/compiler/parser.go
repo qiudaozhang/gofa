@@ -91,6 +91,7 @@ type recordDestructurePlan struct {
 }
 
 type statement struct {
+	guards                                   []statement
 	bodyStart, bodyEnd, otherStart, otherEnd int
 	valueEnd                                 int
 	recordPlan                               *recordDestructurePlan
@@ -132,6 +133,11 @@ type selectorPlan struct {
 }
 
 type expr struct {
+	labels      []string
+	sourceOrder []int
+	update      *expr
+	moneyOp     string
+
 	scopeStart, scopeEnd, recoveryStart, recoveryEnd int
 	// Enum constructors, record literals, selectors and match subjects are
 	// resolved by the type checker before lowering.
@@ -1005,7 +1011,24 @@ func (p *parser) ifStatement(st statement) statement {
 		st.name = p.ident()
 		p.need("=")
 	}
-	st.value = p.expression(0)
+	if st.name == "" {
+		st.value = p.expression(0)
+	} else {
+		st.value = p.expression(2)
+		for p.take("&&") {
+			if len(st.guards) >= maxParseDepth {
+				fail(p.pos, "if let chain exceeds %d", maxParseDepth)
+			}
+			guard := statement{pos: p.pos}
+			if p.take("let") {
+				guard.namePos = p.pos
+				guard.name = p.ident()
+				p.need("=")
+			}
+			guard.value = p.expression(2)
+			st.guards = append(st.guards, guard)
+		}
+	}
 	var span sourceRange
 	st.body, span = p.blockRange()
 	st.bodyStart, st.bodyEnd = span.start, span.end
@@ -1244,6 +1267,19 @@ func (p *parser) items(end string, call *expr) []*expr {
 		}
 		mut := p.take("mut")
 		a := p.expression(0)
+		if call != nil && p.take(":") {
+			if mut || !isSimpleIdentifier(a) || !token.IsIdentifier(a.atom) {
+				fail(a.pos, "expected parameter name")
+			}
+			if call.labels == nil {
+				call.labels = make([]string, len(items))
+			}
+			call.labels = append(call.labels, a.atom)
+			mut = p.take("mut")
+			a = p.expression(0)
+		} else if call != nil && call.labels != nil {
+			fail(a.pos, "positional argument after named argument")
+		}
 		a.mutable = mut
 		items = append(items, a)
 		if !p.take(",") {
@@ -1479,6 +1515,8 @@ func (p *parser) recordFieldsAhead() bool {
 	look.Init(strings.NewReader(p.source[p.cursor:]))
 	look.Error = func(*scanner.Scanner, string) {} // the main scanner reports errors
 	switch look.Scan() {
+	case '.':
+		return look.Scan() == '.'
 	case '}':
 		return true
 	case scanner.Ident:
@@ -1493,6 +1531,13 @@ func (p *parser) recordFieldsAhead() bool {
 func (p *parser) recordLiteral(e *expr) {
 	e.kind = "record"
 	for !p.take("}") {
+		if p.take(".") {
+			p.need(".")
+			e.update = p.expression(0)
+			p.take(",")
+			p.need("}")
+			break
+		}
 		pos := p.pos
 		v := &expr{pos: pos, atomPos: pos, atom: p.ident(), shorthand: true}
 		e.names = append(e.names, v.atom)
