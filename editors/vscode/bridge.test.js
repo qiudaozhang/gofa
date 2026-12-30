@@ -41,7 +41,11 @@ const vscode={
     },
     window:{createOutputChannel:()=>({append(){},appendLine(){}}),showErrorMessage:e=>{throw Error(e)}},
     languages:new Proxy({createDiagnosticCollection:()=>({set:(_,list)=>diagnostics=list,delete(){}})},{
-        get(target,key){return target[key] || ((_,p)=>{providers[key]=p})}
+        get(target,key){
+            if (key in target) return target[key];
+            if (typeof key === 'symbol' || !String(key).startsWith('register')) throw Error('Unexpected vscode.languages.'+String(key));
+            return (_,p)=>{providers[key]=p};
+        }
     }),
     Uri:{parse:u=>u},WorkspaceEdit:class {
         changes=[];
@@ -80,10 +84,10 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     doc.version++;change({document:doc});
     await complete();
     assert.match(diagnostics[0].message,/unhandled error/);
-    const actions=await providers.registerCodeActionProvider.provideCodeActions(doc,{start:{line:2,character:0},end:{line:2,character:5}},{diagnostics});
+    const actions=await providers.registerCodeActionsProvider.provideCodeActions(doc,{start:{line:2,character:0},end:{line:2,character:5}},{diagnostics});
     assert.ok(actions.length>=1 && actions[0].title.includes('discard'));
     assert.equal(actions[0].edit.changes[0].text,'discard ');
-    const pendingFix=providers.registerCodeActionProvider.provideCodeActions(doc,diagnostics[0].range,{diagnostics});
+    const pendingFix=providers.registerCodeActionsProvider.provideCodeActions(doc,diagnostics[0].range,{diagnostics});
     doc.version++;
     assert.equal((await pendingFix).length,0);
     text='fn main() {\nprintln(7)\n}\n';
