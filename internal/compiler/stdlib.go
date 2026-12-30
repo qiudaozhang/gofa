@@ -21,6 +21,9 @@ var stdlibFiles embed.FS
 //go:embed stdlibsrc/json/strict.go.txt
 var strictJSONSource string
 
+//go:embed stdlibsrc/sql/scan.go.txt
+var scanSQLSource string
+
 func standardLibrarySource(name string) ([]byte, error) {
 	if name == "" || strings.ContainsAny(name, "/\\.:") || name[0] == '_' {
 		return nil, fmt.Errorf("unknown standard library package %q", name)

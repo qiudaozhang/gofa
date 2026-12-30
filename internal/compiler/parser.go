@@ -56,12 +56,12 @@ type record struct {
 	fields  []field
 }
 type field struct {
-	jsonName string
-	name     string
-	typ      Type
-	initial  *expr
-	public   bool
-	pos      scanner.Position
+	jsonName, dbName string
+	name             string
+	typ              Type
+	initial          *expr
+	public           bool
+	pos              scanner.Position
 }
 type param struct {
 	name    string
@@ -159,6 +159,7 @@ type expr struct {
 	async                               bool
 	raw, deferred                       bool
 	expectThrow, keepOptional, narrowed bool
+	widenInt                            bool
 	base, index                         *expr
 	kind                                string
 	names                               []string
@@ -345,6 +346,7 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 		if p.take("struct") {
 			recPos := p.pos
 			jsonKeys := map[string]bool{}
+			dbKeys := map[string]bool{}
 			rec := &record{public: public, pos: recPos, name: p.ident(), generic: p.typeParams()}
 			p.need("{")
 			for !p.take("}") {
@@ -363,7 +365,33 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 				field := field{name: p.ident(), public: pub, pos: fieldPos}
 				p.need(":")
 				field.typ = p.typeName()
-				field.jsonName = p.jsonFieldName(field)
+				for p.take("@") {
+					switch p.word {
+					case "json":
+						if field.jsonName != "" {
+							fail(p.pos, "duplicate @json")
+						}
+						field.jsonName = p.fieldTag(field, "json", "JSON")
+					case "db":
+						if field.dbName != "" {
+							fail(p.pos, "duplicate @db")
+						}
+						field.dbName = p.fieldTag(field, "db", "SQL")
+					default:
+						fail(p.pos, "expected json or db field tag")
+					}
+				}
+				if pub && field.dbName != "-" {
+					key := field.dbName
+					if key == "" {
+						key = field.goName()
+					}
+					key = strings.ToLower(key)
+					if prior, ok := dbKeys[key]; ok && (prior || field.dbName != "") {
+						fail(fieldPos, "duplicate SQL field name %q", key)
+					}
+					dbKeys[key] = field.dbName != ""
+				}
 				if pub && field.jsonName != "-" {
 					key := field.jsonName
 					if key == "" {
@@ -569,14 +597,28 @@ func scanGofaString(source string, start, nesting int) (int, error) {
 	if start >= len(source) || source[start] != '"' {
 		return 0, errors.New("expected string")
 	}
-	for i := start + 1; i < len(source); {
+	multi := strings.HasPrefix(source[start:], tripleQuote)
+	i := start + 1
+	if multi {
+		i += 2
+	}
+	for i < len(source) {
 		switch source[i] {
 		case '\\':
 			i += 2
 		case '\n':
-			return 0, errors.New("unterminated string")
+			if !multi {
+				return 0, errors.New("unterminated string")
+			}
+			i++
 		case '"':
-			return i + 1, nil
+			if !multi {
+				return i + 1, nil
+			}
+			if strings.HasPrefix(source[i:], tripleQuote) {
+				return i + 3, nil
+			}
+			i++
 		case '$':
 			if i+1 < len(source) && source[i+1] == '{' {
 				end, err := scanInterpolationBrace(source, i+1, nesting)
@@ -686,23 +728,20 @@ func scanInterpolationBrace(source string, open, nesting int) (int, error) {
 	return 0, errors.New("unterminated interpolation")
 }
 
-func (p *parser) jsonFieldName(f field) string {
-	if !p.take("@") {
-		return ""
-	}
-	p.need("json")
+func (p *parser) fieldTag(f field, tag, label string) string {
+	p.need(tag)
 	p.need("(")
 	key, err := strconv.Unquote(p.word)
 	if err != nil || key == "" || !strings.HasPrefix(p.word, "\"") {
-		fail(p.pos, "expected a non-empty JSON field name")
+		fail(p.pos, "expected a non-empty %s field name", label)
 	}
 	for _, ch := range key {
 		if !unicode.IsLetter(ch) && !unicode.IsDigit(ch) && !strings.ContainsRune("_-.", ch) {
-			fail(p.pos, "invalid JSON field name %q", key)
+			fail(p.pos, "invalid %s field name %q", label, key)
 		}
 	}
 	if !f.public {
-		fail(f.pos, "@json requires a pub field")
+		fail(f.pos, "@%s requires a pub field", tag)
 	}
 	p.next()
 	p.need(")")
@@ -1244,6 +1283,9 @@ func (p *parser) expression(min int) *expr {
 	e := &expr{pos: pos, atom: p.word, atomPos: p.pos}
 	switch p.tok {
 	case scanner.Int, scanner.Float, scanner.String, scanner.RawString, scanner.Char:
+		if strings.HasPrefix(e.atom, tripleQuote) && !strings.Contains(e.atom, "${") {
+			e.atom = strconv.Quote(multilineText(e.atom[3 : len(e.atom)-3]))
+		}
 		p.next()
 	case scanner.Ident:
 		if p.take("match") {
@@ -1333,6 +1375,16 @@ func (p *parser) expression(min int) *expr {
 		}
 	}
 	for {
+		// A checked unwrap is shorthand for lazy error propagation.
+		if p.word == "!" && p.lastEnd == p.pos.Offset {
+			checkChain()
+			at := p.pos
+			p.next()
+			msg := &expr{pos: at, atom: strconv.Quote(fmt.Sprintf("missing optional value at line %d", at.Line))}
+			cause := &expr{pos: at, atom: "error", args: []*expr{msg}}
+			e = &expr{pos: pos, atom: "??", left: e, right: &expr{pos: at, kind: "raise", right: cause}}
+			continue
+		}
 		if p.take("[") {
 			checkChain()
 			e = &expr{pos: pos, kind: "index", base: e}

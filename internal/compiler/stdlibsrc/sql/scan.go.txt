@@ -1,0 +1,96 @@
+// Build the mapping once, then let database/sql perform checked conversions.
+// A failed conversion, cursor error or Close error leaves target untouched.
+func ScanInto[T any](rows *dbsql.Rows, target *[]T) (err error) {
+	defer rows.Close()
+	typ := reflect.TypeOf((*T)(nil)).Elem()
+	if typ.Kind() != reflect.Struct {
+		return fmt.Errorf("SQL scan requires a struct, got %s", typ)
+	}
+	columns, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	fields := make(map[string]int)
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		name := f.Tag.Get("db")
+		if !f.IsExported() || name == "-" {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		name = strings.ToLower(name)
+		if _, exists := fields[name]; exists {
+			return fmt.Errorf("duplicate SQL field %q", name)
+		}
+		fields[name] = i
+	}
+	index := make([]int, len(columns))
+	for i, col := range columns {
+		key := strings.ToLower(col)
+		field, ok := fields[key]
+		if !ok {
+			return fmt.Errorf("unknown or duplicate SQL column %q", col)
+		}
+		index[i] = field
+		delete(fields, key)
+	}
+	if len(fields) > 0 {
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			name := f.Tag.Get("db")
+			if name == "" {
+				name = f.Name
+			}
+			if j, ok := fields[strings.ToLower(name)]; ok && j == i {
+				return fmt.Errorf("missing SQL column %q", name)
+			}
+		}
+	}
+	// Scan into **T even for required fields. Some native targets
+	// (notably []byte and any) would silently accept NULL otherwise.
+	type optional interface{ GofaOptionalTarget() any }
+	slots := make([]any, len(index))
+	nullable := make([]bool, len(index))
+	sample := reflect.New(typ).Elem()
+	for i, j := range index {
+		ptr := sample.Field(j).Addr()
+		if opt, ok := ptr.Interface().(optional); ok {
+			ptr = reflect.ValueOf(opt.GofaOptionalTarget())
+			nullable[i] = true
+		}
+		slots[i] = reflect.New(ptr.Type()).Interface()
+	}
+	result := make([]T, 0)
+	for rows.Next() {
+		if err := rows.Scan(slots...); err != nil {
+			return err
+		}
+		var record T
+		row := reflect.ValueOf(&record).Elem()
+		for i, j := range index {
+			ptr := reflect.ValueOf(slots[i]).Elem()
+			if ptr.IsNil() {
+				if nullable[i] {
+					continue
+				}
+				return fmt.Errorf("SQL column %q is NULL", columns[i])
+			}
+			dest := row.Field(j)
+			if nullable[i] {
+				dest = reflect.ValueOf(dest.Addr().Interface().(optional).GofaOptionalTarget()).Elem()
+			}
+			dest.Set(ptr.Elem())
+		}
+		result = append(result, record)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	*target = result
+	return nil
+}

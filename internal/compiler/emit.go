@@ -394,6 +394,13 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	for _, f := range prog.funcs {
 		c.generate(f)
 	}
+	var body strings.Builder
+	body.WriteString(declarations.String())
+	c.emitData(&body, prog)
+	c.emitAdapters(&body)
+	if c.helpers["jsonOption"] {
+		c.imports["encoding/json"] = "__gofaJSON"
+	}
 	var missing []string
 	for name := range c.imports {
 		if imp.exports[name] == "" {
@@ -407,19 +414,14 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	} else if err := imp.loadExports(missing); err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"fmt", "os", "errors", "sort", "cmp", "maps", "slices", "strconv"} {
+	for _, name := range []string{"fmt", "os", "errors", "sort", "cmp", "maps", "slices", "strconv", "encoding/json"} {
 		if alias := c.imports[name]; alias != "" {
 			addImport(fmt.Sprintf("import %s %q\n", alias, name), scanner.Position{})
 		}
 	}
-	var body strings.Builder
-	body.WriteString(declarations.String())
-	c.emitData(&body, prog)
-	c.emitAdapters(&body)
 	if c.helpers["jsonOption"] {
-		addImport("import __gofaJSON \"encoding/json\"\n", scanner.Position{})
 		body.WriteString(`
-func (v *__gofaOption[T]) GofaJSONTarget() any {v.ok=true;return &v.item}
+func (v *__gofaOption[T]) GofaOptionalTarget() any {v.ok=true;return &v.item}
 func (v __gofaOption[T]) MarshalJSON() ([]byte,error){
     if !v.ok{return []byte("null"),nil}
     return __gofaJSON.Marshal(v.item)
@@ -454,6 +456,12 @@ func (v *__gofaOption[T]) UnmarshalJSON(data []byte) error {
 }`)
 	}
 	for _, f := range prog.funcs {
+		if prog.embeddedStdlib == "sql" && f.key() == "scanInto" {
+			addImport("import \"strings\"\n", scanner.Position{})
+			addImport("import \"fmt\"\n", scanner.Position{})
+			body.WriteString(scanSQLSource)
+			continue
+		}
 		if prog.embeddedStdlib == "json" && f.key() == "unmarshalStrict" {
 			addImport("import \"reflect\"\n", scanner.Position{})
 			addImport("import \"fmt\"\n", scanner.Position{})

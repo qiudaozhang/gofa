@@ -3,6 +3,10 @@
   "patterns":[
     {"name":"comment.line.double-slash.gofa","match":"//.*$"},
     {"name":"comment.block.gofa","begin":"/\\*","end":"\\*/"},
+    {"name":"string.quoted.triple.gofa","begin":"\"\"\"","end":"\"\"\"","patterns":[
+      {"match":"\\\\.","name":"constant.character.escape.gofa"},
+      {"begin":"\\$\\{","end":"\\}","name":"meta.interpolation.gofa","patterns":[{"include":"$self"}]}
+    ]},
     {"name":"string.quoted.double.gofa","begin":"\"","end":"\"","patterns":[
       {"match":"\\\\.","name":"constant.character.escape.gofa"},
       {"begin":"\\$\\{","end":"\\}","name":"meta.interpolation.gofa","patterns":[{"include":"$self"}]}

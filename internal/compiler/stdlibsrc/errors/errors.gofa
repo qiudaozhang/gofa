@@ -6,3 +6,41 @@ import "fmt" as gofmt
 pub fn is(err: error, target: error) -> bool => goerrors.Is(err, target)
 
 pub fn message(err: error) -> string => gofmt.Sprint(err)
+
+// The numeric code is stable across changes to the user-facing message.
+pub struct BusinessError {
+    pub code: int
+    pub message: string
+
+    pub fn Error() -> string => self.message
+}
+
+pub fn coded(code: int, message: string) -> error {
+    return BusinessError { code: code, message: message }
+}
+
+pub fn wrapCode(code: int, message: string, cause: error) -> error {
+    return gofmt.Errorf("%w: %w", coded(code, message), cause)
+}
+
+pub fn asBusiness(err: error) -> BusinessError? {
+    var business = BusinessError { code: 0, message: "" }
+    if goerrors.As(err, mut business) {
+        return business
+    }
+    return nil
+}
+
+pub fn code(err: error) -> int? {
+    if let business = asBusiness(err) {
+        return business.code
+    }
+    return nil
+}
+
+pub fn hasCode(err: error, expected: int) -> bool {
+    if let actual = code(err) {
+        return actual == expected
+    }
+    return false
+}

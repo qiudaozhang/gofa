@@ -12,7 +12,7 @@ func UnmarshalStrict[T any](text string, target *T) error {
 	return nil
 }
 
-type optionalTarget interface{ GofaJSONTarget() any }
+type optionalTarget interface{ GofaOptionalTarget() any }
 
 // Stream object members before converting to a map to retain duplicate keys.
 func strictObject(raw codec.RawMessage, path string, visit func(string, codec.RawMessage) error) error {
@@ -48,7 +48,7 @@ func strictValue(raw codec.RawMessage, dst reflect.Value, path string) error {
 		if null {
 			return nil
 		}
-		return strictValue(raw, reflect.ValueOf(opt.GofaJSONTarget()).Elem(), path)
+		return strictValue(raw, reflect.ValueOf(opt.GofaOptionalTarget()).Elem(), path)
 	}
 	if null {
 		return fmt.Errorf("%s: unexpected null", path)

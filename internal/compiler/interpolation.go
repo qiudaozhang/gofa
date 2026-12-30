@@ -85,10 +85,25 @@ func (e *expr) stringParts() []stringPart {
 	if len(e.atom) < 2 || e.atom[0] != '"' || e.atom[len(e.atom)-1] != '"' {
 		fail(e.pos, "invalid string")
 	}
-	raw := e.atom[1 : len(e.atom)-1]
+	width := 1
+	multi := strings.HasPrefix(e.atom, tripleQuote)
+	if multi {
+		width = 3
+	}
+	raw := e.atom[width : len(e.atom)-width]
+	start, end, indent := 0, len(raw), ""
+	if multi {
+		start, end, indent = multilineLayout(raw)
+	}
 	var parts []stringPart
 	appendLiteral := func(from, to int) {
+		from, to = max(from, start), min(to, end)
 		if from >= to {
+			return
+		}
+		if multi {
+			text := multilineChunk(raw[from:to], indent, from == start)
+			parts = append(parts, stringPart{literal: text})
 			return
 		}
 		text, err := strconv.Unquote(`"` + raw[from:to] + `"`)
@@ -100,7 +115,7 @@ func (e *expr) stringParts() []stringPart {
 		}
 	}
 	chunkStart := 0
-	base := advancePosition(e.pos, e.atom[:1])
+	base := advancePosition(e.pos, e.atom[:width])
 	lastStart := 0
 	for i := 0; i < len(raw); {
 		if raw[i] == '\\' {
@@ -148,4 +163,59 @@ func (e *expr) stringParts() []stringPart {
 	appendLiteral(chunkStart, len(raw))
 	e.parts = parts
 	return parts
+}
+
+const tripleQuote = `"""`
+
+// Remove the framing newlines and common indentation without changing
+// the source offsets used to parse embedded expressions.
+func multilineLayout(raw string) (int, int, string) {
+	start, end := 0, len(raw)
+	if strings.HasPrefix(raw, "\r\n") {
+		start = 2
+	} else if strings.HasPrefix(raw, "\n") {
+		start = 1
+	}
+	if start == 0 {
+		return start, end, ""
+	}
+	if i := strings.LastIndexByte(raw, '\n'); i >= 0 && strings.Trim(raw[i+1:], " \t") == "" {
+		end = i
+		if end > 0 && raw[end-1] == '\r' {
+			end--
+		}
+		end = max(start, end)
+	}
+	prefix := ""
+	first := true
+	for _, line := range strings.Split(raw[start:end], "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		if first {
+			prefix = indent
+			first = false
+		}
+		for !strings.HasPrefix(indent, prefix) {
+			prefix = prefix[:len(prefix)-1]
+		}
+	}
+	return start, end, prefix
+}
+
+func multilineChunk(s, indent string, atStart bool) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if atStart {
+		s = strings.TrimPrefix(s, indent)
+	}
+	if indent != "" {
+		s = strings.ReplaceAll(s, "\n"+indent, "\n")
+	}
+	return strings.ReplaceAll(s, `\"""`, tripleQuote)
+}
+
+func multilineText(raw string) string {
+	start, end, indent := multilineLayout(raw)
+	return multilineChunk(raw[start:end], indent, true)
 }

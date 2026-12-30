@@ -366,6 +366,10 @@ func (tc *typeChecker) adaptGoResult(e *expr, actual, want Type) Type {
 		e.call.tupleModes = modes
 		return want
 	}
+	if !e.mutable && actual.IsNamed("int") && want.IsNamed("int64") {
+		e.widenInt = true
+		return want
+	}
 	mode := tc.resultMode(actual, want)
 	// Ordinary T -> T? promotion is already handled by expected().
 	if mode == goConvertBasic {
@@ -395,8 +399,11 @@ func (tc *typeChecker) nonNilGoCall(e *expr) bool {
 			return false
 		}
 		switch pkg.Path() + "." + e.atom {
-		case "strings.Split", "strings.SplitAfter", "io.ReadAll",
-			"database/sql.Open", "net/http.Get", "net/http.Post", "net/http.PostForm",
+		case "fmt.Errorf", "strings.Split", "strings.SplitAfter", "io.ReadAll",
+			"database/sql.Open", "context.Background", "context.TODO",
+			"net/http/httptest.NewServer", "net/http/httptest.NewTLSServer",
+			"github.com/redis/go-redis/v9.ParseURL", "github.com/redis/go-redis/v9.NewClient",
+			"net/http.Get", "net/http.Post", "net/http.PostForm",
 			"net/http/httptest.NewRequest", "net/http/httptest.NewRecorder":
 			return true
 		}
@@ -416,9 +423,11 @@ func (tc *typeChecker) nonNilGoCall(e *expr) bool {
 		switch named.Obj().Pkg().Path() + "." + named.Obj().Name() {
 		case "database/sql.DB", "database/sql.Conn", "database/sql.Tx", "database/sql.Stmt":
 			switch e.atom {
-			case "QueryRow", "QueryRowContext", "Query", "QueryContext":
+			case "QueryRow", "QueryRowContext", "Query", "QueryContext", "Exec", "ExecContext":
 				return true
 			}
+		case "net/http/httptest.ResponseRecorder":
+			return e.atom == "Header"
 		case "net/http.Client":
 			switch e.atom {
 			case "Get", "Post", "PostForm", "Do":

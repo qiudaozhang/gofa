@@ -16,13 +16,30 @@ func Format(file string, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	var s scanner.Scanner
-	s.Init(bytes.NewReader(data))
+	source := string(data)
+	s.Init(strings.NewReader(source))
 	s.Mode &^= scanner.SkipComments
 	levels := map[int]int{}
 	protected := map[int]bool{}
 	depth := 0
 	for tok := s.Scan(); tok != scanner.EOF; tok = s.Scan() {
 		line := s.Position.Line
+		if tok == scanner.String && strings.HasPrefix(source[s.Position.Offset:], tripleQuote) {
+			end, err := scanGofaString(source, s.Position.Offset, 0)
+			if err != nil {
+				return nil, err
+			}
+			for s.Pos().Offset < end {
+				s.Next()
+			}
+			for i := line + 1; i <= s.Pos().Line; i++ {
+				protected[i] = true
+			}
+			if _, ok := levels[line]; !ok {
+				levels[line] = depth
+			}
+			continue
+		}
 		if tok == '}' || tok == ']' || tok == ')' {
 			depth--
 		}

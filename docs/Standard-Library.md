@@ -120,6 +120,8 @@ M17 首批包与 M18 日常应用包如下。所有示例和失败路径由 [m17
 | `is(err, target) -> bool` | 沿 `wrap`/Go 错误链判断目标；`nil` 按 Go `errors.Is` 语义处理 | 只读错误值 | `errors.Is` |
 | `message(err) -> string` | 返回错误的打印文本；不修改错误链 | 新字符串 | `fmt.Sprint(err)` |
 
+`BusinessError` 公开 `code: int` 和 `message: string`。用 `coded(code, message)` 创建错误，`wrapCode(code, message, cause)` 同时保留原因。两者均返回 `error`。用 `asBusiness(err) -> BusinessError?` 或 `code(err) -> int?` 提取错误链上第一个业务错误或其代码。未找到时返回 nil。`hasCode(err, expected) -> bool` 比较该代码。对外响应可使用业务消息，避免直接回传可能含有内部细节的完整原因链。
+
 错误包装直接使用语言内建 `wrap(err, message)`（保留 `%w` 原因链）；测试验证多层包装后 `errors.is` 仍能识别原始错误，且 `fs.notExist` 对缺失文件包装链返回 `true`。
 
 ## `std/time`
@@ -324,7 +326,11 @@ missing
 
 `money.parse` 将可带正负号的十进制文本转成 i64 分，允许首尾空白，拒绝指数、超过两位的小数或越界金额。`format` 固定输出两位小数。`add`、`subtract` 和按非负整数数量计算的 `multiply` 都会检查溢出。写入 DECIMAL 前还要检查目标列的精度范围。
 
-## 开发版 SQL
+## SQL 结构体与 Map 查询
+
+`sql.queryAs<T>(ctx, db, statement, args) -> List<T> throws` 使用调用方连接池和参数列表。`sql.scanAs<T>(rows)` 接收现有结果集。两者返回完整的结构体列表。`sql.scanInto<T>(rows, mut target)` 仅在成功后替换目标列表。扫描函数接管并关闭 Rows，空结果返回空列表。
+
+按列名与公开字段名进行不区分大小写的匹配。使用 `@db("user_id")` 覆盖默认列名，`@db("-")` 忽略字段。可同时使用 `@json`。每个参与映射的字段都需要对应列，可选字段允许 SQL NULL。重复列、未知列、缺列、非可选字段收到 NULL 以及驱动转换失败均返回错误。列和类型在运行时检查。金额建议先将 DECIMAL 扫描为字符串再用 `std/money` 解析。见[完整示例](Beta-0.0.6.md)。
 
 `import std "sql"` 使用已注册的 Go 驱动和调用方提供的连接池。`sql.query(ctx, db, statement, args)` 接受 `List<any>` 参数，返回完整的行列表。大结果集应分页。列名重复会报错，使用 AS 区分别名。`sql.scan(rows)` 和 `sql.scanWith(rows, normalize)` 接管并关闭 Rows，后者对每个单元调用转换函数。默认保留驱动类型，DECIMAL 字节可用 `row.stringValue` 读取。
 

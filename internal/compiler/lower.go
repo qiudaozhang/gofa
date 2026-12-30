@@ -213,6 +213,9 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 
 func (g *lowerer) eval(e *expr) value {
 	v := g.evalValue(e)
+	if e.widenInt {
+		return value{irCallNamed("int64", v.code), typeBasic("int64")}
+	}
 	if e.narrowed {
 		return value{irSel(v.code, "item"), e.typ}
 	}

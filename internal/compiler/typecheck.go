@@ -13,9 +13,10 @@ import (
 )
 
 type typedBinding struct {
-	present bool
-	typ     Type
-	mutable bool
+	present    bool
+	contracted bool
+	typ        Type
+	mutable    bool
 }
 
 type typedScope struct {
@@ -701,6 +702,12 @@ func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
 		return
 	}
 	scope.declare(name, actual, s.mutable)
+	// Keep older two-step unwraps valid when a newly reviewed API now
+	// infers a non-optional result. Do not relax ?? for arbitrary values.
+	if b, ok := scope.names[name]; ok && s.value.call != nil && s.value.call.goSig != nil && !actual.IsOptional() && tc.nonNilGoCall(s.value) {
+		b.contracted = true
+		scope.names[name] = b
+	}
 	recordTypeSpan(tc.c, s.namePos, name, actual)
 }
 
@@ -1259,6 +1266,10 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 		return tc.contextualBasic(want, typeBasic("int"), "int")
 	}
 	if b, ok := scope.lookup(atom); ok {
+		if b.contracted && e.keepOptional && want.IsZero() {
+			e.goResult = goLiftNil
+			return typeOptional(b.typ)
+		}
 		if b.present && !want.IsZero() && !want.IsOptional() {
 			if elem, ok := b.typ.OptionalElem(); ok && tc.assignable(elem, want) {
 				e.narrowed = true
@@ -2179,7 +2190,15 @@ func (tc *typeChecker) binaryOperands(e *expr, scope *typedScope) (Type, Type) {
 		rt := tc.expr(e.right, scope, Type{})
 		return lt, rt
 	}
-	return tc.expr(e.left, scope, Type{}), tc.expr(e.right, scope, Type{})
+	lt, rt := tc.expr(e.left, scope, Type{}), tc.expr(e.right, scope, Type{})
+	if lt.IsNamed("int") && rt.IsNamed("int64") {
+		e.left.widenInt = true
+		lt = rt
+	} else if rt.IsNamed("int") && lt.IsNamed("int64") {
+		e.right.widenInt = true
+		rt = lt
+	}
+	return lt, rt
 }
 
 func isIntAtom(s string) bool {

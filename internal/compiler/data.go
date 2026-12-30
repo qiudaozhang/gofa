@@ -23,17 +23,21 @@ func (f field) goName() string {
 	return string(unicode.ToUpper(r)) + f.name[n:]
 }
 func (f field) tag() string {
-	if f.jsonName == "" {
-		return ""
+	var tags []string
+	if f.jsonName != "" {
+		tags = append(tags, "json:"+strconv.Quote(f.jsonName))
 	}
-	return "json:" + strconv.Quote(f.jsonName)
+	if f.dbName != "" {
+		tags = append(tags, "db:"+strconv.Quote(f.dbName))
+	}
+	return strings.Join(tags, " ")
 }
 
 func (c *compiler) emitData(src *strings.Builder, prog program) {
 	for _, r := range prog.records {
 		fmt.Fprintf(src, "type %s struct {\n", r.name+typeDeclaration(r.generic))
 		for _, f := range r.fields {
-			if f.public && f.typ.HasOptional() && f.jsonName != "-" {
+			if f.public && f.typ.HasOptional() {
 				c.helpers["jsonOption"] = true
 			}
 			fmt.Fprint(src, f.goName(), " ", f.typ.String())

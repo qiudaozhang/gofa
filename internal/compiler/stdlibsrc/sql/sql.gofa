@@ -82,3 +82,16 @@ pub fn commit(tx: *dbsql.Tx) -> CommitOutcome {
     }
     return CommitOutcome.Committed
 }
+
+// The embedded scanner in scan.go.txt reflects over the concrete row type.
+pub fn scanInto<T>(rows: *dbsql.Rows, mut target: List<T>) -> () throws {}
+
+pub fn scanAs<T>(rows: *dbsql.Rows) -> List<T> throws {
+    var result: List<T> = []
+    scanInto<T>(rows, mut result)
+    return result
+}
+
+pub fn queryAs<T>(ctx: context.Context, db: *dbsql.DB, statement: string, args: List<any>) -> List<T> throws {
+    return scanAs<T>(db.QueryContext(ctx, statement, ...args))
+}
