@@ -131,12 +131,18 @@ func parseLineDirective(rest string) (string, int, int, bool) {
 // directives and aggregates line coverage for project Gofa sources. Generated
 // helpers without a source mapping, standard library virtual files, vendored
 // code and test declarations are excluded.
+//
+// Go coverprofile positions use two conventions depending on the Go toolchain:
+// older releases report adjusted Gofa line numbers, while newer releases keep
+// generated Go line numbers with the mapped filename. Both are normalized back
+// to the explicit //line marks emitted for Gofa statements.
 func gofaSourceCoverage(profilePath, root, module string, generated, mapped map[string][]byte) ([]sourceFileCoverage, error) {
 	blocks, err := parseCoverProfile(profilePath)
 	if err != nil {
 		return nil, err
 	}
 	byImport := map[string]string{}
+	keyLines := map[string][]string{}
 	for key := range generated {
 		if path.Base(key) != "gofa.go" {
 			continue
@@ -147,6 +153,11 @@ func gofaSourceCoverage(profilePath, root, module string, generated, mapped map[
 			importPath = module + "/" + dir
 		}
 		byImport[importPath] = key
+		src := mapped[key]
+		if src == nil {
+			src = generated[key]
+		}
+		keyLines[key] = strings.Split(string(src), "\n")
 	}
 	lineMaps := map[string][]generatedLinePos{}
 	lineMap := func(key string) []generatedLinePos {
@@ -167,27 +178,58 @@ func gofaSourceCoverage(profilePath, root, module string, generated, mapped map[
 	}
 	absRoot = resolvePath(absRoot)
 	files := map[string]map[int]*sourceLineCoverage{}
+	excludedPart := func(part string) bool {
+		return part == "vendor" || part == "__gofa_std" || part == "__gofa_deps" || part == ".git"
+	}
+	cleanRel := func(relSlash string) (string, bool) {
+		if relSlash == "" || relSlash == "." || relSlash == ".." || strings.HasPrefix(relSlash, "../") || strings.HasPrefix(relSlash, "/") {
+			return "", false
+		}
+		if strings.HasSuffix(relSlash, "_test.gofa") {
+			return "", false
+		}
+		for _, part := range strings.Split(relSlash, "/") {
+			if excludedPart(part) {
+				return "", false
+			}
+		}
+		return relSlash, true
+	}
 	projectSource := func(name string) (string, bool) {
 		if name == "" || !filepath.IsAbs(name) {
 			return "", false
 		}
 		clean := resolvePath(filepath.Clean(name))
 		rel, err := filepath.Rel(absRoot, clean)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		if err != nil || filepath.IsAbs(rel) {
 			return "", false
 		}
-		relSlash := filepath.ToSlash(rel)
-		if strings.HasSuffix(relSlash, "_test.gofa") {
-			return "", false
-		}
-		for _, part := range strings.Split(relSlash, "/") {
-			if part == "vendor" || part == "__gofa_std" || part == "__gofa_deps" || part == ".git" {
-				return "", false
-			}
-		}
-		return relSlash, true
+		return cleanRel(filepath.ToSlash(rel))
 	}
+	projectProfileSource := func(name string) (string, bool) {
+		if filepath.IsAbs(name) {
+			return projectSource(name)
+		}
+		if name == module {
+			return "", false
+		}
+		if strings.HasPrefix(name, module+"/") {
+			return cleanRel(strings.TrimPrefix(name, module+"/"))
+		}
+		return "", false
+	}
+	// Decide whether profile positions for mapped .gofa files are generated Go
+	// line numbers or already-adjusted Gofa line numbers.
+	logicalPositions := false
 	for _, block := range blocks {
+		if !strings.HasSuffix(block.file, ".gofa") {
+			continue
+		}
+		rel, ok := projectProfileSource(block.file)
+		if !ok {
+			continue
+		}
+		_ = rel
 		pkg := block.file
 		if slash := strings.LastIndexByte(pkg, '/'); slash >= 0 {
 			pkg = pkg[:slash]
@@ -196,12 +238,113 @@ func gofaSourceCoverage(profilePath, root, module string, generated, mapped map[
 		if !ok {
 			continue
 		}
-		m := lineMap(key)
+		lines := keyLines[key]
+		if block.startLine < 1 || block.endLine > len(lines) ||
+			block.startCol > len(lines[block.startLine-1])+1 ||
+			block.endCol > len(lines[block.endLine-1])+1 {
+			logicalPositions = true
+			break
+		}
+	}
+	logicalMaps := map[string]map[string]map[int]generatedLinePos{}
+	logicalMap := func(key, rel string) map[int]generatedLinePos {
+		if logicalMaps[key] == nil {
+			src := mapped[key]
+			if src == nil {
+				src = generated[key]
+			}
+			logicalMaps[key] = buildLogicalSourceMap(src, projectSource)
+		}
+		return logicalMaps[key][rel]
+	}
+	sourceLines := map[string][]string{}
+	isCoverable := func(rel string, line int) bool {
+		lines, ok := sourceLines[rel]
+		if !ok {
+			data, err := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(rel)))
+			if err == nil {
+				lines = strings.Split(string(data), "\n")
+			}
+			sourceLines[rel] = lines
+		}
+		if line < 1 || line > len(lines) {
+			return false
+		}
+		trimmed := strings.TrimSpace(lines[line-1])
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*") {
+			return false
+		}
+		if trimmed == "{" || trimmed == "}" || strings.HasPrefix(trimmed, "} else") {
+			return false
+		}
+		if strings.HasSuffix(trimmed, "{") {
+			fields := strings.Fields(trimmed)
+			if len(fields) > 0 && fields[0] == "pub" {
+				fields = fields[1:]
+			}
+			if len(fields) > 0 {
+				switch fields[0] {
+				case "fn", "struct", "enum", "interface", "impl", "test":
+					return false
+				}
+			}
+		}
+		return true
+	}
+	add := func(rel string, line int, covered bool) {
+		if !isCoverable(rel, line) {
+			return
+		}
+		lines := files[rel]
+		if lines == nil {
+			lines = map[int]*sourceLineCoverage{}
+			files[rel] = lines
+		}
+		state := lines[line]
+		if state == nil {
+			state = &sourceLineCoverage{}
+			lines[line] = state
+		}
+		if covered {
+			state.covered = true
+		}
+	}
+	for _, block := range blocks {
+		if path.Base(block.file) == "gofa.go" {
+			continue
+		}
+		rel, ok := projectProfileSource(block.file)
+		if !ok {
+			continue
+		}
+		pkg := block.file
+		if slash := strings.LastIndexByte(pkg, '/'); slash >= 0 {
+			pkg = pkg[:slash]
+		}
+		key, ok := byImport[pkg]
+		if !ok {
+			continue
+		}
 		endLine := block.endLine
 		if endLine > block.startLine && block.endCol == 1 {
 			endLine--
 		}
-		if block.startLine <= 0 || endLine < block.startLine || endLine >= len(m) {
+		if block.startLine <= 0 || endLine < block.startLine {
+			continue
+		}
+		if logicalPositions {
+			m := logicalMap(key, rel)
+			for line := block.startLine; line <= endLine; line++ {
+				pos, ok := m[line]
+				if !ok || !pos.ok {
+					continue
+				}
+				add(rel, pos.line, block.count > 0)
+			}
+			continue
+		}
+		m := lineMap(key)
+		if endLine >= len(m) {
 			continue
 		}
 		for line := block.startLine; line <= endLine; line++ {
@@ -209,23 +352,11 @@ func gofaSourceCoverage(profilePath, root, module string, generated, mapped map[
 			if !pos.ok {
 				continue
 			}
-			rel, ok := projectSource(pos.file)
+			srcRel, ok := projectSource(pos.file)
 			if !ok {
 				continue
 			}
-			lines := files[rel]
-			if lines == nil {
-				lines = map[int]*sourceLineCoverage{}
-				files[rel] = lines
-			}
-			state := lines[pos.line]
-			if state == nil {
-				state = &sourceLineCoverage{}
-				lines[pos.line] = state
-			}
-			if block.count > 0 {
-				state.covered = true
-			}
+			add(srcRel, pos.line, block.count > 0)
 		}
 	}
 	result := make([]sourceFileCoverage, 0, len(files))
@@ -240,6 +371,42 @@ func gofaSourceCoverage(profilePath, root, module string, generated, mapped map[
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].path < result[j].path })
 	return result, nil
+}
+
+// buildLogicalSourceMap follows Go //line line-incrementing semantics for
+// coverprofile files written by older Go toolchains. Each logical source line
+// maps back to the last explicit directive line emitted for its generated
+// line, so compiler-generated expansion lines stay attached to their statement.
+func buildLogicalSourceMap(src []byte, normalize func(string) (string, bool)) map[string]map[int]generatedLinePos {
+	lines := strings.Split(string(src), "\n")
+	out := map[string]map[int]generatedLinePos{}
+	rel := ""
+	explicit := 0
+	logical := 0
+	active := false
+	for _, text := range lines {
+		if rest, ok := strings.CutPrefix(text, "//line "); ok {
+			if name, line, _, ok := parseLineDirective(rest); ok {
+				if next, ok := normalize(name); ok {
+					rel, explicit, logical, active = next, line, line, true
+				} else {
+					active = false
+				}
+			}
+			continue
+		}
+		if !active {
+			continue
+		}
+		m := out[rel]
+		if m == nil {
+			m = map[int]generatedLinePos{}
+			out[rel] = m
+		}
+		m[logical] = generatedLinePos{file: rel, line: explicit, ok: true}
+		logical++
+	}
+	return out
 }
 
 func formatSourceCoverage(files []sourceFileCoverage) string {
