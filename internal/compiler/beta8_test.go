@@ -46,6 +46,43 @@ fn main() {
 	}
 }
 
+func TestBeta8DefaultParametersNumericLiterals(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "go.mod"), "module example.org/beta8lit\n\ngo 1.23\n")
+	put(t, filepath.Join(root, "lib/lib.gofa"), `package lib
+pub fn local(a: i64, b: int = 30) -> i64 => a + i64(b)
+pub struct Box {
+    pub value: int
+    pub fn total(a: i64, b: int = self.value) -> i64 => a + i64(b)
+}`)
+	put(t, filepath.Join(root, "main.gofa"), `import gofa "lib"
+fn local(a: i64, b: int = 30) -> i64 => a + i64(b)
+fn ratio(a: float64, b: float64 = 0.5) -> float64 => a + b
+fn main() {
+    println(local(1))
+    println(local(a: 2))
+    println(ratio(1))
+    println(lib.local(3))
+    println(lib.local(a: 4))
+    var box = lib.Box { value: 5 }
+    println(box.total(6))
+    println(box.total(a: 7))
+}`)
+	runGenerated(t, runProject(t, root, false), map[string]string{"main_test.go": `package main
+func Example() {
+ main()
+ // Output:
+ // 31
+ // 32
+ // 1.5
+ // 33
+ // 34
+ // 11
+ // 12
+}
+`})
+}
+
 func TestBeta8DefaultParametersCrossPackage(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/beta8\n\ngo 1.23\n")

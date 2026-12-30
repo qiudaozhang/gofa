@@ -126,7 +126,21 @@ func (g *lowerer) prepareDefaultCall(e *expr, callee irExpr, pkg string) irCall 
 			}
 		}
 		t := g.temp()
-		g.emit(irOne(":=", irIdent(t), v.code))
+		// Declare the temporary with the parameter type instead of relying on
+		// Go's inference: integer literals passed to wider numeric parameters
+		// (e.g. i64) would otherwise become int and fail to compile at the
+		// default-argument helper call.
+		typ := f.params[i].typ
+		if e.call != nil && i < len(e.call.args) {
+			plan := e.call.args[i]
+			if !plan.typ.IsZero() {
+				typ = plan.typ
+			}
+			if plan.mode == argPointer {
+				typ = typePointer(typ)
+			}
+		}
+		g.emit(irVar{name: t, typ: typ.String(), init: v.code})
 		args[i] = irIdent(t)
 	}
 	for i, p := range f.params {
