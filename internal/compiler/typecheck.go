@@ -13,6 +13,7 @@ import (
 )
 
 type typedBinding struct {
+	present bool
 	typ     Type
 	mutable bool
 }
@@ -619,7 +620,10 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		tc.discardCall = s.value
 		tc.expr(s.value, scope, Type{})
 		tc.discardCall = prev
-	case "expr":
+	case "expr", "expectThrow":
+		if s.kind == "expectThrow" && (tc.current == nil || !tc.current.test || tc.cleanup > 0) {
+			tc.diags.reportCode(s.pos, CodeSemanticError, "expectThrow outside test")
+		}
 		if s.value != nil && s.value.kind == "match" {
 			tc.matchExpr(s.value, scope, typeVoid())
 			return s.value.branchFlow
@@ -632,6 +636,9 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		tc.statementCall = s.value
 		tc.expr(s.value, scope, Type{})
 		tc.statementCall = prev
+		if s.kind == "expectThrow" && (s.value.call == nil || !s.value.call.throws) {
+			tc.diags.reportCode(s.pos, CodeSemanticError, "expectThrow requires a throwing call")
+		}
 	case "break":
 		if tc.cleanup > 0 {
 			tc.diags.reportCode(s.pos, "gofa.semantic-error", "break inside deferred cleanup")
@@ -898,6 +905,9 @@ func (tc *typeChecker) checkSelect(s *statement, scope *typedScope) controlFlow 
 }
 
 func (tc *typeChecker) checkIf(s *statement, scope *typedScope) controlFlow {
+	if s.name != "" {
+		s.value.keepOptional = true
+	}
 	cond := tc.expr(s.value, scope, Type{})
 	yesScope := newTypedScope(scope)
 	if s.name != "" {
@@ -911,11 +921,29 @@ func (tc *typeChecker) checkIf(s *statement, scope *typedScope) controlFlow {
 	} else {
 		tc.require(s.value, cond, typeBasic("bool"), " in if condition")
 	}
+	// Only an immutable local remains proven present throughout the branch.
+	noScope := newTypedScope(scope)
+	if c := s.value; s.name == "" && (c.atom == "!=" || c.atom == "==") {
+		x, y := c.left, c.right
+		if isNilExpr(x) {
+			x, y = y, x
+		}
+		if isSimpleIdentifier(x) && isNilExpr(y) {
+			if b, ok := scope.lookup(x.atom); ok && !b.mutable && b.typ.IsOptional() {
+				branch := yesScope
+				if c.atom == "==" {
+					branch = noScope
+				}
+				b.present = true
+				branch.names[x.atom] = b
+			}
+		}
+	}
 	yes := tc.block(s.body, yesScope)
 	if s.other == nil {
 		return yes | flowNormal
 	}
-	no := tc.block(s.other, newTypedScope(scope))
+	no := tc.block(s.other, noScope)
 	return yes | no
 }
 
@@ -1124,6 +1152,9 @@ func (tc *typeChecker) expr(e *expr, scope *typedScope, want Type) Type {
 		}
 		return typ
 	}
+	if want.IsOptional() {
+		e.keepOptional = true
+	}
 	typ := tc.exprInner(e, scope, want)
 	typ = tc.adaptGoResult(e, typ, want)
 	if !typ.IsZero() && !isVoidType(typ) && tc.c != nil {
@@ -1228,6 +1259,12 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 		return tc.contextualBasic(want, typeBasic("int"), "int")
 	}
 	if b, ok := scope.lookup(atom); ok {
+		if b.present && !want.IsZero() && !want.IsOptional() {
+			if elem, ok := b.typ.OptionalElem(); ok && tc.assignable(elem, want) {
+				e.narrowed = true
+				return elem
+			}
+		}
 		return b.typ
 	}
 	if f := tc.c.syms.lookupFunction(atom); f != nil {
@@ -2020,6 +2057,7 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 		tc.require(e.right, rt, typeBasic("bool"), " in "+op)
 		return typeBasic("bool")
 	case "??":
+		e.left.keepOptional = true
 		lt := tc.expr(e.left, scope, Type{})
 		if lt.IsZero() {
 			tc.expr(e.right, scope, Type{})
@@ -2049,6 +2087,7 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 		return elem
 	case "==", "!=":
 		if isNilExpr(e.right) {
+			e.left.keepOptional = true
 			lt := tc.expr(e.left, scope, Type{})
 			if !lt.IsOptional() && !lt.IsZero() {
 				tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional type")
@@ -2056,6 +2095,7 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 			return typeBasic("bool")
 		}
 		if isNilExpr(e.left) {
+			e.right.keepOptional = true
 			rt := tc.expr(e.right, scope, Type{})
 			if !rt.IsOptional() && !rt.IsZero() {
 				tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional type")
@@ -2505,7 +2545,7 @@ func (tc *typeChecker) finishCall(e *expr, scope *typedScope, result Type, throw
 	}
 	if e.handler != "" {
 		yield := result
-		if noResult {
+		if noResult || e == tc.statementCall && e.discardRecovery() {
 			yield = Type{}
 		}
 		tc.recovery(e, scope, yield)

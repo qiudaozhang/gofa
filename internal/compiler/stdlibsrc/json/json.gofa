@@ -687,3 +687,7 @@ pub fn lookup(fields: Map<string, any>, key: string) -> Member {
     }
     return Member.Missing
 }
+
+// The embedded native decoder in strict.go.txt implements this generic
+// signature because it needs reflection over the caller's concrete type.
+pub fn unmarshalStrict<T>(text: string, mut target: T) -> () throws {}

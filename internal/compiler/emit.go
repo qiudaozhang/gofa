@@ -416,6 +416,25 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	body.WriteString(declarations.String())
 	c.emitData(&body, prog)
 	c.emitAdapters(&body)
+	if c.helpers["jsonOption"] {
+		addImport("import __gofaJSON \"encoding/json\"\n", scanner.Position{})
+		body.WriteString(`
+func (v *__gofaOption[T]) GofaJSONTarget() any {v.ok=true;return &v.item}
+func (v __gofaOption[T]) MarshalJSON() ([]byte,error){
+    if !v.ok{return []byte("null"),nil}
+    return __gofaJSON.Marshal(v.item)
+}
+func (v *__gofaOption[T]) UnmarshalJSON(data []byte) error {
+    var next __gofaOption[T]
+    if string(data)!="null" {
+        if err:=__gofaJSON.Unmarshal(data,&next.item);err!=nil{return err}
+        next.ok=true
+    }
+    *v=next
+    return nil
+}
+`)
+	}
 	if programExposesOptional(prog) {
 		body.WriteString("func (v __gofaOption[T]) GofaUnwrap() (T,bool){return v.item,v.ok}\n")
 		body.WriteString("func GofaMakeOption[T any](item T, ok bool) __gofaOption[T]{return __gofaOption[T]{item:item,ok:ok}}\n")
@@ -435,6 +454,12 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 }`)
 	}
 	for _, f := range prog.funcs {
+		if prog.embeddedStdlib == "json" && f.key() == "unmarshalStrict" {
+			addImport("import \"reflect\"\n", scanner.Position{})
+			addImport("import \"fmt\"\n", scanner.Position{})
+			body.WriteString(strictJSONSource)
+			continue
+		}
 		body.WriteString(c.generated[f.key()])
 	}
 	// Import every Go package whose types appear in inferred signatures.

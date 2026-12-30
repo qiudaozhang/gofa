@@ -157,7 +157,7 @@ func TestGoBoundaryDiagnostics(t *testing.T) {
 		{`import "net/http" fn main() { let mux: *http.ServeMux = nil println(mux) }`, "nil requires an optional type"},
 		{`import "net/http" fn main() { println(http.DefaultClient.Timeout) }`, "optional receiver requires"},
 		{`import "context" fn main() { let (ctx, cancel) = context.WithCancel(context.Background()) cancel() }`, "optional function cancel"},
-		{`import "strings" fn main() { let xs = strings.Split("x", ",") println(xs.len()) }`, "optional receiver requires"},
+		{`import "strings" fn main() { let xs = strings.SplitN("x", ",", 0) println(xs.len()) }`, "optional receiver requires"},
 		{`import "strconv" fn main() { let parse = strconv.Atoi let n = parse("bad") println(n) }`, "gofa.unhandled-error"},
 		{`import "strconv" fn main() { let (x, e) = raw strconv.Atoi(nil) }`, "cannot use nil as string"},
 		{`import "strings" fn main() { let (x, e) = raw strings.Cut("abc", "a") }`, "raw requires matching Go results ending in error"},

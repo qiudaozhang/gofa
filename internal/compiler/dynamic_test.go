@@ -151,7 +151,6 @@ func TestJSONFieldDiagnostics(t *testing.T) {
 		`pub id: int @json("")`:                            "non-empty",
 		`pub id: int @json("a,b")`:                         "invalid JSON field name",
 		`pub id: int @json("x") pub count: int @json("x")`: "duplicate JSON field",
-		`pub id: int? @json("id")`:                         "optional field",
 	} {
 		if _, err := Compile("bad.gofa", strings.NewReader("struct Example { "+fields+" } fn main() {}")); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: want %q, got %v", fields, want, err)

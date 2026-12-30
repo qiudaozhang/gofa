@@ -18,6 +18,9 @@ import (
 //go:embed stdlibsrc/*/*.gofa
 var stdlibFiles embed.FS
 
+//go:embed stdlibsrc/json/strict.go.txt
+var strictJSONSource string
+
 func standardLibrarySource(name string) ([]byte, error) {
 	if name == "" || strings.ContainsAny(name, "/\\.:") || name[0] == '_' {
 		return nil, fmt.Errorf("unknown standard library package %q", name)
@@ -59,6 +62,7 @@ func (r *resolver) stdPackage(name, importPath string) (*compiledPackage, error)
 	if unit.name == "" {
 		unit.name = name
 	}
+	unit.embeddedStdlib = name
 	compiled, err := compileUnitProbe(file, unit, importPath, r, nil)
 	if err != nil {
 		return nil, err

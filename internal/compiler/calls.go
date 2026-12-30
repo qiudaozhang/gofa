@@ -97,3 +97,13 @@ func (g *lowerer) functionCallee(e *expr) irExpr {
 	}
 	return irSel(g.eval(e.base).code, name)
 }
+
+// Older statement catches may end in a fallback literal or tuple. Keep
+// type checking these as values even when their result is discarded.
+func (e *expr) discardRecovery() bool {
+	if e.expectThrow || len(e.recovery) == 0 {
+		return true
+	}
+	last := e.recovery[len(e.recovery)-1]
+	return last.kind != "expr" || last.value.args != nil
+}

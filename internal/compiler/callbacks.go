@@ -271,6 +271,9 @@ func (c *compiler) emitAdapters(src *strings.Builder) {
 
 func (g *lowerer) adaptCallback(e *expr) value {
 	a := e.goAdapter
+	if a.fnType.HasOptional() {
+		g.helpers["option"] = true
+	}
 	if a.name == "" {
 		a.name = fmt.Sprintf("__gofaAdapter%d", len(g.adapters)+1)
 		g.adapters = append(g.adapters, a)

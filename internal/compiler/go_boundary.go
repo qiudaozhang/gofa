@@ -55,6 +55,9 @@ func (tc *typeChecker) finishGoCall(e *expr, scope *typedScope, res *types.Tuple
 	case 0:
 	case 1:
 		result, e.call.resultMode = tc.goInput(res.At(0).Type())
+		if elem, ok := result.OptionalElem(); ok && tc.nonNilGoCall(e) {
+			result, e.call.resultMode = elem, goDirect
+		}
 	default:
 		if e != tc.tupleCall && e != tc.statementCall && e != tc.discardCall && !e.deferred && !e.async {
 			tc.diags.reportCode(e.pos, CodeSemanticError, "multiple value results require destructuring: %s", name)
@@ -377,4 +380,56 @@ func (g *lowerer) liftGoNil(code irExpr, target Type) value {
 	tmp := g.temp()
 	g.emit(irOne(":=", irIdent(tmp), goOption(x, target).code))
 	return value{irIdent(tmp), target}
+}
+
+// Match resolved Go identities, never source aliases or function values.
+// These contracts apply only to normal returns after error propagation.
+func (tc *typeChecker) nonNilGoCall(e *expr) bool {
+	if e.raw || e.keepOptional || e.handler != "" {
+		return false
+	}
+	switch e.call.kind {
+	case callGoFunc:
+		pkg := tc.c.packages[e.base.atom]
+		if pkg == nil {
+			return false
+		}
+		switch pkg.Path() + "." + e.atom {
+		case "strings.Split", "strings.SplitAfter", "io.ReadAll",
+			"database/sql.Open", "net/http.Get", "net/http.Post", "net/http.PostForm",
+			"net/http/httptest.NewRequest", "net/http/httptest.NewRecorder":
+			return true
+		}
+	case callGoMethod:
+		recv := e.call.goSig.Recv()
+		if recv == nil {
+			return false
+		}
+		t := types.Unalias(recv.Type())
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = types.Unalias(ptr.Elem())
+		}
+		named, ok := t.(*types.Named)
+		if !ok || named.Obj().Pkg() == nil {
+			return false
+		}
+		switch named.Obj().Pkg().Path() + "." + named.Obj().Name() {
+		case "database/sql.DB", "database/sql.Conn", "database/sql.Tx", "database/sql.Stmt":
+			switch e.atom {
+			case "QueryRow", "QueryRowContext", "Query", "QueryContext":
+				return true
+			}
+		case "net/http.Client":
+			switch e.atom {
+			case "Get", "Post", "PostForm", "Do":
+				return true
+			}
+		case "github.com/redis/go-redis/v9.cmdable":
+			switch e.atom {
+			case "Get", "Set", "SetNX", "Del", "Keys", "TTL", "Ping":
+				return true
+			}
+		}
+	}
+	return false
 }

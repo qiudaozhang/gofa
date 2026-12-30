@@ -157,7 +157,7 @@ func (v *validator) block(body []statement, scope *localScope) {
 			}
 		case "loop":
 			v.block(s.body, newScope(scope, s.bodyStart, s.bodyEnd))
-		case "return", "arrow", "throw", "assert", "defer", "go", "discard", "expr":
+		case "return", "arrow", "throw", "assert", "expectThrow", "defer", "go", "discard", "expr":
 			if s.value != nil {
 				v.expr(s.value, scope)
 			}

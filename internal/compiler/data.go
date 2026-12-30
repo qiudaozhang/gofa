@@ -33,6 +33,9 @@ func (c *compiler) emitData(src *strings.Builder, prog program) {
 	for _, r := range prog.records {
 		fmt.Fprintf(src, "type %s struct {\n", r.name+typeDeclaration(r.generic))
 		for _, f := range r.fields {
+			if f.public && f.typ.HasOptional() && f.jsonName != "-" {
+				c.helpers["jsonOption"] = true
+			}
 			fmt.Fprint(src, f.goName(), " ", f.typ.String())
 			if tag := f.tag(); tag != "" {
 				fmt.Fprintf(src, " `%s`", tag)
@@ -245,7 +248,32 @@ func (g *lowerer) field(e *expr) value {
 		g.emit(irIf{cond: irSel(v.code, "ok"), body: body})
 		return value{irIdent(tmp), e.typ}
 	case selectorRecordMethodValue:
-		return value{irSel(v.code, plan.name), plan.typ}
+		method := value{irSel(v.code, plan.name), plan.typ}
+		pkg := g.foreignPackageAlias(v.typ)
+		if pkg == "" || !plan.typ.HasOptional() {
+			return method
+		}
+		// Capture the bound receiver once. Private option types must never
+		// appear in a signature outside their defining package.
+		bound := g.snapshot(method.code)
+		params, result, _ := plan.typ.Func()
+		var decl []irParam
+		body := g.collect(func() {
+			var args []irExpr
+			for i, t := range params {
+				name := g.temp()
+				decl = append(decl, irParam{name: name, typ: t.String()})
+				args = append(args, g.convertToForeign(value{irIdent(name), t}, e.target.params[i].typ, pkg).code)
+			}
+			call := irCall{callee: bound, args: args}
+			if result.IsZero() {
+				g.emit(irExprStmt{call})
+				return
+			}
+			out := g.convertFromForeign(value{call, result}, e.target.result)
+			g.emit(irReturn{values: []irExpr{out.code}})
+		})
+		return value{irFuncLit{params: decl, result: result.String(), body: body}, plan.typ}
 	case selectorRecordField:
 		if !e.safe {
 			val := value{irSel(v.code, plan.name), plan.typ}

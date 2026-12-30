@@ -42,7 +42,7 @@
 
 开发版内置函数 `typeAs<T>(value) -> T?` 要求一个静态类型为 `any` 的参数和一个非可选目标类型。遵循 Go 类型断言语义，具体类型须相同，接口目标检查实现关系。失败返回 `nil`，成功时列表和映射仍浅共享。详见[迁移示例](Go-Migration.md)。
 
-开发版结构体公开字段可以在类型后写 `@json("product_id")`，在默认值之前。名称由字母、数字、下划线、连字符或点组成，单个 `-` 表示忽略。重复映射名和在私有字段上标注会报错。显式映射不支持 `T?`，可用 `@json("-")` 跳过。见[结构体编解码](Standard-Library.md)。
+开发版结构体公开字段可以在类型后写 `@json("product_id")`，在默认值之前。名称由字母、数字、下划线、连字符或点组成，单个 `-` 表示忽略。重复映射名和在私有字段上标注会报错。公开的 `T?` 字段支持显式映射，nil 编码为 null。见[结构体编解码](Standard-Library.md)。
 
 ## 表达式与运算符
 
@@ -65,7 +65,7 @@
 - `if` / `if let`（支持 `if let x = opt { ... } else if ... else { ... }`）；`for` 区间与集合迭代、`for (index, value) in values.enumerated()`、`for` 通道迭代；`for cond { ... }` 条件循环；`loop { ... }` 无限循环。
 - `break`、`continue`、`return`；`break`/`continue` 可用于 `loop`、条件 `for` 和集合/区间 `for` 循环；`defer call()` 在函数返回时执行（不可在 defer 中 `return`/`break`/`continue`）；`defer discard call()` 明确丢弃结果与错误。
 - `go call()` 启动不返回结果的非 `throws` 调用；`select` 支持通道发送/接收与 `default`。
-- 测试声明：`test "名称" { ... }`，`assert condition` 仅在测试中可用。
+- 测试声明：`test "名称" { ... }`，`assert condition` 和 `expectThrow call()` 仅在测试中可用。后者在调用成功时失败，可接 `catch err { assert ... }` 检查错误。
 
 ## 错误与可选值
 
@@ -96,7 +96,7 @@ caught: bad input
 ```
 
 - 函数在签名末尾显式声明 `throws`，编译器不会推断这个契约。调用失败时，当前 `throws` 函数立即返回错误，后续表达式不再求值。`throw err` 主动返回错误。
-- `expr catch err { ... }` 是表达式：`catch` 分支必须产生与调用成功结果 `T` 兼容的值，或在分支内 `return`/`throw` 退出；外层 `let x: T?` 标注不会让 `catch` 接受 `nil`（需要缺值时在辅助函数内 `return nil`，或让辅助函数返回 `bool` 表示是否成功）。void 调用可用空 `catch` 块或直接写处理语句忽略/处理错误。错误值可直接 `${err}` 插值或传给 `std/errors`。
+- `expr catch err { ... }` 是表达式：`catch` 分支必须产生与调用成功结果 `T` 兼容的值，或在分支内 `return`/`throw` 退出；外层 `let x: T?` 标注不会让 `catch` 接受 `nil`（需要缺值时在辅助函数内 `return nil`，或让辅助函数返回 `bool` 表示是否成功）。作为独立语句的调用可用空 `catch` 块或直接写处理语句忽略/处理错误。错误值可直接 `${err}` 插值或传给 `std/errors`。
 - 普通函数必须用 `catch` 处理错误或用 `discard call()` 显式放弃结果与错误。`defer` 的清理调用不能向外传播，需写 `defer call() catch err { ... }` 或 `defer discard call()`。单独写 `call()` 只忽略成功值，仍检查错误。
 - `wrap(err, "message")` 保留 Go `%w` 原因链；`raw call()` 保留 Go 多返回值中的有效数据与末位 `error`，配合 `if let`/解构使用。
 - `T?` 表示可能缺失的值，禁止嵌套可选。`nil` 表示缺失，零、空串和非 nil 的空集合都表示存在。取出值可用 `if let`、`match` 或 `??`。
@@ -151,10 +151,10 @@ fn main() {
 
 - 直接调用 Go 包函数、方法、字段、常量、变量和泛型；`as` 别名避免冲突。Go 命名基础类型（如 `time.Duration`）可通过类型调用显式转换，例如 `time.Duration(seconds) * time.Second`。向 Go `any` 或接口参数传递表达式时，`nil` 可作为分支值，例如 `if ready { value } else { nil }`。
 - `mut` 参数对应 Go 指针/引用修改；Go 返回的指针和回调签名确定的引用参数保留底层引用，指针参数可写 `*T`。
-- Go 指针、接口、切片、映射、通道和函数值在进入 Gofa 时直接推断为 `T?`。函数返回值、多返回值各位置、包变量和字段读取都遵守这条规则。`nil` 表示缺失，非 nil 的空切片和空映射表示存在。编译器保留原值和引用身份。
+- Go 指针、接口、切片、映射、通道和函数值在进入 Gofa 时直接推断为 `T?`。[非空契约列表](Beta-0.0.5.md) 中的直接调用在成功时默认推断为非可选。包变量和字段读取仍保留可选性。`nil` 表示缺失，非 nil 的空切片和空映射表示存在。编译器保留原值和引用身份。
 - 用 `if let`、`match`、`??` 或 `?.field` 处理缺失。直接调用可空函数或访问可空接收者的方法前，先解包。向兼容的 Go 参数传递 `T?` 时，缺失值还原为 nil，存在的值传递原值。带类型空指针装入 Go 接口时，接口本身有值；用 `typeAs<*T>` 提取空指针得到缺失。
 - Go 命名基础类型与底层类型相同的非命名基础类型可以在调用边界自动转换，例如 `time.Duration` 与 `i64`。不同位宽或两个不同的命名类型需要显式转换。
-- Go 函数、方法或函数值返回 `(A, B, error)` 时，可用 `let (a, b) = call()` 自动传播错误，或加 `catch err { (fallbackA, fallbackB) }` 恢复。用 `raw` 可保留最后的错误值；`?? throw error(...)` 用于把 Gofa 可选值转换为显式错误。Go 单 `error` 返回在值上下文为 `error?`，`throw` 前须解包，在 `discard`/直接语句上下文按 `throws` 检查（`gofa.unhandled-error`）。
+- Go 函数、方法或函数值返回 `(A, B, error)` 时，可用 `let (a, b) = call()` 自动传播错误，或加 `catch err { (fallbackA, fallbackB) }` 恢复。用 `raw` 可保留最后的错误值；`?? throw error(...)` 用于把 Gofa 可选值转换为显式错误。Go 单 `error` 返回在值上下文为 `error?`，不可变绑定可在 `if err != nil` 中直接 `throw err`，其他情况须先解包，在 `discard`/直接语句上下文按 `throws` 检查（`gofa.unhandled-error`）。
 - 推断得到的 Go 类型若在生成代码中使用，会自动导入对应 Go 包；Gofa 具名回调（包括方法值）须将 Go 可空输入声明为 `T?`，Lambda 自动推断。回调的可选返回值在返回 Go 时还原。
 - 公开的 Gofa 结构体、枚举、方法和函数生成对应 Go 导出 API；跨包可选值通过 `GofaUnwrap`/`GofaMakeOption` 在边界转换。
 - 多方法 Go 接口需要显式结构体方法；单方法接口可由函数/Lambda 适配；复杂 Go 泛型约束由 `go/types` 最终校验。

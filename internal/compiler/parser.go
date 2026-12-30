@@ -19,6 +19,7 @@ type importSpec struct {
 	stdlib      bool
 }
 type program struct {
+	embeddedStdlib   string
 	enums            []*enumeration
 	name             string
 	interfaces       map[string][]*function
@@ -140,39 +141,40 @@ type expr struct {
 	selectorPlan *selectorPlan
 	// Free calls and function references are resolved by the type checker
 	// before lowering.
-	target              *function
-	constDecl           *constant
-	instance            bindings
-	call                *callResolution
-	localDecl           scanner.Position
-	bindingPos          []scanner.Position
-	fieldPos            []scanner.Position
-	fieldLabeled        []bool
-	atomPos, handlerPos scanner.Position
-	shorthand           bool
-	parts               []stringPart
-	arms                []matchArm
-	types               []Type
-	goInst              *goInstance
-	spread              bool
-	async               bool
-	raw, deferred       bool
-	base, index         *expr
-	kind                string
-	names               []string
-	mutable, safe       bool
-	atom                string
-	args                []*expr
-	left, right         *expr
-	pos                 scanner.Position
-	namePos             scanner.Position
-	typ                 Type
-	goAdapter           *goAdapter
-	goResult            goResultMode
-	handler             string
-	recovery            []statement
-	thenBody, elseBody  []statement
-	branchFlow          controlFlow
+	target                              *function
+	constDecl                           *constant
+	instance                            bindings
+	call                                *callResolution
+	localDecl                           scanner.Position
+	bindingPos                          []scanner.Position
+	fieldPos                            []scanner.Position
+	fieldLabeled                        []bool
+	atomPos, handlerPos                 scanner.Position
+	shorthand                           bool
+	parts                               []stringPart
+	arms                                []matchArm
+	types                               []Type
+	goInst                              *goInstance
+	spread                              bool
+	async                               bool
+	raw, deferred                       bool
+	expectThrow, keepOptional, narrowed bool
+	base, index                         *expr
+	kind                                string
+	names                               []string
+	mutable, safe                       bool
+	atom                                string
+	args                                []*expr
+	left, right                         *expr
+	pos                                 scanner.Position
+	namePos                             scanner.Position
+	typ                                 Type
+	goAdapter                           *goAdapter
+	goResult                            goResultMode
+	handler                             string
+	recovery                            []statement
+	thenBody, elseBody                  []statement
+	branchFlow                          controlFlow
 }
 
 const maxParseDepth = 256
@@ -702,10 +704,6 @@ func (p *parser) jsonFieldName(f field) string {
 	if !f.public {
 		fail(f.pos, "@json requires a pub field")
 	}
-	if key != "-" && f.typ.IsOptional() {
-		fail(f.pos, "@json cannot map an optional field; use json.Value for explicit null handling")
-	}
-
 	p.next()
 	p.need(")")
 	return key
@@ -1105,6 +1103,8 @@ func (p *parser) parseStatement() statement {
 			st.typ = p.typeName()
 		}
 		p.need("=")
+	case p.take("expectThrow"):
+		st.kind = "expectThrow"
 	case p.take("assert"):
 		st.kind = "assert"
 	case p.take("defer"):
@@ -1137,6 +1137,12 @@ func (p *parser) parseStatement() statement {
 			fail(st.pos, "raw requires destructuring")
 		}
 		st.value.raw = true
+	}
+	if st.kind == "expectThrow" {
+		if st.value.args == nil || st.value.kind != "" {
+			fail(st.pos, "expectThrow requires a call")
+		}
+		st.value.expectThrow = true
 	}
 	if st.kind == "assert" {
 		st.name = strings.TrimSpace(p.source[start:p.tokenStart])

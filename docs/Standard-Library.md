@@ -288,7 +288,9 @@ fn main() throws {
 {"product_id":9007199254740993}
 ```
 
-需要检查必填键或区分缺键与 null 时，使用 `json.parse`、`json.field`、`json.typeName`。结构体映射不负责业务校验，Gofa 可选值也没有自动的 JSON null 映射。
+`json.unmarshalStrict<T>(text: string, mut target: T) -> () throws` 先解码到全新值，全部成功后替换目标。适用于带公开字段的 Gofa 数据结构、列表和字符串键 Map。按 `@json` 或 Go 导出名精确匹配，跳过私有字段和 `@json("-")`。非可选字段必填且不能为 null。结构体拒绝未知字段，结构体和字符串键 Map 均拒绝重复键。解码失败时原值保持不变。成功后未参与解码的字段为零值。
+
+公开可选字段可以使用 `@json`，序列化时输出值或 null。严格解码将缺键和 null 均映射为 nil。需要区分两者时使用 `json.parseObject` 和 `json.lookup`。业务约束仍由调用方检查。
 
 ## 开发版的精确金额和 JSON 字段
 

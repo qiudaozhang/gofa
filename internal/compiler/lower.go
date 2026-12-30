@@ -188,7 +188,7 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 			if v.code != nil {
 				g.emit(irOne("=", irIdent("_"), v.code))
 			}
-		case "discard", "expr":
+		case "discard", "expr", "expectThrow":
 			if yield != nil && i == len(body)-1 && s.kind == "expr" {
 				v := g.expected(s.value, yield.typ)
 				g.emit(irOne("=", yield.code, v.code))
@@ -213,6 +213,9 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 
 func (g *lowerer) eval(e *expr) value {
 	v := g.evalValue(e)
+	if e.narrowed {
+		return value{irSel(v.code, "item"), e.typ}
+	}
 	switch e.goResult {
 	case goLiftNil:
 		return g.liftGoNil(v.code, e.typ)
@@ -495,6 +498,39 @@ func (g *lowerer) call(e *expr, statement, discard bool) value {
 			return g.convertFromForeign(value{irIdent(t), sig.result}, f.result)
 		}
 		return value{irIdent(t), sig.result}
+	}
+	if e.expectThrow || statement && e.handler != "" && e.discardRecovery() {
+		// Discard success slots without converting or inspecting their values.
+		n := 1
+		if sig.result.IsZero() {
+			n = 0
+		} else if sig.result.kind == kindTuple {
+			n = len(sig.result.args)
+		}
+		lhs := make([]irExpr, n+1)
+		for i := range lhs {
+			lhs[i] = irIdent("_")
+		}
+		errName := g.temp()
+		lhs[n] = irIdent(errName)
+		g.emit(irAssign(":=", lhs, []irExpr{call}))
+		if e.expectThrow {
+			g.imports["errors"] = "__gofaErrors"
+			msg := strconv.Quote(e.pos.String() + ": expected call to throw")
+			g.emit(irIf{cond: irBinary{op: "==", x: irIdent(errName), y: irLit{"nil"}}, body: []irStmt{irReturn{values: []irExpr{irCallNamed("__gofaErrors.New", irLit{msg})}}}})
+		}
+		if e.handler != "" {
+			restore := g.scope()
+			g.bind(e.handler, typeBasic("error"), false)
+			handler := g.collect(func() {
+				g.emit(irOne(":=", irIdent(e.handler), irIdent(errName)))
+				g.emit(irOne("=", irIdent("_"), irIdent(e.handler)))
+				g.block(e.recovery, nil)
+			})
+			restore()
+			g.emit(irIf{cond: irBinary{op: "!=", x: irIdent(errName), y: irLit{"nil"}}, body: handler})
+		}
+		return value{}
 	}
 	if statement && sig.result.kind == kindTuple {
 		// Ignore all success values, but still propagate or recover the error.

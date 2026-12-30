@@ -8,7 +8,7 @@
       {"begin":"\\$\\{","end":"\\}","name":"meta.interpolation.gofa","patterns":[{"include":"$self"}]}
     ]},
     {"match":"\\b(fn|struct|enum|interface)\\s+([\\p{L}_][\\p{L}\\d_]*)","captures":{"1":{"name":"storage.type.gofa"},"2":{"name":"entity.name.function.gofa"}}},
-    {"name":"keyword.control.gofa","match":"\\b(package|import|as|std|pub|mut|let|var|fn|if|else|return|for|in|loop|break|continue|throws|catch|throw|discard|match|go|select|case|default|defer|raw|test|assert)\\b"},
+    {"name":"keyword.control.gofa","match":"\\b(package|import|as|std|pub|mut|let|var|fn|if|else|return|for|in|loop|break|continue|throws|catch|throw|discard|match|go|select|case|default|defer|raw|test|assert|expectThrow)\\b"},
     {"name":"storage.type.gofa","match":"\\b(int|string|bool|byte|any|error|List|Map|Channel|Send|Recv|[A-Z]\\w*)\\b"},
     {"name":"constant.language.gofa","match":"\\b(true|false|nil|self)\\b"},
     {"name":"constant.numeric.gofa","match":"\\b[0-9][0-9_]*\\b"},
