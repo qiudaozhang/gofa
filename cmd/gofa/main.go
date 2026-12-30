@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"gofa/internal/compiler"
+	"gofa/internal/dap"
 	"gofa/internal/lsp"
 )
 
@@ -32,7 +33,7 @@ func main() {
 	}
 }
 func execute(args []string) error {
-	usage := errors.New("usage: gofa <check|emit|run|build|test|fmt|lsp|cache|init|tidy|vendor|version> [options] <file.gofa|directory|./...>")
+	usage := errors.New("usage: gofa <check|emit|run|build|test|fmt|lsp|dap|cache|init|tidy|vendor|version> [options] <file.gofa|directory|./...>")
 	if len(args) == 0 {
 		return usage
 	}
@@ -53,6 +54,17 @@ func execute(args []string) error {
 	}
 	if action == "lsp" {
 		return lsp.Serve(os.Stdin, os.Stdout)
+	}
+	if action == "dap" {
+		fs := flag.NewFlagSet("dap", flag.ContinueOnError)
+		dlv := fs.String("dlv", "", "Delve executable (default: GOFA_DLV or dlv on PATH)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return errors.New("usage: gofa dap [--dlv path]")
+		}
+		return dap.Serve(os.Stdin, os.Stdout, dap.Options{Dlv: *dlv})
 	}
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	var cover, race, check, tests, noCache, lines, replace bool

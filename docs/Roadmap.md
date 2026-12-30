@@ -247,7 +247,7 @@ RC 只接受缺陷修复、文档和已确认的兼容性调整。若必须改�
 
 ### M20 · 诊断、编辑器、调试与学习路径
 
-**状态** 最低交付已完成，[验收记录](Engineering-M20.md)；**完整 DAP 已决定采用方案 A**（1.0 前保留运行时堆栈定位与 `gofa emit --lines`，不投入完整 DAP）。依赖 M13 和 M16，安装验证复用 M19。优先诊断位置、修复建议、增量索引、取消与服务恢复，再由用户选择是否在 1.0 前投入完整 DAP 调试。最低交付是运行时堆栈能定位到 Gofa 源码，能找到对应生成 Go 并复现问题。
+**状态** 最低交付已完成，[验收记录](Engineering-M20.md)；原决定采用方案 A，2026-12-30 负责人重新要求启动完整 DAP，初版 `gofa dap`（Delve 后端）已实现，见[诊断手册](Diagnostics.md#dap-调试)。依赖 M13 和 M16，安装验证复用 M19。优先诊断位置、修复建议、增量索引、取消与服务恢复，再由用户选择是否在 1.0 前投入完整 DAP 调试。最低交付是运行时堆栈能定位到 Gofa 源码，能找到对应生成 Go 并复现问题。
 
 用新建项目、跨包改名、修改外部依赖、引入类型错误、修复并运行五步录制协议测试。故意中断 LSP，恢复后保留未保存内容，过期诊断不覆盖新结果。交付入门教程、语言参考、标准库索引、Go 迁移对照和常见诊断手册。文档中标记为可运行的完整示例由 CI 执行。
 
@@ -279,7 +279,7 @@ Beta 前冻结候选语法和标准库清单，记录已知限制。至少完成
 - [M19](Engineering-M19.md) 已完成：`gofa init`/`version`/`tidy`/`vendor` 与临时 Go 导入投影、差异/`--dry-run`/失败回滚、`vendor/__gofa_src` 离线 Gofa 源；跨模块 `import gofa` 通过 Go 模块图支持同一类型身份、MVS、循环诊断、工作区覆盖与离线 vendor；`internal/version` 统一版本对应（当前 Beta 预览 `0.0.1-beta`，采用 `0.0.x-beta` 版本线）和拆分最低 Go/SQLite/Windows 的 CI；本地带 `SHA256SUMS` 的安装包与 `scripts/local_toolchain.py` 安装/升级/回退/卸载。许可证已选定 MIT，工具链通过 GitHub Releases 分发，Marketplace 暂缓。
 - [M20](Engineering-M20.md) 已完成最低交付：诊断范围覆盖完整 token、`gofa.unhandled-error` 的 `discard` 快速修复、按文件内容增量的符号索引、请求取消/恢复与过期诊断保护、五步录制协议测试、运行时堆栈定位 `.gofa` 源码与 `gofa emit --lines` 生成 Go 对照，以及教程/语言参考/Go 迁移对照/诊断手册和由 CI 执行的文档可运行示例。已决定完整 DAP 采用方案 A（1.0 前保留现有调试路径）。真实项目反馈修复见 M20 记录 20.6 节：Go nil 语义、单 `error` 上下文、指针类型与跨包类型身份、自动导入、诊断/测试定位、方法值回调与 `std/text` 常用函数。
 - 反馈后续（2026-12-29）已补齐 `const`、rune 字面量、字符串 `.bytes()`/`.runes()`/`.byteLen()`、开放切片、元组返回/解构、插值内嵌字符串字面量与 `defer discard f()`；`any` 动态转换待明确失败语义后评估。
-- [M21](Engineering-M21.md) 已完成：固定工作负载（inventory 批量 CLI、订单分支遗漏检测、Issueboard 生命周期/幂等/超时取消、Pipeline 超时/并发取消/关闭传播）、M11/候选/手写 Go 构建/内存/产物/运行时分配/诊断延迟对照、Beta 候选冻结清单与两轮独立文档试用；两轮试用发现的 Map 字面量、`getEntry` 解构与类型、`for` 内 `break`/`continue`、`catch` 结果类型、`??` 优先级、`match`/`emit`、两包导入路径与缺失本地导入 `gofa.import-unresolved` 等已修正文档/诊断并补回归测试；项目负责人已确认预览期性能基线。完整 DAP 与性能投入决定未改变。
+- [M21](Engineering-M21.md) 已完成：固定工作负载（inventory 批量 CLI、订单分支遗漏检测、Issueboard 生命周期/幂等/超时取消、Pipeline 超时/并发取消/关闭传播）、M11/候选/手写 Go 构建/内存/产物/运行时分配/诊断延迟对照、Beta 候选冻结清单与两轮独立文档试用；两轮试用发现的 Map 字面量、`getEntry` 解构与类型、`for` 内 `break`/`continue`、`catch` 结果类型、`??` 优先级、`match`/`emit`、两包导入路径与缺失本地导入 `gofa.import-unresolved` 等已修正文档/诊断并补回归测试；项目负责人已确认预览期性能基线。后续（2026-12-30）已启动延期工具链项：`gofa dap` 调试、进程内函数级生成缓存、按包标准库版本元数据、复杂 Go 约束运算符与本地化诊断。
 
 </details>
 
@@ -320,3 +320,5 @@ Beta 前冻结候选语法和标准库清单，记录已知限制。至少完成
 - **2026-12-28 · M19 版本、平台与发布边界：组件统一使用 `0.0.0-dev` 开发占位号，遵循长期 `0.0.x` 版本线、不预设发布版本；本地交付校验安装包，许可证/公开渠道/扩展发布者待负责人选择。** 编译器、内嵌标准库、LSP 与 VS Code 扩展共享 `internal/version` 的同一占位号，由 CLI `version --json` 输出；本地生命周期测试通过 `-ldflags -X` 合成 `0.0.1` 构建验证升级/回退，不构成发布号承诺。理由：路线图约定 M 编号只追踪工程进度、发布版本单独决定，预览/RC/1.0 版本策略应由负责人在 M22/M23 决定；本阶段只需证明版本来源一致、可复现打包，不应提前占用或暗示发布号。放弃：把阶段编号映射为 0.6.0 等固定发布号，或本阶段自行选定许可证、渠道与发布者。迁移影响：无对外发布物；默认版本标识为 `0.0.0-dev`。验证：`gofa version --json`、LSP、VSIX 与本地安装包标识一致；`scripts/local_toolchain.py` 安装/升级/回退/损坏包拒绝/卸载与侧车 SHA-256 测试通过；CI 显式分开 Go 1.23 最低版本、Go 1.26 SQLite 示例、Linux/macOS/Windows 跨平台（含 Windows 路径/链接/replace）与稳定版全量回归，并通过 Windows 目标交叉编译。复审条件：M22 前由负责人选定预览/RC 版本策略并确定实际发布号；任何仓库外分发或邀请外部用户安装前，确认许可证、渠道、发布者与支持平台并完成 M22 包内容与离线检查。
 
 - **2026-12-29 · 公开 Beta 发布决定：MIT 许可证、`0.0.x-beta` 版本呈现，扩展走 VS Code Marketplace。** 项目采用 MIT 许可证；当前首个 Beta 预览标识为 `0.0.1-beta`，预览期修复/构建在 `0.0.x-beta` 内递增（如 `0.0.2-beta`）。当时确定扩展公开渠道为 VS Code Marketplace；后续负责人决定 Marketplace 暂缓，改为先通过 GitHub Releases 分发跨平台工具链（见 [Beta 下载与安装](Install.md)），扩展仅随包提供本地 VSIX。理由：MIT 简单宽松且适合早期语言工具链；`0.0.x-beta` 与既有长期 `0.0.x` 策略一致并明确预览状态；VS Code Marketplace 是编辑器用户最直接的安装入口。放弃：在负责人提供发布者 ID 前伪造发布者或提交令牌。迁移影响：`internal/version`、VS Code 扩展清单/文件名、本地安装包与测试从 `0.0.0-dev` 更新为 `0.0.1-beta`，合成升级测试改为 `0.0.2-beta`；新增根 `LICENSE`。复审条件：VS Code Marketplace 恢复发布时再创建发布者 ID/PAT 并验证 SemVer 预览后缀；若需要其他公开渠道（如 Open VSX）再评估。
+
+- **2026-12-30 · 工具链延期项重新启动：实现 `gofa dap`、进程内函数级生成缓存、按包标准库版本元数据与复杂 Go 约束诊断。** 项目负责人要求启动完整 DAP、函数级增量编译、标准库独立版本和复杂 Go 约束 LSP 诊断。初版交付：`gofa dap` 作为 stdio DAP 适配器，将 Gofa 包生成带 `//line` 的映射 Go、以 `-gcflags=all=-N -l` 构建调试二进制并代理 Delve `dlv dap`，VS Code 扩展增加 `gofa` 调试类型；LSP resolver 在包级缓存之上按函数摘要、包声明摘要、依赖指纹和推断结果复用生成 Go；`internal/version/stdlib.go` 维护各标准包独立版本并在 `gofa version --json` 输出 `standardLibraryPackages`；Go 接口约束类型集用于 Gofa 泛型可比较/有序/数值运算推导，并在 `go/types` 满足性失败时定位到具体实参/显式类型实参并附类型集。限制：DAP 依赖外部 `dlv`、当前调试生产入口包且临时变量可见；函数级缓存仅进程内；标准库尚无公开按包版本选择下载。验证：`internal/dap`、`internal/compiler` 函数缓存与约束测试、`internal/lsp` 约束范围测试及 VS Code bridge 测试。

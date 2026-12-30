@@ -3,23 +3,134 @@
   "displayName": "Gofa Language",
   "publisher": "gofa-local",
   "license": "MIT",
-  "description": "Gofa language server, navigation, diagnostics, syntax and snippets.",
+  "description": "Gofa language server, navigation, diagnostics, debugging, syntax and snippets.",
   "version": "0.0.10-beta",
-  "engines": {"vscode": "^1.85.0"},
-  "categories": ["Programming Languages", "Formatters"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters"
+  ],
   "main": "./extension.js",
-  "activationEvents": ["onLanguage:gofa"],
-  "capabilities": {"untrustedWorkspaces": {"supported": "limited", "description": "Compiler execution is disabled in untrusted workspaces."}},
-  "contributes": {
-    "languages": [{"id":"gofa","aliases":["Gofa","gofa"],"extensions":[".gofa"],"configuration":"./language.json"}],
-    "grammars": [{"language":"gofa","scopeName":"source.gofa","path":"./grammar.json"}],
-    "snippets": [{"language":"gofa","path":"./snippets.json"}],
-    "configuration": {
-      "title":"Gofa",
-      "properties":{
-        "gofa.compilerPath":{"type":"string","default":"gofa","scope":"machine","description":"Gofa executable on PATH or absolute path to bin/gofa."},
-        "gofa.checkOnSave":{"type":"boolean","default":true,"description":"Refresh imported package metadata on save. Live diagnostics remain enabled."}
-      }
+  "activationEvents": [
+    "onLanguage:gofa",
+    "onDebug",
+    "onDebugResolve:gofa"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Compiler execution is disabled in untrusted workspaces."
     }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "gofa",
+        "aliases": [
+          "Gofa",
+          "gofa"
+        ],
+        "extensions": [
+          ".gofa"
+        ],
+        "configuration": "./language.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "gofa",
+        "scopeName": "source.gofa",
+        "path": "./grammar.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "gofa",
+        "path": "./snippets.json"
+      }
+    ],
+    "configuration": {
+      "title": "Gofa",
+      "properties": {
+        "gofa.compilerPath": {
+          "type": "string",
+          "default": "gofa",
+          "scope": "machine",
+          "description": "Gofa executable on PATH or absolute path to bin/gofa."
+        },
+        "gofa.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Refresh imported package metadata on save. Live diagnostics remain enabled."
+        }
+      }
+    },
+    "debuggers": [
+      {
+        "type": "gofa",
+        "label": "Gofa",
+        "languages": [
+          "gofa"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Gofa file or package directory to debug",
+                "default": "${workspaceFolder}"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "Command line arguments passed to the debugged program"
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Working directory for the debugged program"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false,
+                "description": "Stop at the first statement"
+              },
+              "env": {
+                "type": "object",
+                "description": "Environment variables for the debugged program"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "gofa",
+            "request": "launch",
+            "name": "Debug Gofa",
+            "program": "${workspaceFolder}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Gofa: Launch Program",
+            "description": "Debug a Gofa file or package directory",
+            "body": {
+              "type": "gofa",
+              "request": "launch",
+              "name": "Debug Gofa",
+              "program": "^\"${workspaceFolder}\"",
+              "stopOnEntry": false
+            }
+          }
+        ]
+      }
+    ]
   }
 }

@@ -75,6 +75,26 @@ async function start(context) {
     if (exe !== 'gofa' && !path.isAbsolute(exe)) throw new Error('Use an absolute gofa.compilerPath or gofa on PATH');
     const diagnostics = vscode.languages.createDiagnosticCollection('gofa');
     const output = vscode.window.createOutputChannel('Gofa');
+    if (vscode.debug?.registerDebugAdapterDescriptorFactory && vscode.DebugAdapterExecutable) {
+        context.subscriptions.push(
+            vscode.debug.registerDebugConfigurationProvider('gofa', {
+                resolveDebugConfiguration(folder, config) {
+                    if (!config.type && !config.request && !config.name) {
+                        const program = folder?.uri?.fsPath || '${workspaceFolder}';
+                        config = {type:'gofa', request:'launch', name:'Debug Gofa', program};
+                    }
+                    if (!config.program) config.program = folder?.uri?.fsPath || '${workspaceFolder}';
+                    return config;
+                }
+            }),
+            vscode.debug.registerDebugAdapterDescriptorFactory('gofa', {
+                createDebugAdapterDescriptor() {
+                    return new vscode.DebugAdapterExecutable(exe, ['dap']);
+                },
+                dispose() {}
+            })
+        );
+    }
     const client = connect(exe, ({uri,version,diagnostics:items}) => {
         const doc = vscode.workspace.textDocuments.find(d => d.uri.toString() === uri);
         if (!doc || doc.version !== version) return;

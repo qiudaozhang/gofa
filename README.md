@@ -67,8 +67,8 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 Gofa 目前是**实验性语言和编译器项目**，以下场景不适合把 Gofa 作为唯一方案：
 
 - **要求长期稳定语法/工具链承诺的生产核心系统**：语言仍在演进，版本间可能存在语法或边界能力调整，尚不具备成熟语言生态的稳定性承诺。
-- **需要完整 Go 调试体验的项目**：目前没有 DAP/调试适配器；运行时 panic 堆栈会定位到 `.gofa` 源文件与行号，并可用 `gofa emit --lines` 查看对应的生成 Go，但断点、变量查看或单步调试仍需调试生成的 Go 或等待负责人决定是否投入完整 DAP。
-- **依赖完整 Go 泛型与回调边界的项目**：复杂 Go 联合/交叉约束仍主要交由 `go/types` 校验；多方法 Go 接口不能由单个函数/Lambda 适配；可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导仍有边界。
+- **需要调试测试进程或要求变量面板完全隐藏生成临时变量的项目**：`gofa dap` 与 VS Code 调试配置已支持生产入口包的 `.gofa` 断点、单步、调用栈与变量查看（需要本机 `dlv`，可由 `GOFA_DLV`/`--dlv` 指定），但当前不调试 `_test.gofa`，生成临时变量 `__gofaN` 可能可见；运行时 panic 堆栈继续定位到 `.gofa` 源文件与行号。
+- **依赖完整 Go 泛型与回调边界的项目**：复杂 Go 联合/交叉约束已支持类型集满足性检查、Gofa 泛型运算符推导与指向实参/类型实参的本地化诊断，其余复杂泛型问题仍可能由 `go/types` 最终校验；多方法 Go 接口不能由单个函数/Lambda 适配；可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导仍有边界。
 - **把 Gofa 当成纯 Go 模块直接交给 Go 工具链管理**：Go 工具链不识别 `.gofa` 导入，直接运行 `go mod tidy` 或 `go mod vendor` 可能看不到仅在 Gofa 源码中使用的依赖；请使用 `gofa tidy`/`gofa vendor`（后者当前仅支持独立模块，工作区沿用 `go.work`/`go work vendor`）。任意 CGO 交叉编译环境也未全面验证。
 - **要求所有 Gofa 公共类型都成为通用 Go 公共 API 的库作者**：本地类型和可选类型主要用于 Gofa 与 Go 泛型互操作；可选标量在 Go 边界表示为不透明具名包装 `__gofaOption[T]`，不承诺任意第三方 Go 库理解其业务含义。
 - **对分配、延迟和生成代码形状极度敏感的底层库**：Gofa 的 lowering 会引入显式临时变量、辅助闭包和可选/集合包装，且没有“零开销抽象”承诺；关键路径应先检查 `gofa emit` 输出并做基准测试。
@@ -220,6 +220,7 @@ go build -o bin/gofa ./cmd/gofa
 | `gofa emit [--lines] <路径>` | 输出单个包的格式化 Go 源码；`--lines` 附带 `//line` 源映射用于运行时排查 |
 | `gofa build [--no-cache] [--replace] [-o 输出] <路径>` | 默认拒绝覆盖已有输出。显式指定 `--replace -o 路径` 时，构建成功后替换已有 Go 二进制 |
 | `gofa run [--no-cache] <路径> [-- 程序参数...]` | 构建并运行，保留调用者工作目录。路径后用 `--` 分隔程序参数 |
+| `gofa dap [--dlv 路径]` | 通过标准输入输出提供 Debug Adapter Protocol 适配器，使用 Delve（`dlv`，或 `GOFA_DLV`/`--dlv` 指定）调试生成带 `//line` 的 Go 程序，断点与栈帧定位到 `.gofa` 源码 |
 | `gofa test [--race] [--cover] [--no-cache] <路径...>` | 编译并运行 `_test.gofa` 中的 `test`/`assert`，在原始源码目录执行；默认复用内容未变的成功结果；`--cover` 追加按 Gofa 源码行汇总的覆盖率（排除测试文件与编译器生成的辅助函数） |
 | `gofa init [--module 路径] [目录]` | 在空目录创建 `go.mod`、格式化 `main.gofa` 与 `main_test.gofa`，拒绝覆盖非空目录 |
 | `gofa version [--json]` | 输出编译器/标准库/LSP/VS Code 版本及最低 Go 版本要求 |
@@ -332,17 +333,16 @@ cd examples/issueboard
 
 ## 实现状态与当前边界
 
-已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级与函数级增量缓存、按文件增量符号索引、失败诊断缓存、构建二进制缓存、测试结果缓存、Gofa 源码级覆盖率、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展与快速修复、诊断范围/取消恢复、运行时堆栈 Gofa 源定位与 `emit --lines`、可运行文档示例、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`、`std/money`、`std/decimal`）。
+已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级与函数级增量缓存、DAP 调试适配器（Delve 后端）、按文件增量符号索引、失败诊断缓存、构建二进制缓存、测试结果缓存、Gofa 源码级覆盖率、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展与快速修复、诊断范围/取消恢复、运行时堆栈 Gofa 源定位与 `emit --lines`、可运行文档示例、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`、`std/money`、`std/decimal`）。
 
 仍未完成或需要谨慎使用：
 
 - 重命名支持非入口顶层函数、形参和局部绑定，能区分同名声明并更新插值。名称冲突、引用改指或受影响包检查失败时整体拒绝。方法与字段、类型支持同包及跨包定义/引用导航，但不在自动改名范围内；文档和工作区符号以及可检查源码的补全覆盖与导入补全使用同一份编译器绑定，残缺或检查失败时回退词法索引。详见 [M13](docs/Engineering-M13.md)。解析嵌套深度和单条表达式链各限制为 256，超限时请拆分为局部表达式。详见 [M12 资源与兼容性说明](docs/Engineering-M12.md)。
 
-- 复杂 Go 泛型联合/交叉约束的本地化诊断；
 - 多方法 Go 接口由单个函数/Lambda 自动适配、可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导；
-- 函数级增量缓存尚未跨进程持久化、完整 DAP 调试适配器（M20 最低交付的运行时堆栈映射与生成 Go 定位已完成，按 [M20 决议](docs/Engineering-M20.md) 暂缓完整 DAP）；
+- 跨进程函数级增量缓存尚未持久化；调试适配器依赖外部 Delve（`dlv`），当前支持生产入口包的断点/单步/变量/调用栈，测试调试与生成临时变量的隐藏仍待完善；
 - `gofa vendor` 的工作区级支持（当前独立模块可用，工作区继续使用 `go.work`/`go work vendor`）；任意 CGO 交叉编译环境，以及 workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 布局；单文件编译命令只处理标准库/Go 导入，含 `import gofa` 的项目请使用目录包命令；
-- 标准库按包锁定版本或独立升级、嵌套标准包、标准库声明的源码定义跳转与重命名；`std/json` 的严格解码将缺失的可选字段和 null 都映射为 nil；`std/context` 的可取消文件/流 I/O 在块边界检查取消，不强制中断阻塞的系统调用；跨包可选值尚未覆盖公开接口方法签名或枚举载荷；标准库流接口当前以文件路径和标准流为主，尚未公开通用 Go `io.Reader`/`io.Writer` 适配；
+- 标准库已提供按包独立版本元数据（`standardLibraryPackages`），但尚不支持公开的按包版本选择/独立下载升级、嵌套标准包、标准库声明的源码定义跳转与重命名；`std/json` 的严格解码将缺失的可选字段和 null 都映射为 nil；`std/context` 的可取消文件/流 I/O 在块边界检查取消，不强制中断阻塞的系统调用；跨包可选值尚未覆盖公开接口方法签名或枚举载荷；标准库流接口当前以文件路径和标准流为主，尚未公开通用 Go `io.Reader`/`io.Writer` 适配；
 - 语言设计草案中尚未落地的新语法提案；
 - 可选类型跨 Go 边界以 `__gofaOption[T]` 具名包装传递，第三方 Go 库无法直接理解其语义；
 - 独立类型与控制流阶段可收集多个诊断，但语法阶段和部分生成阶段仍报告首个错误；

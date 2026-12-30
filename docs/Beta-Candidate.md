@@ -17,7 +17,7 @@
 - **错误与可选值**：`throws`、`catch err { ... }`、`throw`、`wrap`、`raw`、`error(...)`、`discard`、`T?`/`nil`/`if let`/`?.`/`??`；支持带 `throws` 的元组返回（`let (a, b) = f()`）；Go 单 `error` 上下文规则与 Go nil 语义（见[语言参考](Language-Reference.md)）。
 - **字符串与集合内建方法**：`string.len`/`byteLen`/`bytes`/`runes`；`List.len`/`push`/`get`/`filter`/`map`/`sortedBy`/`take`/`clone`；`Map` 下标、`let (value, ok) = map.getEntry(key)`（仅两变量解构，`value` 为普通 `V`）、`len`、`remove`、`clone`；Map 字面量为 `{ key: value }` 并由类型上下文推断类型。
 - **Go 互操作**：Go 函数/方法/字段/常量/变量/泛型调用，`as` 别名，`*T` 指针，单方法接口函数/Lambda 适配，显式结构体方法实现多方法 Go 接口，Go 函数值与回调，`mut` 引用修改，公开 Gofa API 生成 Go 导出形式与可选值边界 `GofaUnwrap`/`GofaMakeOption`。
-- **明确不在候选内**：泛型函数/方法默认参数、带块 Lambda、泛型结构体运算符重载、`&&`/`||`/`??`/赋值/下标重载、`any` 到具体类型动态转换、完整 DAP 调试器、结构体 JSON 反射/标签、标准库独立版本、列表/Map 结构相等比较。
+- **明确不在候选内**：泛型函数/方法默认参数、带块 Lambda、泛型结构体运算符重载、`&&`/`||`/`??`/赋值/下标重载、`any` 到具体类型动态转换、结构体 JSON 反射/标签、列表/Map 结构相等比较。
 
 ## 2. 候选标准库清单
 
@@ -49,7 +49,7 @@
 
 ## 4. 已知限制
 
-- 调试采用 M20 方案 A：无 DAP、断点、单步或变量查看；用运行时堆栈与 `gofa emit --lines`/生成 Go 调试。
+- 调试通过 `gofa dap`（Delve 后端）提供断点、单步、调用栈与变量查看，需要本机 `dlv`；当前调试生产入口包，临时变量可能可见，测试进程调试待完善。
 - 增量分析为包级缓存加进程内函数级生成缓存（回调适配器/自动导入函数保守跳过，跨进程持久化尚未实现）；`gofa test` 只缓存成功结果，`--no-cache` 可绕过，外部环境变量、网络、时间或随机输入不纳入缓存键；源码覆盖率按生成代码的 `//line` 映射到 Gofa 行，同一行包含多个表达式时按行合并，不提供分支级覆盖。固定项目实测见 [M21 工程记录](Engineering-M21.md) 21.2 与后续生成优化：单文件改动约 188ms，运行时分配为 `81,432 ns/op / 141,328 B/op / 2,304 allocs/op`（等价手写 Go 为 `176,227 ns/op / 100,600 B/op / 2,305 allocs/op`；关键路径以 `gofa emit` 与基准为准）。
 - 不支持带块 Lambda、泛型函数/方法默认参数、泛型结构体运算符重载、`&&`/`||`/`??`/赋值/下标重载、`any` 到具体类型的动态转换。
 - `std/json` 为递归 `Value` 树，无结构体反射/标签与流式增量编码；`std/time` 无时区数据库/本地化格式；`std/context` 不暴露 `Value` 或自定义 Deadline 构造，阻塞系统调用只能协作式取消。

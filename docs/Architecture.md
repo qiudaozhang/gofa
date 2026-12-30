@@ -47,7 +47,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 
 | 路径 | 职责 |
 |---|---|
-| `cmd/gofa/main.go` | 命令入口、参数解析、单文件/项目编译、临时 Go 模块构建、`check`/`fmt`/`emit`/`build`/`run`/`test`/`lsp`/`init`/`version`/`tidy`/`vendor` 调度 |
+| `cmd/gofa/main.go` | 命令入口、参数解析、单文件/项目编译、临时 Go 模块构建、`check`/`fmt`/`emit`/`build`/`run`/`test`/`lsp`/`dap`/`init`/`version`/`tidy`/`vendor` 调度 |
 | `cmd/gofa/cache.go` | `build`/`run` 二进制与 `test` 成功结果缓存：缓存目录、键计算、本地 `replace`/工作区模块/vendor 树及源码树哈希、原子存取 |
 | `cmd/gofa/coverage.go` | `test -cover` 源码级覆盖率：解析 Go coverprofile、按生成 Go 的 `//line` 映射回 Gofa 文件/行、排除测试与无映射辅助函数并输出汇总 |
 | `cmd/gofa/project.go` | `init` 脚手架、`version` 输出、`tidy`/`vendor` 的 `.gofa` 导入投影、临时 Go 包、统一差异输出、清单/vendor 快照回滚与 dry-run、Gofa 源模块 vendoring |
@@ -98,6 +98,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 
 | 路径 | 职责 |
 |---|---|
+| `internal/dap/dap.go` | DAP stdio 适配器：生成映射 Go、构建调试二进制、改写 `launch` 为 Delve `exec` 并代理后端消息；临时模块与二进制会话结束清理 |
 | `internal/compiler/check.go` | 对外 `Checker` 门面：`Check`、`Hover`、`CompleteAt`、`GoMembers`，为 LSP 复用 resolver 和包缓存 |
 | `internal/compiler/emit.go` | `Compile`/`compileUnit`/`compileUnitProbe` 编译管线入口、`compiler` 状态、Go 源码装配、最终 `go/types` 校验、格式化、`compiledPackage` 构建 |
 | `internal/compiler/diagnostics.go` | `Diagnostic`、`DiagnosticList`、符号标识分类、`Diagnostics`/`Explain` 源码片段格式化、panic 诊断恢复 |
@@ -212,7 +213,7 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 - **编辑器 Go 导航**：Go 成员补全/悬停使用导出信息，尚未建立完整 Go 源码索引；
 - **回调适配**：单方法 Go 接口由函数/Lambda 适配；多方法接口依赖显式结构体方法实现，并在 Gofa 类型检查阶段核对参数、结果和 `throws` 错误尾项；可变参数接口方法和 Lambda `throws` 尚未支持；Go 函数值变量/结构体函数字段可直接调用；
 - **泛型约束**：Go 接口约束的类型集（联合/交叉、`~` 近似项）由 `go/types` 满足性校验，并映射到出错的实参/显式类型实参位置；Gofa 泛型参数可根据 Go 约束的类型集推导可比较、有序和数值运算能力，诊断附所需类型集；
-- **调试**：无 DAP/调试适配器；可通过 `gofa emit` 查看生成 Go 并使用 Go 工具链调试；
+- **调试**：`gofa dap` 通过 Delve 后端提供断点、单步、调用栈与变量查看，`//line` 映射到 `.gofa`；当前调试生产入口包，依赖本机 `dlv`（`GOFA_DLV`/`--dlv` 可覆盖），测试调试与生成临时变量隐藏待后续完善；
 - **模块环境**：支持当前模块所属活动 `go.work`、工作区 `replace`、模块/工作区 `vendor`、本地 `replace` 与跨模块 Gofa 源码导入；`gofa vendor` 当前只生成独立模块 vendor（工作区继续使用 `go.work` 或 `go work vendor`）；workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 路径仍受 Go vendor 一致性规则限制；未全面覆盖任意 CGO 交叉编译环境；
 - **单文件边界**：`CompileStandalone` 只预处理标准库导入，含本地/跨模块 `import gofa` 的项目需通过目录/包命令编译；
 - **后续扩展建议**：
@@ -220,7 +221,7 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
   - 在 `project.go`/`emit.go` 继续细化函数级缓存（跨进程持久化、依赖失败汇总）与增量分析；
   - 在 `modules.go` 完善 CGO 工具链/环境指纹与远端只读 Gofa 模块下载/校验流程；
   - 在 `project.go` 扩展工作区级 `gofa vendor` 或增量 vendor 更新；
-  - 新增 `cmd/gofa dap` 或编辑器调试桥接生成 Go 的调试信息。
+  - 扩展 `gofa dap` 支持 `_test.gofa` 调试、变量过滤器与更完整的 Gofa 表达式求值映射。
 
 ## 7. 相关文档
 

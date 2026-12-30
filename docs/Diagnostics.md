@@ -123,7 +123,14 @@ fn main() {
 4. 带映射的二进制与 `gofa build` 磁盘缓存绑定生成内容（含源码路径），修改源码或路径后会重新构建。
 5. 保存最小 Gofa 源码与完整堆栈后，可用 `gofa check`、`gofa emit --lines` 与生成 Go 的等价程序固定回归。
 
-当前没有 DAP 调试适配器；已按 [M20 工程记录](Engineering-M20.md) 选择方案 A，1.0 前保留运行时堆栈定位与 `gofa emit --lines`，不投入完整断点、单步与变量查看适配器。
+## DAP 调试
+
+`gofa dap` 从标准输入输出提供 Debug Adapter Protocol，并通过 Delve（`dlv`，或 `GOFA_DLV`/`--dlv` 指定）驱动调试：
+
+1. 适配器为 `.gofa` 文件或包目录生成带 `//line` 的映射 Go 模块，并用 `go build -gcflags=all=-N -l` 构建调试二进制（临时目录在会话结束时清理）。
+2. 适配器把 `launch` 请求改写为 Delve 的 `exec` 调试；Delve 消费 `//line` 调试信息，因此断点、单步、调用栈与源码显示指向 `.gofa` 文件和行号，局部变量保持 Gofa 名称（编译器临时变量 `__gofaN` 可能可见）。
+3. VS Code 扩展贡献 `gofa` 调试类型；打开 Gofa 项目后创建 `type: "gofa"` 的启动配置，`program` 为 `.gofa` 文件或包目录，可选 `args`、`cwd`、`stopOnEntry`、`env`。
+4. 依赖：需要在本机安装 Delve（`dlv`）并确保可执行文件能被 `gofa dap` 找到；当前调试生产 `main` 包，不调试 `_test.gofa` 测试进程。构建失败会直接作为 `launch` 错误返回，并在调试控制台显示编译诊断。
 
 ## 数据安全与失败恢复
 
