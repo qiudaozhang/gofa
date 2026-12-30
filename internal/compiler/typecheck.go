@@ -123,6 +123,7 @@ func checkTypes(prog program, c *compiler) error {
 	for _, f := range prog.funcs {
 		tc.ensureFunction(f)
 	}
+	c.results = tc.results
 	return tc.diags.err()
 }
 

@@ -69,7 +69,7 @@ func (r *resolver) stdPackage(name, importPath string) (*compiledPackage, error)
 		unit.name = name
 	}
 	unit.embeddedStdlib = name
-	compiled, err := compileUnitProbe(file, unit, importPath, r, nil)
+	compiled, err := compileUnitProbe(file, unit, importPath, r, nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +165,7 @@ func CompileStandalone(file string, r io.Reader) (p *Project, err error) {
 		spec.stdlib = false
 		spec.local = true
 	}
-	compiled, err := compileUnitProbe(file, unit, p.Module, p.imp, nil)
+	compiled, err := compileUnitProbe(file, unit, p.Module, p.imp, nil, "")
 	if err != nil {
 		return nil, err
 	}

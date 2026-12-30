@@ -40,6 +40,10 @@ type resolver struct {
 	// Keys include the package's own source bytes, overlay, dependency
 	// fingerprints, module manifest and included test files.
 	cache map[string]*cacheEntry
+	// functionCache keeps generated Go per function across incremental checks.
+	functionCache       map[string]*functionCacheEntry
+	functionCacheHits   int
+	functionCacheMisses int
 	types.Importer
 }
 
@@ -321,6 +325,7 @@ func (p *Project) Load(rel string) error {
 		all.enums = append(all.enums, unit.enums...)
 		all.records = append(all.records, unit.records...)
 		all.consts = append(all.consts, unit.consts...)
+		all.declDigests = append(all.declDigests, unit.declDigests...)
 	}
 	if files == 0 {
 		return fmt.Errorf("%s: no Gofa files", dir)
@@ -336,10 +341,14 @@ func (p *Project) Load(rel string) error {
 	if !token.IsIdentifier(all.name) || all.name == "_" || all.name == "main" && !all.hasMain() {
 		return fmt.Errorf("invalid package or missing main in %s", dir)
 	}
+	depHash := sha256.New()
+	fmt.Fprintf(depHash, "seed\x00%s\x00", p.cacheSeed)
 	for _, dep := range deps {
 		fmt.Fprintf(h, "dep\x00%s\x00%s\x00", dep, p.fingerprints[dep])
+		fmt.Fprintf(depHash, "dep\x00%s\x00%s\x00", dep, p.fingerprints[dep])
 	}
 	key := fmt.Sprintf("%x", h.Sum(nil))
+	depsKey := fmt.Sprintf("%x", depHash.Sum(nil))
 	p.fingerprints[rel] = key
 	p.fingerprints["import:"+p.path(rel)] = key
 	probe := p.probe
@@ -364,7 +373,7 @@ func (p *Project) Load(rel string) error {
 			}
 		}
 	}
-	compiled, err := compileUnitProbe(dir, all, p.path(rel), p.imp, probe)
+	compiled, err := compileUnitProbe(dir, all, p.path(rel), p.imp, probe, depsKey)
 	if err != nil {
 		if probe == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			p.imp.remember(key, &cacheEntry{err: err})

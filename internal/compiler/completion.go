@@ -55,7 +55,7 @@ func (c *Checker) CompleteAt(file string, overlay map[string][]byte, offset int)
 			return nil
 		}
 		unit.name = "main"
-		if _, err := compileUnitProbe(file, unit, "main", p.imp, probe); err != nil || !probe.found {
+		if _, err := compileUnitProbe(file, unit, "main", p.imp, probe, ""); err != nil || !probe.found {
 			return nil
 		}
 		return probe.members

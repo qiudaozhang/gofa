@@ -396,6 +396,7 @@ func (p *Project) loadExternalGofa(target gofaTarget) (string, error) {
 		all.enums = append(all.enums, unit.enums...)
 		all.records = append(all.records, unit.records...)
 		all.consts = append(all.consts, unit.consts...)
+		all.declDigests = append(all.declDigests, unit.declDigests...)
 	}
 	if files == 0 {
 		return "", fmt.Errorf("%s: no Gofa files", dir)
@@ -429,7 +430,7 @@ func (p *Project) loadExternalGofa(target gofaTarget) (string, error) {
 			return genImportPath, nil
 		}
 	}
-	compiled, err := compileUnitProbe(dir, all, genImportPath, p.imp, nil)
+	compiled, err := compileUnitProbe(dir, all, genImportPath, p.imp, nil, "")
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			p.imp.remember(key, &cacheEntry{err: err})

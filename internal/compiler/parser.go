@@ -1,10 +1,13 @@
 package compiler
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"go/token"
 	"io"
+	"sort"
 	"strconv"
 	"strings"
 	"text/scanner"
@@ -20,6 +23,7 @@ type importSpec struct {
 }
 type program struct {
 	embeddedStdlib   string
+	declDigests      []string
 	enums            []*enumeration
 	name             string
 	interfaces       map[string][]*function
@@ -73,6 +77,7 @@ type param struct {
 }
 type function struct {
 	bodyStart, bodyEnd       int
+	digest                   string
 	namePos                  scanner.Position
 	operator                 string
 	unary                    bool
@@ -436,6 +441,36 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 		seen[f.name] = true
 		out.funcs = append(out.funcs, f)
 	}
+	type bodyRange struct{ start, end int }
+	var ranges []bodyRange
+	for _, f := range out.funcs {
+		if f.pos.Offset < 0 || f.pos.Offset > len(p.source) || f.bodyEnd < f.pos.Offset || f.bodyEnd > len(p.source) {
+			continue
+		}
+		sum := sha256.Sum256([]byte(p.source[f.pos.Offset:f.bodyEnd]))
+		f.digest = hex.EncodeToString(sum[:])
+		if f.bodyStart >= 0 && f.bodyStart <= f.bodyEnd && f.bodyEnd <= len(p.source) {
+			ranges = append(ranges, bodyRange{f.bodyStart, f.bodyEnd})
+		}
+	}
+	sort.Slice(ranges, func(i, j int) bool { return ranges[i].start < ranges[j].start })
+	var blanked strings.Builder
+	last := 0
+	for _, r := range ranges {
+		if r.start < last {
+			if r.end > last {
+				last = r.end
+			}
+			continue
+		}
+		blanked.WriteString(p.source[last:r.start])
+		blanked.WriteString("{}")
+		last = r.end
+	}
+	blanked.WriteString(p.source[last:])
+	declSource := p.filename + "\x00" + blanked.String()
+	declSum := sha256.Sum256([]byte(declSource))
+	out.declDigests = append(out.declDigests, hex.EncodeToString(declSum[:]))
 
 	return
 }

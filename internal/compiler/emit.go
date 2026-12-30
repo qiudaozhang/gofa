@@ -55,6 +55,9 @@ type compiler struct {
 	importSites  map[string]scanner.Position
 	autoImports  map[string]string // import path -> generated alias
 	adapters     []*goAdapter
+	results      map[*function]Type
+	resolver     *resolver
+	funcContext  string
 }
 
 func (f *function) key() string {
@@ -251,10 +254,10 @@ func Compile(file string, r io.Reader) (out []byte, err error) {
 	return result.source, nil
 }
 func compileUnit(file string, prog program, pathName string, imp *resolver) (*compiledPackage, error) {
-	return compileUnitProbe(file, prog, pathName, imp, nil)
+	return compileUnitProbe(file, prog, pathName, imp, nil, "")
 }
 
-func compileUnitProbe(file string, prog program, pathName string, imp *resolver, probe *probeState) (result *compiledPackage, err error) {
+func compileUnitProbe(file string, prog program, pathName string, imp *resolver, probe *probeState, depsKey string) (result *compiledPackage, err error) {
 	defer recoverDiagnostic(&err)
 	c := &compiler{
 		local: map[string]bool{}, foreign: map[string]types.Type{}, aliases: map[string]string{},
@@ -263,6 +266,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		active:       make(map[string]bool),
 		imports:      make(map[string]string),
 		imp:          imp,
+		resolver:     imp,
 		probe:        probe,
 		pathName:     pathName,
 		localPkg:     types.NewPackage(pathName, prog.name),
@@ -409,6 +413,9 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	}
 	if err := checkTypes(prog, c); err != nil && probe == nil {
 		return nil, err
+	}
+	if probe == nil {
+		c.funcContext = functionContextDigest(prog, c, pathName, depsKey)
 	}
 	if probe != nil {
 		if probe.found {
@@ -720,7 +727,21 @@ func (c *compiler) generate(f *function) {
 	if c.active[f.key()] {
 		fail(f.pos, "recursive inference requires an explicit return type for %s", f.name)
 	}
+	cacheKey := c.functionCacheKey(f)
+	if len(c.autoImports) > 0 {
+		// Cached snippets embed package aliases. Keep auto-import alias
+		// allocation global and deterministic by skipping this conservative case.
+		cacheKey = ""
+	}
+	if cacheKey != "" {
+		if entry := c.resolver.cachedFunction(cacheKey); entry != nil {
+			c.replayFunction(f, entry)
+			return
+		}
+		c.resolver.functionCacheMisses++
+	}
 	c.active[f.key()] = true
+	beforeAdapters := len(c.adapters)
 	var body []irStmt
 	g := &lowerer{compiler: c, f: f, body: &body, vars: map[string]Type{}, mutable: map[string]bool{}, ref: map[string]bool{}, iterating: map[string]bool{}}
 	receiver := ""
@@ -787,6 +808,9 @@ func (c *compiler) generate(f *function) {
 		}
 	}
 	c.generated[f.key()] = generated
+	if cacheKey != "" && len(c.adapters) == beforeAdapters && len(c.autoImports) == 0 {
+		c.resolver.rememberFunction(cacheKey, c.snapshotFunction(f, generated))
+	}
 	delete(c.active, f.key())
 }
 

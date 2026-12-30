@@ -72,7 +72,7 @@ Gofa 目前是**实验性语言和编译器项目**，以下场景不适合把 G
 - **把 Gofa 当成纯 Go 模块直接交给 Go 工具链管理**：Go 工具链不识别 `.gofa` 导入，直接运行 `go mod tidy` 或 `go mod vendor` 可能看不到仅在 Gofa 源码中使用的依赖；请使用 `gofa tidy`/`gofa vendor`（后者当前仅支持独立模块，工作区沿用 `go.work`/`go work vendor`）。任意 CGO 交叉编译环境也未全面验证。
 - **要求所有 Gofa 公共类型都成为通用 Go 公共 API 的库作者**：本地类型和可选类型主要用于 Gofa 与 Go 泛型互操作；可选标量在 Go 边界表示为不透明具名包装 `__gofaOption[T]`，不承诺任意第三方 Go 库理解其业务含义。
 - **对分配、延迟和生成代码形状极度敏感的底层库**：Gofa 的 lowering 会引入显式临时变量、辅助闭包和可选/集合包装，且没有“零开销抽象”承诺；关键路径应先检查 `gofa emit` 输出并做基准测试。
-- **依赖尚未实现的工具能力**：`gofa test` 只缓存成功结果，读取外部环境变量或网络/时间等非确定性测试需加 `--no-cache`；增量分析是包粒度而非函数粒度，完整调试器和更细粒度 IDE 索引仍待后续里程碑。
+- **依赖尚未实现的工具能力**：`gofa test` 只缓存成功结果，读取外部环境变量或网络/时间等非确定性测试需加 `--no-cache`；增量分析在包级缓存之上支持进程内函数级生成复用（回调适配器/自动导入函数保守跳过，尚未跨进程持久化），完整调试器和更细粒度 IDE 索引仍待后续里程碑。
 
 ## 语言速览
 
@@ -179,7 +179,7 @@ Gofa 编译器是分层管线，I/O、语义检查、lowering 与 Go 后端相�
 - **诊断优先于生成**：解析、名称解析、类型检查和控制流检查尽量在 Gofa 源码层报告问题；生成 Go 后仍做一次 `go/types` 校验作为最终兜底。
 - **独立 IR**：lowering 负责错误传播、可选值、短路、模式匹配和循环等语义展开；Go 后端只渲染结构化 IR，不重新推导 Gofa 语义。
 - **合成 Go 类型视图**：为本地结构体、枚举、接口和 `__gofaOption[T]` 建立与生成 Go 布局一致的 `go/types` 视图，用于 Go 泛型与约束检查，不产生两套运行时表示。
-- **包级增量缓存**：LSP 检查器按包文件内容/overlay、本地依赖递归指纹、`go.mod`/`go.sum`、模块名和实际纳入的测试文件缓存成功与失败结果；hover 类型和补全复用同一缓存。
+- **包级与函数级增量缓存**：LSP 检查器按包文件内容/overlay、本地依赖递归指纹、`go.mod`/`go.sum`、模块名和实际纳入的测试文件缓存成功与失败结果；包内未修改函数复用生成 Go、结果类型、导入与 helper，包声明、依赖或函数推断结果变化会使相关缓存失效；hover 类型和补全复用同一缓存。
 - **磁盘构建与测试缓存**：`gofa build`/`run` 按生成模块内容、模块清单、Go 实际选中的依赖文件、Go 版本与目标环境生成缓存键，原子存取二进制；`gofa test` 还以测试参数和源码模块树（含测试读取的 fixture/数据文件）为键缓存成功结果与输出，失败不缓存，可用 `--no-cache` 绕过，`GOFA_CACHE_DIR` 可覆盖缓存目录。
 
 详细架构、模块职责和扩展点见 [架构说明](docs/Architecture.md)。
@@ -332,7 +332,7 @@ cd examples/issueboard
 
 ## 实现状态与当前边界
 
-已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、按文件增量符号索引、失败诊断缓存、构建二进制缓存、测试结果缓存、Gofa 源码级覆盖率、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展与快速修复、诊断范围/取消恢复、运行时堆栈 Gofa 源定位与 `emit --lines`、可运行文档示例、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`、`std/money`、`std/decimal`）。
+已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级与函数级增量缓存、按文件增量符号索引、失败诊断缓存、构建二进制缓存、测试结果缓存、Gofa 源码级覆盖率、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展与快速修复、诊断范围/取消恢复、运行时堆栈 Gofa 源定位与 `emit --lines`、可运行文档示例、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`、`std/money`、`std/decimal`）。
 
 仍未完成或需要谨慎使用：
 
@@ -340,7 +340,7 @@ cd examples/issueboard
 
 - 复杂 Go 泛型联合/交叉约束的本地化诊断；
 - 多方法 Go 接口由单个函数/Lambda 自动适配、可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导；
-- 函数级增量分析、完整 DAP 调试适配器（M20 最低交付的运行时堆栈映射与生成 Go 定位已完成，按 [M20 决议](docs/Engineering-M20.md) 暂缓完整 DAP）；
+- 函数级增量缓存尚未跨进程持久化、完整 DAP 调试适配器（M20 最低交付的运行时堆栈映射与生成 Go 定位已完成，按 [M20 决议](docs/Engineering-M20.md) 暂缓完整 DAP）；
 - `gofa vendor` 的工作区级支持（当前独立模块可用，工作区继续使用 `go.work`/`go work vendor`）；任意 CGO 交叉编译环境，以及 workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 布局；单文件编译命令只处理标准库/Go 导入，含 `import gofa` 的项目请使用目录包命令；
 - 标准库按包锁定版本或独立升级、嵌套标准包、标准库声明的源码定义跳转与重命名；`std/json` 的严格解码将缺失的可选字段和 null 都映射为 nil；`std/context` 的可取消文件/流 I/O 在块边界检查取消，不强制中断阻塞的系统调用；跨包可选值尚未覆盖公开接口方法签名或枚举载荷；标准库流接口当前以文件路径和标准流为主，尚未公开通用 Go `io.Reader`/`io.Writer` 适配；
 - 语言设计草案中尚未落地的新语法提案；
