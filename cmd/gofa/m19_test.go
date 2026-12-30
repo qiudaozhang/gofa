@@ -201,7 +201,7 @@ func TestVersionCommandJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"compiler": "0.0.10-beta"`, `"standardLibrary": "0.0.10-beta"`, `"standardLibraryPackages": {`, `"text": "0.0.10-beta"`, `"lsp": "0.0.10-beta"`, `"vscodeExtension": "0.0.10-beta"`, `"minGoVersion": "1.23"`, `"sqliteExampleGoVersion": "1.26"`} {
+	for _, want := range []string{`"compiler": "0.0.11-beta"`, `"standardLibrary": "0.0.11-beta"`, `"standardLibraryPackages": {`, `"text": "0.0.10-beta"`, `"lsp": "0.0.11-beta"`, `"vscodeExtension": "0.0.11-beta"`, `"minGoVersion": "1.23"`, `"sqliteExampleGoVersion": "1.26"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("version json missing %q: %s", want, out)
 		}
@@ -216,16 +216,16 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 	bin := buildCLI(t)
 	script := filepath.Join("..", "..", "scripts", "local_toolchain.py")
 	// Build a synthetic next preview binary solely to exercise upgrade and
-	// rollback; 0.0.11-beta is test input, not a fixed release decision.
+	// rollback; 0.0.12-beta is test input, not a fixed release decision.
 	next := testExe(filepath.Join(root, "gofa-next"))
 	buildNext := exec.Command("go", "build", "-ldflags",
-		"-X gofa/internal/version.Compiler=0.0.11-beta -X gofa/internal/version.StandardLibrary=0.0.11-beta -X gofa/internal/version.LSP=0.0.11-beta -X gofa/internal/version.VSCodeExtension=0.0.11-beta",
+		"-X gofa/internal/version.Compiler=0.0.12-beta -X gofa/internal/version.StandardLibrary=0.0.12-beta -X gofa/internal/version.LSP=0.0.12-beta -X gofa/internal/version.VSCodeExtension=0.0.12-beta",
 		"-o", next, ".")
 	if out, err := buildNext.CombinedOutput(); err != nil {
 		t.Fatalf("build next version: %v: %s", err, out)
 	}
-	pkg1 := filepath.Join(root, "gofa-toolchain-0.0.10-beta.zip")
-	pkg2 := filepath.Join(root, "gofa-toolchain-0.0.11-beta.zip")
+	pkg1 := filepath.Join(root, "gofa-toolchain-0.0.11-beta.zip")
+	pkg2 := filepath.Join(root, "gofa-toolchain-0.0.12-beta.zip")
 	for _, cmd := range [][]string{
 		{script, "package", "--compiler", bin, "--output", pkg1},
 		{script, "package", "--compiler", next, "--output", pkg2},
@@ -272,25 +272,25 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 		}
 		return info.Compiler + "/" + info.VSCodeExtension
 	}
-	if got := versionAt(); got != "0.0.10-beta/0.0.10-beta" {
+	if got := versionAt(); got != "0.0.11-beta/0.0.11-beta" {
 		t.Fatalf("installed version = %s", got)
 	}
 	run("upgrade", pkg2, "--prefix", prefix)
-	if got := versionAt(); got != "0.0.11-beta/0.0.11-beta" {
+	if got := versionAt(); got != "0.0.12-beta/0.0.12-beta" {
 		t.Fatalf("upgraded version = %s", got)
 	}
-	if _, err := os.Stat(testExe(filepath.Join(prefix, "versions", "0.0.10-beta", "bin", "gofa"))); err != nil {
+	if _, err := os.Stat(testExe(filepath.Join(prefix, "versions", "0.0.11-beta", "bin", "gofa"))); err != nil {
 		t.Fatalf("upgrade did not keep previous version: %v", err)
 	}
 	// A missing rollback binary must leave both state and history retryable.
-	previous := testExe(filepath.Join(prefix, "versions", "0.0.10-beta", "bin", "gofa"))
+	previous := testExe(filepath.Join(prefix, "versions", "0.0.11-beta", "bin", "gofa"))
 	if err := os.Rename(previous, filepath.Join(root, "saved-old")); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command("python3", script, "rollback", "--prefix", prefix).CombinedOutput(); err == nil {
 		t.Fatalf("rollback accepted missing binary: %s", out)
 	}
-	if got := versionAt(); got != "0.0.11-beta/0.0.11-beta" {
+	if got := versionAt(); got != "0.0.12-beta/0.0.12-beta" {
 		t.Fatalf("failed rollback changed active version: %s", got)
 	}
 	writeTestFile(t, previous, "broken")
@@ -304,11 +304,11 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	run("rollback", "--prefix", prefix)
-	if got := versionAt(); got != "0.0.10-beta/0.0.10-beta" {
+	if got := versionAt(); got != "0.0.11-beta/0.0.11-beta" {
 		t.Fatalf("rolled back version = %s", got)
 	}
 	// Re-upgrade after rollback must reuse only intact, registered files.
-	retained := testExe(filepath.Join(prefix, "versions", "0.0.11-beta", "bin", "gofa"))
+	retained := testExe(filepath.Join(prefix, "versions", "0.0.12-beta", "bin", "gofa"))
 	if err := os.Rename(retained, filepath.Join(root, "saved-next")); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	run("upgrade", pkg2, "--prefix", prefix)
-	if got := versionAt(); got != "0.0.11-beta/0.0.11-beta" {
+	if got := versionAt(); got != "0.0.12-beta/0.0.12-beta" {
 		t.Fatalf("re-upgraded version = %s", got)
 	}
 	run("rollback", "--prefix", prefix)
@@ -333,7 +333,7 @@ func TestLocalToolchainPackageInstallUpgradeRollbackUninstall(t *testing.T) {
 	if out, err := exec.Command("python3", script, "upgrade", bad, "--prefix", prefix).CombinedOutput(); err == nil || !strings.Contains(string(out), "checksum mismatch") {
 		t.Fatalf("corrupt package: %v: %s", err, out)
 	}
-	if got := versionAt(); got != "0.0.10-beta/0.0.10-beta" {
+	if got := versionAt(); got != "0.0.11-beta/0.0.11-beta" {
 		t.Fatalf("corrupt upgrade changed active version: %s", got)
 	}
 	run("uninstall", "--prefix", prefix)
