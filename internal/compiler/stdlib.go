@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"bytes"
 	"context"
 	"embed"
 	"fmt"
@@ -69,7 +68,7 @@ func (r *resolver) stdPackage(name, importPath string) (*compiledPackage, error)
 		unit.name = name
 	}
 	unit.embeddedStdlib = name
-	compiled, err := compileUnitProbe(file, unit, importPath, r, nil, "")
+	compiled, err := compileUnitProbe(file, unit, importPath, r, nil, compileOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +111,13 @@ func (p *Project) prepareStdlibSpec(spec *importSpec) error {
 // CompileStandalone compiles one standalone .gofa file into a generated
 // project, including embedded standard library packages required by its
 // standard imports. The root package is written as main.go.
-func CompileStandalone(file string, r io.Reader) (p *Project, err error) {
+func CompileStandalone(file string, r io.Reader) (*Project, error) {
+	return CompileStandaloneWithCache(file, r, "", false)
+}
+
+// CompileStandaloneWithCache enables optional CLI snapshots. Reader-based
+// library callers default to no persistence, since their input may be private.
+func CompileStandaloneWithCache(file string, r io.Reader, cacheDir string, checkOnly bool) (p *Project, err error) {
 	defer recoverDiagnostic(&err)
 	if strings.ContainsAny(file, "\r\n") {
 		return nil, fmt.Errorf("invalid source filename")
@@ -131,7 +136,8 @@ func CompileStandalone(file string, r io.Reader) (p *Project, err error) {
 	p.MappedFiles = map[string][]byte{}
 	p.visiting = map[string]bool{}
 	p.fingerprints = map[string]string{}
-	unit, err := parseUnit(file, bytes.NewReader(data))
+	p.CheckOnly = checkOnly
+	unit, err := parseSource(file, string(data))
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +171,15 @@ func CompileStandalone(file string, r io.Reader) (p *Project, err error) {
 		spec.stdlib = false
 		spec.local = true
 	}
-	compiled, err := compileUnitProbe(file, unit, p.Module, p.imp, nil, "")
+	opts := compileOptions{checkOnly: checkOnly, cacheDir: cacheDir}
+	if cacheDir != "" {
+		abs, err := filepath.Abs(file)
+		if err != nil {
+			return nil, err
+		}
+		opts.depsKey = abs + "\x00" + projectManifest(p)
+	}
+	compiled, err := compileUnitProbe(file, unit, p.Module, p.imp, nil, opts)
 	if err != nil {
 		return nil, err
 	}

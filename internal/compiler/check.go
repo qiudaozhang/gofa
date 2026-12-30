@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"go/types"
 	"os"
 	"path/filepath"
@@ -64,7 +66,8 @@ func projectManifest(p *Project) string {
 		appendManifestFile(&b, GofaVendorFile, filepath.Join(p.imp.vendorDir, GofaVendorFile))
 		appendManifestFile(&b, "modules.txt", filepath.Join(p.imp.vendorDir, "modules.txt"))
 	}
-	return b.String()
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
 }
 
 func (c *Checker) prepare(dir string, tests bool, overlay map[string][]byte) (*Project, error) {
@@ -76,37 +79,55 @@ func (c *Checker) prepare(dir string, tests bool, overlay map[string][]byte) (*P
 	if c.root == p.Root && c.manifest == key && c.resolver != nil {
 		c.resolver.ctx = p.imp.ctx
 		p.imp = c.resolver
-		p.imp.compiled = map[string]*compiledPackage{}
+		// Embedded packages are immutable for the resolver's lifetime. Keep
+		// their type identity while replacing editable project packages.
+		for name := range p.imp.compiled {
+			if !strings.HasPrefix(name, p.path(stdlibDir)+"/") {
+				delete(p.imp.compiled, name)
+			}
+		}
 	}
 	c.root = p.Root
 	c.manifest = key
 	c.resolver = p.imp
+	p.imp.editor = true
 	if p.imp.cache == nil {
 		p.imp.cache = map[string]*cacheEntry{}
 	}
 	p.cacheSeed = key
 	p.Overlay = overlay
+	if overlay != nil {
+		p.FunctionCacheDir = FunctionCacheRoot()
+	}
 	return p, nil
 }
 
 func (c *Checker) Check(file string, overlay map[string][]byte) error {
+	_, err := c.CheckDocument(file, overlay)
+	return err
+}
+
+// CheckDocument reports whether this check covers all open files in the
+// directory. Directories of independent main scripts need one check per file.
+func (c *Checker) CheckDocument(file string, overlay map[string][]byte) (bool, error) {
 	dir := filepath.Dir(file)
 	p, err := c.prepare(dir, true, overlay)
 	if err != nil {
-		return err
+		return false, err
 	}
 	scripts, err := IndependentCommands(dir)
 	if err == nil && len(scripts) > 0 {
 		src := overlay[file]
 		unit, err := parse(file, strings.NewReader(string(src)))
 		if err != nil {
-			return err
+			return false, err
 		}
 		unit.name = "main"
 		_, err = compileUnit(file, unit, "main", p.imp)
-		return err
+		return false, err
 	}
-	return p.Load(p.Target)
+	p.CheckOnly = true
+	return true, p.Load(p.Target)
 }
 
 // Hover returns inferred type information for the expression at byte offset.
@@ -139,6 +160,7 @@ func (c *Checker) Hover(file string, overlay map[string][]byte, offset int) stri
 		}
 		info = compiled.typeInfo
 	} else {
+		p.CheckOnly = true
 		if err := p.Load(p.Target); err != nil {
 			return ""
 		}

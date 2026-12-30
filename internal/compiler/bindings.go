@@ -52,7 +52,7 @@ func (c *compiler) useLocal(name string, decl scanner.Position, start, end int, 
 }
 
 func (c *compiler) useDetail(name string, kind SymbolKind, detail string, decl, site scanner.Position, public, short bool, scopeStart, scopeEnd int) {
-	if !decl.IsValid() || !site.IsValid() {
+	if c.typedSpans == nil || !decl.IsValid() || !site.IsValid() {
 		return
 	}
 	c.uses = append(c.uses, SymbolUse{
@@ -209,6 +209,7 @@ func (c *Checker) Bindings(file string, overlay map[string][]byte) ([]SymbolUse,
 		}
 		return pkg.uses, nil
 	}
+	p.CheckOnly = true
 	if err := p.Load(p.Target); err != nil {
 		return nil, err
 	}

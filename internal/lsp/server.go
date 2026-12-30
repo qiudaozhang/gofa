@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -290,13 +291,25 @@ func (s *server) diagnose() {
 	}
 	reports := map[string][]object{}
 	external := map[string]string{}
+	linesByFile := map[string][]string{}
 	s.fixes = make(map[string]map[diagnosticInfo]compiler.ErrorFixes)
 	seen := map[string]bool{}
+	checked := map[string]bool{}
+	files := make([]string, 0, len(s.docs))
 	for file := range s.docs {
+		files = append(files, file)
+	}
+	slices.Sort(files)
+	for _, file := range files {
 		if s.ctx != nil && s.ctx.Err() != nil {
 			return
 		}
-		err := s.checker.Check(file, overlay)
+		dir := filepath.Dir(file)
+		if checked[dir] {
+			continue
+		}
+		covered, err := s.checker.CheckDocument(file, overlay)
+		checked[dir] = covered
 		if err == nil {
 			continue
 		}
@@ -326,17 +339,18 @@ func (s *server) diagnose() {
 				continue
 			}
 			seen[key] = true
-			text := s.docs[target].Text
-			if src, ok := external[target]; ok {
-				text = src
+			lines := linesByFile[target]
+			if lines == nil {
+				text := s.docs[target].Text
+				if src, ok := external[target]; ok {
+					text = src
+				}
+				lines = strings.Split(text, "\n")
+				linesByFile[target] = lines
 			}
-			lines := strings.Split(text, "\n")
 			l := min(len(lines)-1, max(0, p.Line-1))
-			chars := []rune(lines[l])
-			lineText := ""
-			if l >= 0 && l < len(lines) {
-				lineText = lines[l]
-			}
+			lineText := lines[l]
+			chars := []rune(lineText)
 			colRunes := min(len(chars), max(0, p.Column-1))
 			col := units(string(chars[:colRunes]))
 			width := compiler.Extent(lineText, p.Column)

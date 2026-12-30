@@ -4,7 +4,7 @@
   "publisher": "gofa-local",
   "license": "MIT",
   "description": "Gofa language server, navigation, diagnostics, debugging, syntax and snippets.",
-  "version": "0.0.13-beta",
+  "version": "0.0.14-beta",
   "engines": {
     "vscode": "^1.85.0"
   },

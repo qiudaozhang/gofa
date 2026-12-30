@@ -8,34 +8,30 @@ import (
 )
 
 type typedSpan struct {
-	file       string
 	start, end int
 	typ        Type
 }
 
 func recordTypeSpan(c *compiler, pos scanner.Position, name string, typ Type) {
-	if c == nil || pos.Line == 0 || name == "" || name == "_" || typ.IsZero() || isVoidType(typ) {
+	if c == nil || c.typedSpans == nil || pos.Line == 0 || name == "" || name == "_" || typ.IsZero() || isVoidType(typ) {
 		return
 	}
 	start := pos.Offset
-	c.typedSpans = append(c.typedSpans, typedSpan{
-		file: pos.Filename, start: start, end: start + len(name), typ: typ,
-	})
+	c.typedSpans[pos.Filename] = append(c.typedSpans[pos.Filename], typedSpan{start: start, end: start + len(name), typ: typ})
 }
 
 func recordExprType(c *compiler, e *expr, typ Type) {
+	if c.typedSpans == nil {
+		return
+	}
 	if e.base != nil && e.namePos.Line != 0 && e.atom != "" {
 		start := e.namePos.Offset
-		c.typedSpans = append(c.typedSpans, typedSpan{
-			file: e.namePos.Filename, start: start, end: start + len(e.atom), typ: typ,
-		})
+		c.typedSpans[e.namePos.Filename] = append(c.typedSpans[e.namePos.Filename], typedSpan{start: start, end: start + len(e.atom), typ: typ})
 	}
 	if e.base == nil && e.kind == "" && e.args == nil && e.left == nil && e.right == nil && e.pos.Line != 0 && e.atom != "" {
 		if token.IsIdentifier(e.atom) || strings.HasPrefix(e.atom, "\"") || isIntAtom(e.atom) {
 			start := e.pos.Offset
-			c.typedSpans = append(c.typedSpans, typedSpan{
-				file: e.pos.Filename, start: start, end: start + len(e.atom), typ: typ,
-			})
+			c.typedSpans[e.pos.Filename] = append(c.typedSpans[e.pos.Filename], typedSpan{start: start, end: start + len(e.atom), typ: typ})
 		}
 	}
 }

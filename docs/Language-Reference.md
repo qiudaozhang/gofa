@@ -173,17 +173,17 @@ fn main() {
 | 命令 | 作用 |
 |---|---|
 | `gofa init [--module path] [目录]` | 创建 `go.mod`、`main.gofa`、`main_test.gofa` |
-| `gofa check [--tests] <路径>` | 只检查不执行；目录包与 `./...` |
+| `gofa check [--tests] [--no-cache] <路径>` | 只检查不执行；目录包与 `./...` |
 | `gofa fmt [--check] <路径>` | 格式化或只检查差异 |
-| `gofa emit [--lines] <路径>` | 输出目标包生成 Go；`--lines` 附带 `//line` 源映射；多包项目对每个子包目录/文件分别执行 |
-| `gofa run <路径> [-- 参数...]` / `gofa build [--replace] [-o out] <路径>` | 路径后的 `--` 分隔程序参数。构建默认拒绝覆盖，`--replace` 需显式指定 `-o`，只替换已有 Go 二进制 |
+| `gofa emit [--lines] [--no-cache] <路径>` | 输出目标包生成 Go；`--lines` 附带 `//line` 源映射；多包项目对每个子包目录/文件分别执行 |
+| `gofa run [--no-cache] <路径> [-- 参数...]` / `gofa build [--no-cache] [--replace] [-o out] <路径>` | 路径后的 `--` 分隔程序参数。构建默认拒绝覆盖，`--replace` 需显式指定 `-o`，只替换已有 Go 二进制 |
 | `gofa test [-run 正则] [-failfast] [-race] [-cover] [--no-cache] <路径...>` | 编译运行 `_test.gofa`。`-run` 匹配原始用例名，`-failfast` 在包内失败后停止启动新用例，两者都绕过结果缓存。直接比较失败显示两侧值。覆盖率按生成的 Go 包统计语句。默认缓存成功结果，`--no-cache` 绕过测试结果缓存；`-cover` 额外输出按 Gofa 源码行汇总的覆盖率，排除测试文件与无源码映射的生成辅助代码 |
 | `gofa tidy [--dry-run]` / `gofa vendor [--dry-run]` | 维护 Go 依赖与 vendor（含 Gofa 源码模块） |
-| `gofa version [--json]` / `gofa cache clean` | 组件版本与缓存管理 |
+| `gofa version [--json]` / `gofa cache clean` | 显示版本或清理函数、二进制和测试结果缓存 |
 | `gofa lsp` | 标准输入输出语言服务器 |
 
 诊断位置、快速修复、取消恢复与运行时堆栈映射见[诊断手册](Diagnostics.md)；编辑器集成见 [VS Code 说明](../editors/vscode/README.md)。
 
 ## 已实现与尚未实现
 
-已实现范围以根 README 和 M1–M21 工程记录为准。当前仍不支持或有意延期：跨进程函数级增量缓存（进程内函数级生成复用已实现）、动态值的隐式转换；调试通过 `gofa dap` 与 Delve 后端提供，依赖本机 `dlv`。
+已实现范围以根 README 和 M1–M21 工程记录为准。跨进程函数级生成缓存默认按包内函数数量启用，`--no-cache` 可绕过本次命令的持久化缓存，详见[缓存说明](Beta-0.0.14.md)。动态值的隐式转换仍未支持；调试通过 `gofa dap` 与 Delve 后端提供，依赖本机 `dlv`。

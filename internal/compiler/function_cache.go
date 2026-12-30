@@ -10,11 +10,11 @@ import (
 const functionCacheLimit = 4096
 
 type functionCacheEntry struct {
-	generated string
-	result    Type
-	imports   map[string]string
-	helpers   map[string]bool
-	wrap      bool
+	Generated string
+	Result    string
+	Imports   map[string]string
+	Helpers   map[string]bool
+	Wrap      bool
 	lastUsed  time.Time
 }
 
@@ -60,7 +60,7 @@ func (r *resolver) cachedFunction(key string) *functionCacheEntry {
 }
 
 func (r *resolver) rememberFunction(key string, entry *functionCacheEntry) {
-	if r == nil || key == "" || entry == nil {
+	if r == nil || !r.editor || key == "" || entry == nil {
 		return
 	}
 	if r.functionCache == nil {
@@ -87,61 +87,82 @@ func (c *compiler) functionCacheKey(f *function) string {
 	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%t\x00%t\x00%t\x00%t\x00%t\x00%s\x00%s\x00%s\x00",
 		c.funcContext, f.key(), f.name, f.owner, f.pos.Filename, f.pos.Line, f.pos.Column,
 		f.public, f.mutable, f.throws, f.explicit, f.unary, f.operator, f.test, f.digest)
-	return fmt.Sprintf("%x", h.Sum(nil))
+	return string(h.Sum(nil))
 }
 
 func (c *compiler) snapshotFunction(f *function, generated string) *functionCacheEntry {
 	entry := &functionCacheEntry{
-		generated: generated,
-		result:    f.result,
-		imports:   map[string]string{},
-		helpers:   map[string]bool{},
+		Generated: generated,
+		Result:    f.result.String(),
+		Helpers:   c.helpers,
+		Wrap:      c.wrap,
+	}
+	if len(c.imports) > 0 {
+		entry.Imports = make(map[string]string)
 	}
 	for path, alias := range c.imports {
 		if alias == "" {
 			continue
 		}
 		if usesQualifier(generated, alias) {
-			entry.imports[path] = alias
+			entry.Imports[path] = alias
 			continue
 		}
 		for _, h := range helpers {
 			if c.helpers[h.name] && usesQualifier(h.src, alias) {
-				entry.imports[path] = alias
+				entry.Imports[path] = alias
 				break
 			}
 		}
-		if c.wrap && path == "fmt" {
-			entry.imports[path] = alias
+		if c.wrap && path == "fmt" || f.key() == "main" && f.throws && (path == "fmt" || path == "os") {
+			entry.Imports[path] = alias
 		}
 	}
-	for name, active := range c.helpers {
-		if active {
-			entry.helpers[name] = true
-		}
-	}
-	entry.wrap = c.wrap
 	return entry
 }
 
 func (c *compiler) replayFunction(f *function, entry *functionCacheEntry) {
-	c.generated[f.key()] = entry.generated
-	f.result = entry.result
+	c.generated[f.key()] = entry.Generated
+	if !f.explicit {
+		f.result = c.results[f]
+	}
 	if f.owner != "" {
 		if rec := c.syms.lookupRecord(f.owner); rec != nil {
 			f.generic = rec.generic
 		}
 	}
-	for path, alias := range entry.imports {
+	for path, alias := range entry.Imports {
 		c.imports[path] = alias
 	}
 	if c.helpers == nil {
 		c.helpers = map[string]bool{}
 	}
-	for name := range entry.helpers {
+	for name := range entry.Helpers {
 		c.helpers[name] = true
 	}
-	if entry.wrap {
+	if entry.Wrap {
 		c.wrap = true
 	}
+}
+
+func (c *compiler) lookupSnapshot(key string, f *function) *functionCacheEntry {
+	entry := c.resolver.cachedFunction(key)
+	if entry == nil && c.disk != nil {
+		entry = c.disk.previous[key]
+		if entry != nil {
+			result := f.result
+			if !f.explicit {
+				result = c.results[f]
+			}
+			if entry.Generated == "" || entry.Result != result.String() {
+				return nil
+			}
+			c.resolver.functionDiskHits++
+			c.resolver.rememberFunction(key, entry)
+		}
+	}
+	if entry != nil && c.disk != nil && c.disk.current != nil {
+		c.disk.current[key] = entry
+	}
+	return entry
 }

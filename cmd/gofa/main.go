@@ -72,8 +72,8 @@ func execute(args []string) error {
 	var output, runPattern string
 	var failfast bool
 	var filter *regexp.Regexp
-	if action == "build" || action == "run" || action == "test" {
-		flags.BoolVar(&noCache, "no-cache", false, "bypass the Gofa build or test result cache")
+	if action == "build" || action == "run" || action == "test" || action == "check" || action == "emit" {
+		flags.BoolVar(&noCache, "no-cache", false, "bypass persistent Gofa caches")
 	}
 	switch action {
 	case "build":
@@ -145,11 +145,19 @@ func execute(args []string) error {
 		}
 		return compiler.FormatPath(input, recursive, check)
 	}
-	tmp, err := os.MkdirTemp("", "gofa-")
-	if err != nil {
-		return err
+	var cacheDir string
+	if !noCache {
+		cacheDir = compiler.FunctionCacheRoot()
 	}
-	defer os.RemoveAll(tmp)
+	var tmp string
+	var err error
+	if action != "check" && action != "emit" {
+		tmp, err = os.MkdirTemp("", "gofa-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+	}
 	name := strings.TrimSuffix(filepath.Base(input), ".gofa")
 	target := "."
 	var code []byte
@@ -163,7 +171,7 @@ func execute(args []string) error {
 		}
 		defer src.Close()
 		var p *compiler.Project
-		p, err = compiler.CompileStandalone(input, src)
+		p, err = compiler.CompileStandaloneWithCache(input, src, cacheDir, action == "check")
 		if err != nil {
 			return err
 		}
@@ -171,8 +179,13 @@ func execute(args []string) error {
 		if action == "emit" && lines {
 			code = p.MappedFiles["main.go"]
 		}
-		if err = p.WriteMapped(tmp); err != nil {
-			return err
+		if action == "check" {
+			return nil
+		}
+		if action != "emit" {
+			if err = p.WriteMapped(tmp); err != nil {
+				return err
+			}
 		}
 	} else {
 		p, err := compiler.NewProject(input, tests || action == "test")
@@ -180,6 +193,8 @@ func execute(args []string) error {
 			return err
 		}
 		p.TestFilter = filter
+		p.CheckOnly = action == "check"
+		p.FunctionCacheDir = cacheDir
 		if recursive {
 			visited := map[string]bool{}
 			found := false
@@ -239,7 +254,11 @@ func execute(args []string) error {
 				}
 				if len(scripts) > 0 {
 					for _, file := range scripts {
-						if err := execute([]string{"check", file}); err != nil {
+						args := []string{"check"}
+						if noCache {
+							args = append(args, "--no-cache")
+						}
+						if err := execute(append(args, file)); err != nil {
 							return err
 						}
 					}
@@ -265,8 +284,10 @@ func execute(args []string) error {
 		if action == "check" {
 			return nil
 		}
-		if err = p.WriteMapped(tmp); err != nil {
-			return err
+		if action != "emit" {
+			if err = p.WriteMapped(tmp); err != nil {
+				return err
+			}
 		}
 		name = filepath.Base(filepath.Join(p.Root, p.Target))
 		if p.Target != "." {
@@ -328,9 +349,6 @@ func execute(args []string) error {
 		if (action == "run" || action == "build") && !p.Executable() {
 			return errors.New("expected executable package with fn main()")
 		}
-	}
-	if action == "check" {
-		return nil
 	}
 	if action == "emit" {
 		_, err = os.Stdout.Write(code)

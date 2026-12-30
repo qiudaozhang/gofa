@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+
+	"gofa/internal/compiler"
 )
 
 const (
@@ -28,16 +30,7 @@ var (
 	testCacheMisses   atomic.Int64
 )
 
-func binaryCacheRoot() string {
-	if dir := os.Getenv("GOFA_CACHE_DIR"); dir != "" {
-		return dir
-	}
-	dir, err := os.UserCacheDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(dir, "gofa", "build")
-}
+func binaryCacheRoot() string { return compiler.CacheRoot() }
 
 func cachedBinaryPath(key string) string {
 	root := binaryCacheRoot()
@@ -385,6 +378,9 @@ func cleanBinaryCache() error {
 			key, ok := strings.CutSuffix(file.Name(), ".bin")
 			if !ok {
 				key, ok = strings.CutSuffix(file.Name(), ".test")
+			}
+			if !ok {
+				key, ok = strings.CutSuffix(file.Name(), ".fn")
 			}
 			if !ok || !file.Type().IsRegular() || len(key) != 2*sha256.Size || !strings.HasPrefix(key, shard.Name()) {
 				continue

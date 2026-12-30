@@ -244,16 +244,20 @@ func (p program) hasMain() bool {
 	return false
 }
 func parseUnit(file string, r io.Reader) (out program, err error) {
-	defer recoverDiagnostic(&err)
-	if strings.ContainsAny(file, "\n\r") {
-		return out, fmt.Errorf("invalid source filename")
-	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return out, err
 	}
+	return parseSource(file, string(data))
+}
+
+func parseSource(file, source string) (out program, err error) {
+	defer recoverDiagnostic(&err)
+	if strings.ContainsAny(file, "\n\r") {
+		return out, fmt.Errorf("invalid source filename")
+	}
 	p := new(parser)
-	p.source = string(data)
+	p.source = source
 	p.filename = file
 	out.interfaces = map[string][]*function{}
 	out.interfacePos = map[string]scanner.Position{}

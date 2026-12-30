@@ -20,6 +20,7 @@ import (
 )
 
 type cacheEntry struct {
+	leaf       bool // no imports to resolve before serving an unchanged source set
 	pkg        *compiledPackage
 	main       bool
 	testSource []byte
@@ -28,6 +29,7 @@ type cacheEntry struct {
 }
 
 type resolver struct {
+	editor       bool // retain binding and hover indexes only for Checker clients
 	ctx          context.Context
 	root         string
 	stdlibBase   string
@@ -43,6 +45,8 @@ type resolver struct {
 	cache map[string]*cacheEntry
 	// functionCache keeps generated Go per function across incremental checks.
 	functionCache       map[string]*functionCacheEntry
+	functionDiskHits    int
+	diskRead            map[string]bool
 	functionCacheHits   int
 	functionCacheMisses int
 	types.Importer
@@ -93,6 +97,10 @@ func (p *Project) addStdlibFiles() {
 }
 
 type Project struct {
+	// CheckOnly skips rendering output files after generated Go passes type checking.
+	CheckOnly bool
+	// FunctionCacheDir enables persistent function snapshots for project builds.
+	FunctionCacheDir string
 	// TestFilter selects original test labels before Go normalizes subtest names. Set before Load.
 	TestFilter           *regexp.Regexp
 	Overlay              map[string][]byte
@@ -202,6 +210,9 @@ func (p *Project) Load(rel string) error {
 	if err != nil {
 		return err
 	}
+	if p.FunctionCacheDir != "" && p.cacheSeed == "" {
+		p.cacheSeed = projectManifest(p)
+	}
 	if p.tests && p.probe == nil {
 		// Check production independently, including transitive local imports.
 		// Test-only packages have no production entry point to validate.
@@ -210,10 +221,24 @@ func (p *Project) Load(rel string) error {
 				continue
 			}
 			if p.production == nil {
+				// Share bounded snapshots between production and test resolvers.
+				if p.imp.editor && p.imp.functionCache == nil {
+					p.imp.functionCache = map[string]*functionCacheEntry{}
+				}
+				if p.imp.editor && p.imp.diskRead == nil {
+					p.imp.diskRead = map[string]bool{}
+				}
 				r := *p.imp
 				r.compiled = map[string]*compiledPackage{}
+				if r.editor {
+					for name, pkg := range p.imp.compiled {
+						if strings.HasPrefix(name, p.path(stdlibDir)+"/") {
+							r.compiled[name] = pkg
+						}
+					}
+				}
 				p.production = &Project{
-					Root: p.Root, Module: p.Module, Target: p.Target, Overlay: p.Overlay,
+					Root: p.Root, Module: p.Module, Target: p.Target, Overlay: p.Overlay, CheckOnly: p.CheckOnly, FunctionCacheDir: p.FunctionCacheDir,
 					Files: map[string][]byte{}, MappedFiles: map[string][]byte{}, main: map[string]bool{}, visiting: map[string]bool{},
 					visitingPkgs: map[string]bool{}, fingerprints: map[string]string{}, imp: &r, cacheSeed: p.cacheSeed,
 				}
@@ -228,13 +253,16 @@ func (p *Project) Load(rel string) error {
 	// with identical inputs can share their checked result across both passes.
 	h := sha256.New()
 	fmt.Fprintf(h, "gofa-package-cache-v2\x00%s\x00%s\x00", p.cacheSeed, p.Module)
-	fmt.Fprintf(h, "%s\x00", rel)
+	fmt.Fprintf(h, "%s\x00%t\x00", rel, p.CheckOnly)
 	if p.TestFilter != nil {
 		fmt.Fprintf(h, "filter\x00%q\x00", p.TestFilter.String())
 	}
-	all := program{interfaces: map[string][]*function{}, interfacePos: map[string]scanner.Position{}, publicInterfaces: map[string]bool{}}
-	files := 0
-	var deps []string
+	type input struct {
+		path string
+		data []byte
+		test bool
+	}
+	inputs := make([]input, 0, len(names))
 	for _, name := range names {
 		test := strings.HasSuffix(name, "_test.gofa")
 		if test && !p.tests {
@@ -252,16 +280,31 @@ func (p *Project) Load(rel string) error {
 		fmt.Fprintf(h, "%s\x00", name)
 		h.Write(data)
 		h.Write([]byte{0})
-		parseKey := "parse:" + fmt.Sprintf("%x", h.Sum(nil))
-		if entry := p.imp.cached(parseKey); entry != nil && entry.err != nil {
-			return entry.err
+		inputs = append(inputs, input{file, data, test})
+	}
+	probe := p.probe
+	if rel != p.Target {
+		probe = nil
+	}
+	sourceKey := fmt.Sprintf("%x", h.Sum(nil))
+	// An import-free package has no transitive fingerprints. This also
+	// avoids parsing it twice in the production and test passes.
+	if probe == nil {
+		if e := p.imp.cached(sourceKey); e != nil && e.leaf {
+			return p.restorePackage(rel, sourceKey, e)
 		}
-		unit, err := parseUnit(file, bytes.NewReader(data))
+	}
+	all := program{interfaces: map[string][]*function{}, interfacePos: map[string]scanner.Position{}, publicInterfaces: map[string]bool{}}
+	var deps []string
+	for _, src := range inputs {
+		file, data, test := src.path, src.data, src.test
+		unit, err := parseSource(file, string(data))
 		if err != nil {
-			p.imp.remember(parseKey, &cacheEntry{err: err})
+			if probe == nil && len(all.imports) == 0 {
+				p.imp.remember(sourceKey, &cacheEntry{err: err, leaf: true})
+			}
 			return err
 		}
-		files++
 		if unit.name != "" {
 			if all.name != "" && all.name != unit.name {
 				return fmt.Errorf("%s: conflicting package names", file)
@@ -333,7 +376,7 @@ func (p *Project) Load(rel string) error {
 		all.consts = append(all.consts, unit.consts...)
 		all.declDigests = append(all.declDigests, unit.declDigests...)
 	}
-	if files == 0 {
+	if len(inputs) == 0 {
 		return fmt.Errorf("%s: no Gofa files", dir)
 	}
 	if all.hasMain() && all.name != "" && all.name != "main" {
@@ -353,36 +396,22 @@ func (p *Project) Load(rel string) error {
 		fmt.Fprintf(h, "dep\x00%s\x00%s\x00", dep, p.fingerprints[dep])
 		fmt.Fprintf(depHash, "dep\x00%s\x00%s\x00", dep, p.fingerprints[dep])
 	}
-	key := fmt.Sprintf("%x", h.Sum(nil))
-	depsKey := fmt.Sprintf("%x", depHash.Sum(nil))
-	p.fingerprints[rel] = key
-	p.fingerprints["import:"+p.path(rel)] = key
-	probe := p.probe
-	if rel != p.Target {
-		probe = nil
+	key := sourceKey
+	if len(deps) > 0 {
+		key = fmt.Sprintf("%x", h.Sum(nil))
 	}
+	depsKey := fmt.Sprintf("%x", depHash.Sum(nil))
 	if probe == nil {
 		if entry := p.imp.cached(key); entry != nil {
-			if entry.err != nil {
-				return entry.err
-			}
-			if entry.pkg != nil {
-				p.setGenerated(path.Join(rel, "gofa.go"), entry.pkg)
-				if len(entry.testSource) > 0 {
-					p.Files[path.Join(rel, "gofa_test.go")] = entry.testSource
-					p.MappedFiles[path.Join(rel, "gofa_test.go")] = entry.testSource
-				}
-				p.imp.register(entry.pkg)
-				p.main[rel] = entry.main
-				p.addStdlibFiles()
-				return nil
-			}
+			return p.restorePackage(rel, key, entry)
 		}
 	}
-	compiled, err := compileUnitProbe(dir, all, p.path(rel), p.imp, probe, depsKey)
+	p.fingerprints[rel] = key
+	p.fingerprints["import:"+p.path(rel)] = key
+	compiled, err := compileUnitProbe(dir, all, p.path(rel), p.imp, probe, compileOptions{depsKey: depsKey, checkOnly: p.CheckOnly, cacheDir: p.FunctionCacheDir, overlay: p.Overlay != nil})
 	if err != nil {
 		if probe == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			p.imp.remember(key, &cacheEntry{err: err})
+			p.imp.remember(key, &cacheEntry{err: err, leaf: len(all.imports) == 0})
 		}
 		return err
 	}
@@ -417,10 +446,28 @@ func (p *Project) Load(rel string) error {
 		p.Files[path.Join(rel, "gofa_test.go")] = testSource
 		p.MappedFiles[path.Join(rel, "gofa_test.go")] = testSource
 	}
-	p.imp.remember(key, &cacheEntry{pkg: compiled, main: all.hasMain(), testSource: testSource})
+	p.imp.remember(key, &cacheEntry{leaf: len(all.imports) == 0, pkg: compiled, main: all.hasMain(), testSource: testSource})
 	p.addStdlibFiles()
 	return nil
 }
+
+func (p *Project) restorePackage(rel, key string, entry *cacheEntry) error {
+	if entry.err != nil {
+		return entry.err
+	}
+	p.fingerprints[rel] = key
+	p.fingerprints["import:"+p.path(rel)] = key
+	p.setGenerated(path.Join(rel, "gofa.go"), entry.pkg)
+	if len(entry.testSource) > 0 {
+		name := path.Join(rel, "gofa_test.go")
+		p.Files[name], p.MappedFiles[name] = entry.testSource, entry.testSource
+	}
+	p.imp.register(entry.pkg)
+	p.main[rel] = entry.main
+	p.addStdlibFiles()
+	return nil
+}
+
 func (p *Project) sourceNames(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -450,6 +497,9 @@ func (p *Project) Write(dir string) error { return p.write(dir, false) }
 func (p *Project) WriteMapped(dir string) error { return p.write(dir, true) }
 
 func (p *Project) write(dir string, mapped bool) error {
+	if p.CheckOnly {
+		return errors.New("cannot write a check-only project")
+	}
 	// Only populate a fresh private directory. Create all generated files
 	// before linking dependencies so writes can never follow those links.
 	info, err := os.Lstat(dir)
@@ -513,7 +563,10 @@ func IndependentCommands(dir string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		unit, err := parseUnit(file, bytes.NewReader(data))
+		if !bytes.Contains(data, []byte("main")) {
+			return nil, nil
+		}
+		unit, err := parseSource(file, string(data))
 		if err != nil {
 			return nil, err
 		}

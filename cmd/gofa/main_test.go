@@ -549,3 +549,50 @@ test "正常发券" {
 		t.Fatalf("%v: %s", err, out)
 	}
 }
+
+func TestPersistentFunctionCacheCLI(t *testing.T) {
+	root, cache := t.TempDir(), t.TempDir()
+	t.Setenv("GOFA_CACHE_DIR", cache)
+	t.Setenv("GOFA_FUNCTION_CACHE", "")
+	mustWrite(t, filepath.Join(root, "go.mod"), "module example.org/fncli\n\ngo 1.23\n")
+	file := filepath.Join(root, "main.gofa")
+	mustWrite(t, file, "fn main() throws { println(1) }\n")
+	checkFiles := func(n int) {
+		t.Helper()
+		found, err := filepath.Glob(filepath.Join(cache, "*", "*.fn"))
+		if err != nil || len(found) != n {
+			t.Fatalf("cache: %v, %v; want %d", found, err, n)
+		}
+	}
+	for _, target := range []string{root, file} {
+		t.Setenv("GOFA_FUNCTION_CACHE", "")
+		if err := execute([]string{"check", target}); err != nil {
+			t.Fatal(err)
+		}
+		checkFiles(0)
+		t.Setenv("GOFA_FUNCTION_CACHE", "on")
+		for _, cmd := range []string{"check", "emit"} {
+			if err := execute([]string{cmd, "--no-cache", target}); err != nil {
+				t.Fatal(err)
+			}
+			checkFiles(0)
+		}
+		if err := execute([]string{"check", target}); err != nil {
+			t.Fatal(err)
+		}
+		checkFiles(1)
+		if err := execute([]string{"emit", target}); err != nil {
+			t.Fatal(err)
+		}
+		checkFiles(1)
+		if err := execute([]string{"cache", "clean"}); err != nil {
+			t.Fatal(err)
+		}
+		checkFiles(0)
+	}
+	t.Setenv("GOFA_FUNCTION_CACHE", "off")
+	if err := execute([]string{"check", root}); err != nil {
+		t.Fatal(err)
+	}
+	checkFiles(0)
+}

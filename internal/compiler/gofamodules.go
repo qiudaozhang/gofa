@@ -430,7 +430,7 @@ func (p *Project) loadExternalGofa(target gofaTarget) (string, error) {
 			return genImportPath, nil
 		}
 	}
-	compiled, err := compileUnitProbe(dir, all, genImportPath, p.imp, nil, "")
+	compiled, err := compileUnitProbe(dir, all, genImportPath, p.imp, nil, compileOptions{})
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			p.imp.remember(key, &cacheEntry{err: err})
