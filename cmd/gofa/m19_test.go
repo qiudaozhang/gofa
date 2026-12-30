@@ -201,7 +201,7 @@ func TestVersionCommandJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"compiler": "0.0.10-beta"`, `"standardLibrary": "0.0.10-beta"`, `"lsp": "0.0.10-beta"`, `"vscodeExtension": "0.0.10-beta"`, `"minGoVersion": "1.23"`, `"sqliteExampleGoVersion": "1.26"`} {
+	for _, want := range []string{`"compiler": "0.0.10-beta"`, `"standardLibrary": "0.0.10-beta"`, `"standardLibraryPackages": {`, `"text": "0.0.10-beta"`, `"lsp": "0.0.10-beta"`, `"vscodeExtension": "0.0.10-beta"`, `"minGoVersion": "1.23"`, `"sqliteExampleGoVersion": "1.26"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("version json missing %q: %s", want, out)
 		}

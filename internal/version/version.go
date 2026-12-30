@@ -22,19 +22,21 @@ const (
 )
 
 type Info struct {
-	Compiler        string `json:"compiler"`
-	StandardLibrary string `json:"standardLibrary"`
-	LSP             string `json:"lsp"`
-	VSCodeExtension string `json:"vscodeExtension"`
-	MinGoVersion    string `json:"minGoVersion"`
-	SQLiteGoVersion string `json:"sqliteExampleGoVersion"`
-	Platform        string `json:"platform"`
-	Architecture    string `json:"architecture"`
+	Compiler                string            `json:"compiler"`
+	StandardLibrary         string            `json:"standardLibrary"`
+	StandardLibraryPackages map[string]string `json:"standardLibraryPackages"`
+	LSP                     string            `json:"lsp"`
+	VSCodeExtension         string            `json:"vscodeExtension"`
+	MinGoVersion            string            `json:"minGoVersion"`
+	SQLiteGoVersion         string            `json:"sqliteExampleGoVersion"`
+	Platform                string            `json:"platform"`
+	Architecture            string            `json:"architecture"`
 }
 
 func Current() Info {
 	return Info{
-		Compiler: Compiler, StandardLibrary: StandardLibrary, LSP: LSP, VSCodeExtension: VSCodeExtension,
+		Compiler: Compiler, StandardLibrary: StandardLibrary, StandardLibraryPackages: StdlibVersionMap(),
+		LSP: LSP, VSCodeExtension: VSCodeExtension,
 		MinGoVersion: MinGoVersion, SQLiteGoVersion: SQLiteGoVersion,
 		Platform: runtime.GOOS, Architecture: runtime.GOARCH,
 	}

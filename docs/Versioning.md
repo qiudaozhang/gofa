@@ -4,14 +4,14 @@
 
 ## 组件版本对应
 
-组件版本标识的唯一来源是 [`internal/version/version.go`](../internal/version/version.go)，CLI `gofa version --json`、LSP `initialize` 结果、本地安装包元数据和 VSIX 打包脚本使用同一组值。测试 [`internal/version/version_test.go`](../internal/version/version_test.go) 检查组件版本与 `editors/vscode/package.json` 一致。
+组件版本标识的唯一来源是 [`internal/version/version.go`](../internal/version/version.go) 与 [`internal/version/stdlib.go`](../internal/version/stdlib.go)，CLI `gofa version --json`、LSP `initialize` 结果、本地安装包元数据和 VSIX 打包脚本使用同一组值。`gofa version --json` 的 `standardLibraryPackages` 给出每个内嵌标准包的独立版本；`standardLibrary` 继续表示标准库默认/汇总版本。测试 [`internal/version/version_test.go`](../internal/version/version_test.go) 检查编译器/LSP/扩展版本与 `editors/vscode/package.json` 一致，[`internal/compiler/stdlib_version_test.go`](../internal/compiler/stdlib_version_test.go) 检查内嵌标准包目录与版本表一一对应。
 
 当前 Beta 预览统一使用 **`0.0.10-beta`**，预览期版本呈现采用 **`0.0.x-beta`**（后续预览修复/构建递增 patch，如 `0.0.11-beta`）。它不是兼容性承诺：路线图约定 M 编号只用于追踪工程进度，发布版本单独决定；只有经过足够的真实项目与外部试用验证、负责人明确有把握后，才提升第二位（次版本号，如 `0.1.0`）；阶段编号、时间或提交数量本身都不触发提升。候选/1.0 发布号由项目负责人在 M22 兼容性冻结与 M23 发布时选定。
 
 | 组件 | 当前标识 | 关系 |
 |---|---|---|
 | `gofa` 编译器 | `0.0.10-beta` | Beta 预览版本；发布时作为主版本来源 |
-| 内嵌标准库 | `0.0.10-beta` | 通过 `go:embed` 随编译器发布，与编译器版本绑定；不支持单独升级 |
+| 内嵌标准库 | `0.0.10-beta` | 通过 `go:embed` 随编译器发布；每个标准包在 `internal/version/stdlib.go` 中维护独立版本，可按包发布变更，`standardLibrary` 保留为默认/汇总标识 |
 | LSP | `0.0.10-beta` | 与编译器是同一个二进制（`gofa lsp`），协议随该版本交付 |
 | VS Code 扩展 | `0.0.10-beta` | 通过 `editors/vscode/package.json` 打包，需与相同标识的 `gofa lsp` 配套使用 |
 | 本地安装包 | `0.0.10-beta` | 打包上述编译器/LSP、版本元数据和配套 VSIX，并带 `SHA256SUMS` |
@@ -79,6 +79,6 @@ python3 scripts/local_toolchain.py uninstall --prefix "$HOME/.local/share/gofa"
 - tag 格式与版本标识一致，例如 `v0.0.10-beta`；工作流校验 `internal/version` 的 `compiler` 与 tag（去掉前缀 `v`）一致。
 - `scripts/release.py` 交叉构建 Linux amd64/arm64、macOS amd64/arm64、Windows amd64 的 `gofa` 二进制，并用 `scripts/local_toolchain.py package --version-json` 为每个目标写入正确的 `share/gofa/version.json` 平台/架构元数据。压缩包命名为 `gofa-toolchain-<version>-<goos>-<goarch>.zip`，每个包内部仍保留 `gofa-toolchain-<version>/` 目录布局与逐文件 `SHA256SUMS`。
 - 发布任务上传所有压缩包与合并的 `SHA256SUMS`，并标记为 prerelease；用户安装步骤见 [Beta 下载与安装](Install.md)。
-- 发布新预览版时先更新 `internal/version/version.go` 与 `editors/vscode/package.json` 的版本（例如 `0.0.10-beta`），并通过全量回归；同时新增 `docs/Beta-<主版本>.md` 发行说明，工作流要求该文件存在并将其内容直接写入 GitHub Release 正文，不在工作流里临时改版本号或生成脱节的说明。
+- 发布新预览版时先更新 `internal/version/version.go` 与 `editors/vscode/package.json` 的版本（例如 `0.0.10-beta`），并按实际变更更新 `internal/version/stdlib.go` 中发生变化的标准包版本；只提升有变化的包，保持独立版本语义，并通过全量回归。同时新增 `docs/Beta-<主版本>.md` 发行说明，工作流要求该文件存在并将其内容直接写入 GitHub Release 正文，不在工作流里临时改版本号或生成脱节的说明。
 - GitHub Release 正文需要包含摘要、新特性、改进、修复、不兼容变更与迁移、升级步骤、运行环境与反馈入口；`docs/Beta-*.md` 是该版本发行说明的唯一来源。
 - 扩展在本地 VSIX 中继续随工具链包提供；VS Code Marketplace 发布暂缓，不包含在 GitHub Release 工作流中。

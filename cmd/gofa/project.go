@@ -38,8 +38,8 @@ func runVersion(args []string) error {
 		_, err = os.Stdout.Write(append(data, '\n'))
 		return err
 	}
-	fmt.Printf("gofa %s (stdlib %s, lsp %s, vscode %s; min Go %s, SQLite examples Go %s)\n",
-		info.Compiler, info.StandardLibrary, info.LSP, info.VSCodeExtension, info.MinGoVersion, info.SQLiteGoVersion)
+	fmt.Printf("gofa %s (stdlib %s, %d packages, lsp %s, vscode %s; min Go %s, SQLite examples Go %s)\n",
+		info.Compiler, info.StandardLibrary, len(info.StandardLibraryPackages), info.LSP, info.VSCodeExtension, info.MinGoVersion, info.SQLiteGoVersion)
 	return nil
 }
 
