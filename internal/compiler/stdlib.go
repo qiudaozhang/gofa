@@ -24,6 +24,9 @@ var strictJSONSource string
 //go:embed stdlibsrc/sql/scan.go.txt
 var scanSQLSource string
 
+//go:embed stdlibsrc/decimal/decimal.go.txt
+var decimalSource string
+
 func standardLibrarySource(name string) ([]byte, error) {
 	if name == "" || strings.ContainsAny(name, "/\\.:") || name[0] == '_' {
 		return nil, fmt.Errorf("unknown standard library package %q", name)

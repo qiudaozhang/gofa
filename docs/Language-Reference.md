@@ -47,6 +47,7 @@
 ## 表达式与运算符
 
 - 算术/比较/逻辑：`+ - * / % == != < <= > >= && || !`；`&&`/`||` 短路；字符串 `+` 与 `${expr}` 插值。
+- 运算符重载：在结构体或 `impl` 中声明 `fn operator+(other: T) -> T`、`fn operator-() -> T`、`fn operator<(other: T) -> bool` 等方法（`pub` 可供跨包使用）。支持二元 `+ - * / % == != < <= > >=` 和一元 `-`、`!`；一元与二元 `-` 可同时存在。比较运算必须返回 `bool`。至少一侧为声明该运算符的结构体；先查找左操作数的运算符，没有时再查找右操作数（可写 `3 * amount`，其中 `amount` 定义 `operator*(scale: i64)`）。运算符方法须显式返回类型，不能是 `mut`、泛型、泛型结构体方法、带默认参数或 `mut` 参数。`throws` 运算符按普通可失败调用传播错误；捕获带括号的运算写 `(a / b) catch err { ... }`。不能重载 `&&`、`||`、`??`、赋值和下标。
 - 基本类型：布尔运算强制求值顺序；函数实参、二元运算、记录字面量、集合字面量按源码从左到右求值一次。
 - 区间：`a..<b`（不含上界）与 `a..=b`（含上界）；切片支持 `xs[i..<j]`、`xs[i..]`、`xs[..<j]`、`xs[..]`（适用于 `string` 与 `List<T>`）。
 - Gofa 函数和方法可写 `f(b: 2, a: 1)`。位置实参只能在命名实参之前，不能漏传必填参数、重复或使用未知参数名。按源码顺序求值，缺省的默认实参在所有已提供实参之后按参数顺序求值。可变参数写作 `f(target: mut value)`。Go 调用和函数变量仅支持位置实参。
@@ -150,7 +151,7 @@ fn main() {
 - `Map<K, V>`：键必须可比较（如 `string`、整数、枚举）；下标读取返回 `V?`；`let (value, ok) = map.getEntry(key)` 区分缺失与有效空值，`value` 的类型是普通 `V`（不是 `V?`；缺失时为零值且 `ok == false`）；`getEntry` 仅支持两变量解构，不能作一等值或单独赋值；`len()`、`remove(key)`、`clone()`；键必须可比较。
 - `for` 迭代 Map 的顺序不保证；需要稳定顺序请先排序；集合回调对空集合不调用。
 - `map`、`filter`、`sortedBy`、`sum(fn)`、`find`、`any`、`all`、`flatMap` 的回调可以是可失败 Lambda；此时集合调用带 `throws`，失败时直接返回错误，不返回部分结果。
-- 详细标准库 API（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`、`time`、`env`、`os`、`json`、`context`）见[标准库索引](Standard-Library.md)。
+- 详细标准库 API（`text`、`bytes`、`collections`、`io`、`fs`、`path`、`errors`、`time`、`env`、`os`、`json`、`context`、`money`、`decimal`、`sql`、`dynamic`、`row`）见[标准库索引](Standard-Library.md)。
 
 ## Go 互操作
 

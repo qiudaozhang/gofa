@@ -1,0 +1,359 @@
+const decimalMaxDigits = 1000000
+const decimalMaxScale = 1000000
+
+func decimalPow10(n int) *__gofaBig.Int {
+	return new(__gofaBig.Int).Exp(__gofaBig.NewInt(10), __gofaBig.NewInt(int64(n)), nil)
+}
+
+func decimalNormalize(c *__gofaBig.Int, scale int) Decimal {
+	if c.Sign() == 0 {
+		return Decimal{coefficient: "0", places: 0}
+	}
+	ten := __gofaBig.NewInt(10)
+	q := new(__gofaBig.Int)
+	r := new(__gofaBig.Int)
+	for scale > 0 {
+		q.QuoRem(c, ten, r)
+		if r.Sign() != 0 {
+			break
+		}
+		c.Set(q)
+		scale--
+	}
+	return Decimal{coefficient: c.String(), places: scale}
+}
+
+func decimalCoefficient(a Decimal) (*__gofaBig.Int, bool) {
+	c, ok := new(__gofaBig.Int).SetString(a.coefficient, 10)
+	return c, ok
+}
+
+func nativeParse(text string) (Decimal, error) {
+	s := __gofaStrings.TrimSpace(text)
+	if s == "" {
+		return Decimal{}, __gofaFmt.Errorf("expected decimal text")
+	}
+	i := 0
+	negative := false
+	if s[i] == '+' || s[i] == '-' {
+		negative = s[i] == '-'
+		i++
+	}
+	startDigits := i
+	var digits __gofaStrings.Builder
+	frac := 0
+	dot := false
+	for i < len(s) {
+		ch := s[i]
+		if ch >= '0' && ch <= '9' {
+			digits.WriteByte(ch)
+			if dot {
+				frac++
+			}
+			i++
+			continue
+		}
+		if ch == '.' {
+			if dot {
+				return Decimal{}, __gofaFmt.Errorf("invalid decimal %q", text)
+			}
+			dot = true
+			i++
+			continue
+		}
+		break
+	}
+	rawDigits := digits.String()
+	if i == startDigits || rawDigits == "" || dot && (i == 0 || s[i-1] == '.') {
+		return Decimal{}, __gofaFmt.Errorf("invalid decimal %q", text)
+	}
+	if len(rawDigits) > decimalMaxDigits {
+		return Decimal{}, __gofaFmt.Errorf("decimal has too many digits")
+	}
+	exp := 0
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		expNeg := false
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			expNeg = s[i] == '-'
+			i++
+		}
+		if i >= len(s) || s[i] < '0' || s[i] > '9' {
+			return Decimal{}, __gofaFmt.Errorf("invalid decimal exponent in %q", text)
+		}
+		limit := decimalMaxScale + decimalMaxDigits
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			exp = exp*10 + int(s[i]-'0')
+			if exp > limit {
+				return Decimal{}, __gofaFmt.Errorf("decimal exponent is too large")
+			}
+			i++
+		}
+		if expNeg {
+			exp = -exp
+		}
+	}
+	if i != len(s) {
+		return Decimal{}, __gofaFmt.Errorf("invalid decimal %q", text)
+	}
+	scale := frac - exp
+	trimmed := __gofaStrings.TrimLeft(rawDigits, "0")
+	if trimmed == "" {
+		return Decimal{coefficient: "0", places: 0}, nil
+	}
+	if scale < 0 {
+		zeros := -scale
+		if len(trimmed)+zeros > decimalMaxDigits {
+			return Decimal{}, __gofaFmt.Errorf("decimal has too many digits")
+		}
+		trimmed += __gofaStrings.Repeat("0", zeros)
+		scale = 0
+	}
+	if scale > decimalMaxScale {
+		return Decimal{}, __gofaFmt.Errorf("decimal scale exceeds %d", decimalMaxScale)
+	}
+	c, _ := new(__gofaBig.Int).SetString(trimmed, 10)
+	if negative {
+		c.Neg(c)
+	}
+	return decimalNormalize(c, scale), nil
+}
+
+func nativeFromInt(value int64) Decimal {
+	if value == 0 {
+		return Decimal{coefficient: "0", places: 0}
+	}
+	return Decimal{coefficient: __gofaStrconv.FormatInt(value, 10), places: 0}
+}
+
+func decimalAlign(a, b Decimal) (*__gofaBig.Int, *__gofaBig.Int, int, bool) {
+	ac, aok := decimalCoefficient(a)
+	bc, bok := decimalCoefficient(b)
+	if !aok || !bok {
+		return nil, nil, 0, false
+	}
+	scale := a.places
+	if b.places > scale {
+		scale = b.places
+	}
+	if a.places < scale {
+		ac.Mul(ac, decimalPow10(scale-a.places))
+	}
+	if b.places < scale {
+		bc.Mul(bc, decimalPow10(scale-b.places))
+	}
+	return ac, bc, scale, true
+}
+
+func nativeAdd(a, b Decimal) Decimal {
+	ac, bc, scale, ok := decimalAlign(a, b)
+	if !ok {
+		return Decimal{coefficient: "0"}
+	}
+	return decimalNormalize(ac.Add(ac, bc), scale)
+}
+
+func nativeSub(a, b Decimal) Decimal {
+	ac, bc, scale, ok := decimalAlign(a, b)
+	if !ok {
+		return Decimal{coefficient: "0"}
+	}
+	return decimalNormalize(ac.Sub(ac, bc), scale)
+}
+
+func nativeMul(a, b Decimal) Decimal {
+	ac, aok := decimalCoefficient(a)
+	bc, bok := decimalCoefficient(b)
+	if !aok || !bok {
+		return Decimal{coefficient: "0"}
+	}
+	return decimalNormalize(ac.Mul(ac, bc), a.places+b.places)
+}
+
+func nativeNeg(a Decimal) Decimal {
+	c, ok := decimalCoefficient(a)
+	if !ok {
+		return Decimal{coefficient: "0"}
+	}
+	c.Neg(c)
+	return decimalNormalize(c, a.places)
+}
+
+func nativeAbs(a Decimal) Decimal {
+	c, ok := decimalCoefficient(a)
+	if !ok {
+		return Decimal{coefficient: "0"}
+	}
+	c.Abs(c)
+	return decimalNormalize(c, a.places)
+}
+
+func nativeCompare(a, b Decimal) int {
+	ac, bc, _, ok := decimalAlign(a, b)
+	if !ok {
+		return 0
+	}
+	return ac.Cmp(bc)
+}
+
+func decimalApplyRound(q, r, den *__gofaBig.Int, negative bool, mode int) *__gofaBig.Int {
+	if r.Sign() == 0 {
+		return q
+	}
+	absR := new(__gofaBig.Int).Abs(r)
+	twice := new(__gofaBig.Int).Lsh(absR, 1)
+	away := false
+	switch mode {
+	case 0:
+		cmp := twice.Cmp(den)
+		away = cmp > 0 || cmp == 0 && new(__gofaBig.Int).Abs(q).Bit(0) == 1
+	case 1:
+		away = twice.Cmp(den) >= 0
+	case 2:
+		away = false
+	case 3:
+		away = true
+	case 4:
+		away = negative
+	case 5:
+		away = !negative
+	default:
+		cmp := twice.Cmp(den)
+		away = cmp > 0 || cmp == 0 && new(__gofaBig.Int).Abs(q).Bit(0) == 1
+	}
+	if !away {
+		return q
+	}
+	one := __gofaBig.NewInt(1)
+	if negative {
+		return q.Sub(q, one)
+	}
+	return q.Add(q, one)
+}
+
+func decimalRoundValue(a Decimal, scale int, mode int) (Decimal, error) {
+	if scale < 0 || scale > decimalMaxScale {
+		return Decimal{}, __gofaFmt.Errorf("decimal scale must be between 0 and %d", decimalMaxScale)
+	}
+	if a.places <= scale {
+		return a, nil
+	}
+	c, ok := decimalCoefficient(a)
+	if !ok {
+		return Decimal{}, __gofaFmt.Errorf("corrupt decimal value")
+	}
+	den := decimalPow10(a.places - scale)
+	q := new(__gofaBig.Int)
+	r := new(__gofaBig.Int)
+	q.QuoRem(c, den, r)
+	q = decimalApplyRound(q, r, den, c.Sign() < 0, mode)
+	return decimalNormalize(q, scale), nil
+}
+
+func nativeRound(a Decimal, scale int, mode int) (Decimal, error) {
+	return decimalRoundValue(a, scale, mode)
+}
+
+func nativeDivide(a, b Decimal, scale int, mode int) (Decimal, error) {
+	if scale < 0 || scale > decimalMaxScale {
+		return Decimal{}, __gofaFmt.Errorf("decimal scale must be between 0 and %d", decimalMaxScale)
+	}
+	ac, aok := decimalCoefficient(a)
+	bc, bok := decimalCoefficient(b)
+	if !aok || !bok {
+		return Decimal{}, __gofaFmt.Errorf("corrupt decimal value")
+	}
+	if bc.Sign() == 0 {
+		return Decimal{}, __gofaFmt.Errorf("decimal division by zero")
+	}
+	num := new(__gofaBig.Int).Set(ac)
+	den := new(__gofaBig.Int).Set(bc)
+	shift := b.places + scale - a.places
+	if shift >= 0 {
+		if shift > 2*decimalMaxScale+decimalMaxDigits {
+			return Decimal{}, __gofaFmt.Errorf("decimal division scale is too large")
+		}
+		num.Mul(num, decimalPow10(shift))
+	} else {
+		den.Mul(den, decimalPow10(-shift))
+	}
+	if den.Sign() < 0 {
+		den.Neg(den)
+		num.Neg(num)
+	}
+	negative := num.Sign() < 0
+	q := new(__gofaBig.Int)
+	r := new(__gofaBig.Int)
+	q.QuoRem(num, den, r)
+	q = decimalApplyRound(q, new(__gofaBig.Int).Abs(r), den, negative, mode)
+	return decimalNormalize(q, scale), nil
+}
+
+func decimalFormat(a Decimal, fixed int, forceFixed bool) string {
+	coefficient := a.coefficient
+	negative := __gofaStrings.HasPrefix(coefficient, "-")
+	if negative {
+		coefficient = coefficient[1:]
+	}
+	scale := a.places
+	if forceFixed {
+		if a.places < fixed {
+			coefficient += __gofaStrings.Repeat("0", fixed-a.places)
+		}
+		scale = fixed
+	}
+	if scale <= 0 {
+		if negative && coefficient != "0" {
+			return "-" + coefficient
+		}
+		return coefficient
+	}
+	if len(coefficient) <= scale {
+		coefficient = __gofaStrings.Repeat("0", scale-len(coefficient)+1) + coefficient
+	}
+	split := len(coefficient) - scale
+	result := coefficient[:split] + "." + coefficient[split:]
+	if negative && coefficient != __gofaStrings.Repeat("0", len(coefficient)) {
+		return "-" + result
+	}
+	return result
+}
+
+func nativeFormat(a Decimal) string {
+	if _, ok := decimalCoefficient(a); !ok || a.places < 0 {
+		return ""
+	}
+	return decimalFormat(a, a.places, false)
+}
+
+func nativeToFixed(a Decimal, fractionDigits int, mode int) (string, error) {
+	if fractionDigits < 0 || fractionDigits > decimalMaxScale {
+		return "", __gofaFmt.Errorf("decimal scale must be between 0 and %d", decimalMaxScale)
+	}
+	rounded, err := decimalRoundValue(a, fractionDigits, mode)
+	if err != nil {
+		return "", err
+	}
+	return decimalFormat(rounded, fractionDigits, true), nil
+}
+
+func nativeToInt(a Decimal) (int64, error) {
+	c, ok := decimalCoefficient(a)
+	if !ok {
+		return 0, __gofaFmt.Errorf("corrupt decimal value")
+	}
+	if a.places > 0 {
+		den := decimalPow10(a.places)
+		q := new(__gofaBig.Int)
+		r := new(__gofaBig.Int)
+		q.QuoRem(c, den, r)
+		if r.Sign() != 0 {
+			return 0, __gofaFmt.Errorf("decimal is not an integer")
+		}
+		c = q
+	}
+	if !c.IsInt64() {
+		return 0, __gofaFmt.Errorf("decimal does not fit in i64")
+	}
+	return c.Int64(), nil
+}

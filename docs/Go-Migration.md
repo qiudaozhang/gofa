@@ -160,7 +160,7 @@ example.org 8080
 ## 常见差异与边界
 
 - `throws` 函数自动传播错误，忽略错误必须显式写 `discard`。
-- 不支持带块 Lambda、通用运算符重载、任意精度 Decimal 及动态值的隐式类型转换；集合回调中的可失败 Lambda、嵌套模式、默认参数与命名实参已支持。
+- 不支持带块 Lambda 及动态值的隐式类型转换；集合回调中的可失败 Lambda、嵌套模式、默认参数、命名实参、结构体通用运算符重载和 `std/decimal` 任意精度小数已支持。
 - 方法声明必须写在结构体或接口块内；转发、指针/值接收者等细节由编译器生成并交给 Go 校验。
 - 无完整 DAP 调试器；运行时 panic 堆栈会定位到 `.gofa` 源文件与行号，可用 `gofa emit --lines` 查看对应生成 Go，见[诊断手册](Diagnostics.md#运行时故障定位)。
 - 构建缓存、工作区/vendor 布局和跨模块 Gofa 导入规则见 [M19 记录](Engineering-M19.md)；标准库 API 与失败语义见[标准库索引](Standard-Library.md)。

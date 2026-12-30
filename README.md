@@ -114,9 +114,10 @@ fn main() throws {
 - 类型：`string`、整数/浮点（含 `float64`/`float32` 字面量与转换）/字节/布尔、定宽整数/浮点短别名与显式数值类型转换（`i32`/`u8`/`f64`/`int8`/`uint8`/`float64` 等）、`List<T>`、`Map<K, V>`、`T?`、函数类型、通道类型、结构体、接口、泛型、枚举；
 - 控制流：有值 `if/else` 表达式、`if let`、`for`/`for mut`、区间、`match`（含 `nil`/`Some` 可选模式）穷尽检查、`return`、`defer`、`go`、`select`；
 - 错误与缺值：`throws`、`catch`、`throw`、`wrap`、`raw`、`nil`、`?.`、`??`；
-- 函数与闭包：泛型函数/结构体/接口约束、Lambda、闭包、`mut` 参数、顶层函数值；
+- 函数与闭包：泛型函数/结构体/接口约束、Lambda、闭包、`mut` 参数、顶层函数值、默认参数与命名实参；
+- 运算符与小数：结构体运算符重载（`operator+`、`operator-`、`operator*`、`operator/`、比较及一元 `-`/`!`）；`std/decimal` 任意精度十进制与显式舍入；
 - 模块与测试：`go.mod` 根目录、`import gofa "相对包"` / 跨模块 `import gofa "模块路径/子包"`、`import std "<包名>"`、`_test.gofa`、`test`/`assert`。
-- 标准库：`std/text`（裁剪、切分、分行、替换、解析/格式化整数）、`std/bytes`（字节转换、UTF-8 校验、字节查找）、`std/collections`（`groupBy`；集合方法与排序继续由语言内建提供）、`std/io`（文件流式复制、标准输入输出与 `*Context` 可取消版本）、`std/fs`（文件读写、目录、临时目录、错误分类与 `*Context` 可取消版本）、`std/path`（路径拼接/分解）、`std/errors`（错误链判断与文本）、`std/time`（时间点、解析/格式化、时区感知加减与休眠）、`std/env`（环境变量读取/设置/枚举）、`std/os`（进程参数、可执行文件与工作目录）、`std/json`（递归 `Value` 解析/确定性编码与显式取值）、`std/context`（协作式取消/超时）。标准库内嵌在编译器中，命名与版本决议及公开 API 契约见 [标准库预览](docs/Standard-Library.md)。
+- 标准库：`std/text`（裁剪、切分、分行、替换、解析/格式化整数）、`std/bytes`（字节转换、UTF-8 校验、字节查找）、`std/collections`（`groupBy`；集合方法与排序继续由语言内建提供）、`std/io`（文件流式复制、标准输入输出与 `*Context` 可取消版本）、`std/fs`（文件读写、目录、临时目录、错误分类与 `*Context` 可取消版本）、`std/path`（路径拼接/分解）、`std/errors`（错误链判断与文本）、`std/time`（时间点、解析/格式化、时区感知加减与休眠）、`std/env`（环境变量读取/设置/枚举）、`std/os`（进程参数、可执行文件与工作目录）、`std/json`（递归 `Value` 解析/确定性编码与显式取值）、`std/context`（协作式取消/超时）、`std/money`（固定两位小数金额）、`std/decimal`（任意精度小数与舍入）。标准库内嵌在编译器中，命名与版本决议及公开 API 契约见 [标准库预览](docs/Standard-Library.md)。
 
 ## 架构
 
@@ -265,7 +266,7 @@ fn main() throws {
 }
 ```
 
-`std` 是保留导入前缀，标准包由编译器内嵌 Gofa 源码随编译器发布，不经过 `go.mod` 下载，因此离线构建结果确定。当前提供 `std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json` 与 `std/context`；每个公开 API 的签名、失败语义、复制/共享规则和 Go 对应关系见 [标准库预览](docs/Standard-Library.md)，命名空间与版本决议见 [M17 记录](docs/Engineering-M17.md)，M18 日常应用包与跨包取消决议见 [M18 记录](docs/Engineering-M18.md)。
+`std` 是保留导入前缀，标准包由编译器内嵌 Gofa 源码随编译器发布，不经过 `go.mod` 下载，因此离线构建结果确定。当前提供 `std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`、`std/money` 与 `std/decimal`；每个公开 API 的签名、失败语义、复制/共享规则和 Go 对应关系见 [标准库预览](docs/Standard-Library.md)，命名空间与版本决议见 [M17 记录](docs/Engineering-M17.md)，M18 日常应用包与跨包取消决议见 [M18 记录](docs/Engineering-M18.md)。
 
 API 与工单服务示例：
 
@@ -331,7 +332,7 @@ cd examples/issueboard
 
 ## 实现状态与当前边界
 
-已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、按文件增量符号索引、失败诊断缓存、构建二进制缓存、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展与快速修复、诊断范围/取消恢复、运行时堆栈 Gofa 源定位与 `emit --lines`、可运行文档示例、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`）。
+已实现：单文件与多包编译、跨包泛型与公开枚举、接口/闭包/defer/raw、通道与 `select`、HTTP/SQLite 示例、代码生成快照、CLI、LSP、hover 类型、包级增量缓存、按文件增量符号索引、失败诊断缓存、构建二进制缓存、Go 工作区（`go.work`）与模块/工作区 `vendor` 支持、跨模块 Gofa 源码导入与离线 vendor、`init`/`version`/`tidy`/`vendor` 项目工具、统一开发占位版本对应与本地校验安装包、VS Code 扩展与快速修复、诊断范围/取消恢复、运行时堆栈 Gofa 源定位与 `emit --lines`、可运行文档示例、Go 泛型/单方法接口/多方法显式接口互操作，以及随编译器发布的内嵌标准库（`std/text`、`std/bytes`、`std/collections`、`std/io`、`std/fs`、`std/path`、`std/errors`、`std/time`、`std/env`、`std/os`、`std/json`、`std/context`、`std/money`、`std/decimal`）。
 
 仍未完成或需要谨慎使用：
 

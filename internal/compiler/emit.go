@@ -61,11 +61,40 @@ func (f *function) key() string {
 	if f.owner == "" {
 		return f.name
 	}
+	if f.operator != "" {
+		return f.owner + "." + operatorKey(f.operator, f.unary)
+	}
 	return f.owner + "." + f.name
 }
+
+func operatorKey(op string, unary bool) string {
+	if unary {
+		return "operator unary " + op
+	}
+	return "operator" + op
+}
+
+func operatorGoName(op string, unary, public bool) string {
+	names := map[string]string{
+		"+": "Add", "-": "Sub", "*": "Mul", "/": "Div", "%": "Mod",
+		"==": "Eq", "!=": "Ne", "<": "Lt", "<=": "Le", ">": "Gt", ">=": "Ge", "!": "Not",
+	}
+	name := names[op]
+	if unary && op == "-" {
+		name = "Neg"
+	}
+	if !public {
+		return "op" + name
+	}
+	return "Op" + name
+}
+
 func (f *function) goName() string {
 	if f.key() == "main" && f.throws {
 		return "__gofaMain"
+	}
+	if f.operator != "" {
+		return operatorGoName(f.operator, f.unary, f.public)
 	}
 	if !f.public {
 		if token.IsExported(f.name) {
@@ -408,6 +437,8 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		c.imports["strings"], c.imports["fmt"] = "strings", "__gofaFmt"
 	case "json":
 		c.imports["reflect"], c.imports["fmt"] = "reflect", "__gofaFmt"
+	case "decimal":
+		c.imports["math/big"], c.imports["strings"], c.imports["fmt"], c.imports["strconv"] = "__gofaBig", "__gofaStrings", "__gofaFmt", "__gofaStrconv"
 	}
 	var missing []string
 	for name := range c.imports {
@@ -422,7 +453,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	} else if err := imp.loadExports(missing); err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"fmt", "os", "errors", "sort", "cmp", "maps", "slices", "strconv", "encoding/json", "strings", "reflect"} {
+	for _, name := range []string{"fmt", "os", "errors", "sort", "cmp", "maps", "slices", "strconv", "encoding/json", "strings", "reflect", "math/big"} {
 		if alias := c.imports[name]; alias != "" {
 			addImport(fmt.Sprintf("import %s %q\n", alias, name), scanner.Position{})
 		}
@@ -470,6 +501,12 @@ func (v *__gofaOption[T]) UnmarshalJSON(data []byte) error {
 		}
 		if prog.embeddedStdlib == "json" && f.key() == "unmarshalStrict" {
 			body.WriteString(strictJSONSource)
+			continue
+		}
+		if prog.embeddedStdlib == "decimal" && strings.HasPrefix(f.name, "native") {
+			if f.name == "nativeParse" {
+				body.WriteString(decimalSource)
+			}
 			continue
 		}
 		body.WriteString(c.generated[f.key()])

@@ -249,6 +249,9 @@ func (g *lowerer) eval(e *expr) value {
 }
 
 func (g *lowerer) evalValue(e *expr) value {
+	if e.opTarget != nil {
+		return g.operator(e)
+	}
 	if e.kind != "" {
 		return g.special(e, Type{})
 	}
@@ -360,21 +363,6 @@ func (g *lowerer) evalValue(e *expr) value {
 	o := operands{g: g}
 	o.add(left.code)
 	o.add(g.eval(e.right).code)
-	if e.moneyOp == "compare" {
-		for i, x := range o.values {
-			o.values[i] = irCallExpr(irSel(x, "ToCents"))
-		}
-	} else if e.moneyOp != "" {
-		rhs := o.values[1]
-		if e.moneyOp == "Times" {
-			rhs = irCallNamed("int64", rhs)
-		}
-		call := irCallExpr(irSel(o.values[0], e.moneyOp), rhs)
-		out, err := irIdent(g.temp()), irIdent(g.temp())
-		g.emit(irAssign(":=", []irExpr{out, err}, []irExpr{call}))
-		g.emit(irIf{cond: irBinary{op: "!=", x: err, y: irLit{"nil"}}, body: []irStmt{irPropagate{err: err}}})
-		return value{out, left.typ}
-	}
 	typ := left.typ
 	if precedence[e.atom] == 3 {
 		typ = typeBasic("bool")
@@ -425,6 +413,34 @@ func (g *lowerer) appendCallArgs(o *operands, e *expr, targetPkg string) {
 			o.values[len(o.values)-1] = g.snapshot(v.code)
 		}
 	}
+}
+
+func (g *lowerer) operator(e *expr) value {
+	f := e.opTarget
+	c := e.call
+	if f == nil || c == nil {
+		fail(e.pos, "missing operator resolution")
+	}
+	if !f.explicit {
+		g.generate(f)
+	}
+	var receiver value
+	var args []irExpr
+	if e.opUnary {
+		receiver = g.eval(e.right)
+	} else if e.opSwapped {
+		arg := g.expected(e.left, f.params[0].typ)
+		receiver = g.eval(e.right)
+		args = []irExpr{arg.code}
+	} else {
+		receiver = g.eval(e.left)
+		arg := g.expected(e.right, f.params[0].typ)
+		args = []irExpr{arg.code}
+	}
+	callee := irSel(receiver.code, f.goName())
+	call := irCall{callee: callee, args: args}
+	sig := signature{callee: callee, name: f.name, result: c.result, throws: c.throws}
+	return g.finishLoweredCall(e, c, sig, call, "", false, false, f)
 }
 
 func (g *lowerer) call(e *expr, statement, discard bool) value {

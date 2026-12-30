@@ -1,0 +1,72 @@
+package decimal
+
+pub enum Rounding {
+    HalfEven
+    HalfUp
+    Down
+    Up
+    Floor
+    Ceiling
+}
+
+// Decimal stores an arbitrary-precision signed integer coefficient and a
+// non-negative number of fractional decimal places. Values are normalized so
+// trailing fractional zeros are omitted and zero has coefficient "0".
+pub struct Decimal {
+    coefficient: string
+    places: int
+
+    pub fn operator+(other: Decimal) -> Decimal => nativeAdd(self, other)
+    pub fn operator-(other: Decimal) -> Decimal => nativeSub(self, other)
+    pub fn operator*(other: Decimal) -> Decimal => nativeMul(self, other)
+    pub fn operator/(other: Decimal) -> Decimal throws => nativeDivide(self, other, 28, 0)
+    pub fn operator-() -> Decimal => nativeNeg(self)
+    pub fn operator==(other: Decimal) -> bool => nativeCompare(self, other) == 0
+    pub fn operator!=(other: Decimal) -> bool => nativeCompare(self, other) != 0
+    pub fn operator<(other: Decimal) -> bool => nativeCompare(self, other) < 0
+    pub fn operator<=(other: Decimal) -> bool => nativeCompare(self, other) <= 0
+    pub fn operator>(other: Decimal) -> bool => nativeCompare(self, other) > 0
+    pub fn operator>=(other: Decimal) -> bool => nativeCompare(self, other) >= 0
+
+    pub fn compare(other: Decimal) -> int => nativeCompare(self, other)
+    pub fn abs() -> Decimal => nativeAbs(self)
+    pub fn negate() -> Decimal => nativeNeg(self)
+    pub fn isZero() -> bool => self.coefficient == "0"
+    pub fn scale() -> int => self.places
+    pub fn toString() -> string => nativeFormat(self)
+    pub fn toInt() -> i64 throws => nativeToInt(self)
+    pub fn round(scale: int, mode: Rounding = Rounding.HalfEven) -> Decimal throws => nativeRound(self, scale, roundingCode(mode))
+    pub fn toFixed(fractionDigits: int, mode: Rounding = Rounding.HalfEven) -> string throws => nativeToFixed(self, fractionDigits, roundingCode(mode))
+    pub fn divRound(other: Decimal, scale: int, mode: Rounding = Rounding.HalfEven) -> Decimal throws => nativeDivide(self, other, scale, roundingCode(mode))
+}
+
+fn roundingCode(mode: Rounding) -> int {
+    return match mode {
+        Rounding.HalfEven => 0,
+        Rounding.HalfUp => 1,
+        Rounding.Down => 2,
+        Rounding.Up => 3,
+        Rounding.Floor => 4,
+        Rounding.Ceiling => 5,
+    }
+}
+
+pub fn parse(text: string) -> Decimal throws => nativeParse(text)
+pub fn fromInt(value: i64) -> Decimal => nativeFromInt(value)
+pub fn zero() -> Decimal => Decimal { coefficient: "0", places: 0 }
+pub fn one() -> Decimal => Decimal { coefficient: "1", places: 0 }
+
+// The embedded native implementation in decimal.go.txt replaces these stubs.
+fn nativeParse(text: string) -> Decimal throws => zero()
+fn nativeFromInt(value: i64) -> Decimal => zero()
+fn nativeAdd(a: Decimal, b: Decimal) -> Decimal => zero()
+fn nativeSub(a: Decimal, b: Decimal) -> Decimal => zero()
+fn nativeMul(a: Decimal, b: Decimal) -> Decimal => zero()
+fn nativeDivide(a: Decimal, b: Decimal, scale: int, mode: int) -> Decimal throws => zero()
+fn nativeNeg(a: Decimal) -> Decimal => zero()
+fn nativeAbs(a: Decimal) -> Decimal => zero()
+fn nativeCompare(a: Decimal, b: Decimal) -> int => 0
+fn nativeFormat(a: Decimal) -> string => ""
+fn nativeToFixed(a: Decimal, fractionDigits: int, mode: int) -> string throws => ""
+fn nativeToInt(a: Decimal) -> i64 throws => 0
+fn nativeRound(a: Decimal, scale: int, mode: int) -> Decimal throws => zero()

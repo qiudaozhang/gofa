@@ -125,8 +125,8 @@ func TestBeta7Diagnostics(t *testing.T) {
 		`fn main(){ let xs=["x"] println(xs.sum()) }`:                                     "numeric",
 		`fn main(){ let xs=[1] println(xs.flatMap(x=>x)) }`:                               "List result",
 		`fn main(){ let x:int?=1 if let a=x && let b=x {println(b)} else {println(a)} }`:  "unknown value",
-		`import std "money" fn main() throws { println(money.fromCents(1) + 20) }`:        "invalid Money",
-		`import std "money" fn main() { println(money.fromCents(1) * 2) }`:                "throw requires",
+		`import std "money" fn main() throws { println(money.fromCents(1) + 20) }`:        "cannot use int as money.Money in +",
+		`import std "money" fn main() { println(money.fromCents(1) * 2) }`:                "unhandled error from operator*",
 	} {
 		if _, err := CompileStandalone(filepath.Join(t.TempDir(), "main.gofa"), strings.NewReader(src)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: want %s got %v", src, want, err)

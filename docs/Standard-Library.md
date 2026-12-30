@@ -308,7 +308,7 @@ fn main() throws {
 
 `money.Money` 将金额存储为 i64 分。用 `money.fromYuan("19.90")` 解析十进制文本，或用 `money.fromCents(1990)` 从分构造。使用 `amount.toCents()` 与 `amount.formatYuan()` 转回分和两位小数文本。
 
-`a + b`、`a - b` 和 `a * units` 对应 `plus`、`minus` 和 `times`，会检查溢出。两种金额可加减和比较，不能与裸整数相加减。乘数必须为非负 int 或 i64。运算符要求允许传播错误，方法形式还可接 catch。该类型使用固定两位小数，不包含币种和汇率。
+`a + b`、`a - b` 和 `a * units` 通过 `operator+`、`operator-` 和 `operator*` 对应 `plus`、`minus` 和 `times`，会检查溢出。两种金额可加减和比较，不能与裸整数相加减。乘数必须为非负整数，`int` 会提升为 `i64`，字面量按 `i64` 解释。运算符要求允许传播错误；需要局部恢复时用 `a.plus(b) catch err { ... }` 或 `a.times(units) catch err { ... }`。该类型使用固定两位小数，不包含币种和汇率。
 
 `json.parseObject` 只接受单个对象，数字保留为 Go 的 `json.Number`。用 `dynamic.text` 取原始数字文本。`json.lookup` 将缺键、显式 null 和有值字段分开，0 和 false 都属于有值。普通 `json.parse` 的浮点行为保持不变。
 
@@ -338,7 +338,45 @@ missing
 0.30
 ```
 
-`money.parse` 将可带正负号的十进制文本转成 i64 分，允许首尾空白，拒绝指数、超过两位的小数或越界金额。`format` 固定输出两位小数。`add`、`subtract` 和按非负整数数量计算的 `multiply` 都会检查溢出。写入 DECIMAL 前还要检查目标列的精度范围。
+`money.parse` 将可带正负号的十进制文本转成 i64 分，允许首尾空白，拒绝指数、超过两位的小数或越界金额。`format` 固定输出两位小数。`add`、`subtract` 和按非负整数数量计算的 `multiply` 都会检查溢出。写入 DECIMAL 前还要检查目标列的精度范围。需要超过 i64 分范围或任意小数位数时改用 `std/decimal`。
+
+## `std/decimal`
+
+`decimal.Decimal` 用任意精度整数系数和十进制小数位数表示有限小数，不经过二进制浮点，也不受 i64/f64 范围限制。导入 `std "decimal"` 后使用；金额仍可优先用 `std/money`，高精度或变长小数用本包。
+
+| API | 行为与失败语义 |
+|---|---|
+| `parse(text) -> Decimal throws` | 解析可选正负号、十进制小数和 `e`/`E` 指数，允许首尾空白；拒绝空串、多个小数点、缺失数字、NaN/Infinity 和超限输入（最多 1,000,000 位数字或小数位，指数在解析后换算时同样受限）。规范化为最短小数表示，如 `"1.2300"` 为 `1.23`，零为 `0`。 |
+| `fromInt(value: i64) -> Decimal` | 从整数构造；`int` 变量需显式 `i64(value)`。`zero()`、`one()` 返回常量。 |
+| `toString() -> string` | 输出普通十进制文本（不使用科学计数法），省略小数尾零；`scale()` 返回规范表示的小数位数。 |
+| `abs()` / `negate()` | 返回绝对值或相反数；零仍为 `0`。 |
+| `compare(other) -> int` | 返回 `-1`、`0` 或 `1`。 |
+| `round(scale, mode = Rounding.HalfEven) -> Decimal throws` | 四舍五入到 `scale` 位小数（`0 <= scale <= 1,000,000`）；`Rounding` 支持 `HalfEven`、`HalfUp`、`Down`（向零）、`Up`（远离零）、`Floor`、`Ceiling`。 |
+| `toFixed(fractionDigits, mode = Rounding.HalfEven) -> string throws` | 按指定舍入模式处理后输出固定小数位文本，不足补零。 |
+| `divRound(other, scale, mode = Rounding.HalfEven) -> Decimal throws` | 指定小数位与舍入模式的除法；除数为零抛错。 |
+| `toInt() -> i64 throws` | 仅当值为整数且能放入 i64 时成功，否则抛错。 |
+
+运算符：`+`、`-`、`*` 精确计算且不抛错；`/` 使用 28 位小数、`HalfEven` 舍入，除数为零抛错，需要其他精度时用 `divRound`；一元 `-`、`==`、`!=`、`<`、`<=`、`>`、`>=` 均已支持。`+`、`-`、`*` 不溢出但会随有效数字增长占用内存。`throws` 的 `/` 和 `divRound` 须在 `throws` 函数中使用，或用 `(a / b) catch err { ... }` 捕获。参见[语言参考](Language-Reference.md#表达式与运算符)。
+
+```gofa runnable
+import std "decimal"
+
+fn main() throws {
+    let price = decimal.parse("19.90")
+    let quantity = decimal.parse("3")
+    println((price * quantity).toString())
+    println((decimal.parse("1") / decimal.parse("3")).toString())
+    println(decimal.parse("2.5").round(0).toString())
+    println(decimal.parse("1.005").toFixed(2, decimal.Rounding.HalfUp))
+}
+```
+
+```text runnable-output
+59.7
+0.3333333333333333333333333333
+2
+1.01
+```
 
 ## SQL 结构体与 Map 查询
 

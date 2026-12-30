@@ -73,6 +73,16 @@ pub struct Money {
     pub fn plus(other: Money) -> Money throws => fromCents(add(self.cents, other.cents))
     pub fn minus(other: Money) -> Money throws => fromCents(subtract(self.cents, other.cents))
 
+    pub fn operator+(other: Money) -> Money throws => self.plus(other)
+    pub fn operator-(other: Money) -> Money throws => self.minus(other)
+    pub fn operator*(units: i64) -> Money throws => self.times(units)
+    pub fn operator==(other: Money) -> bool => self.cents == other.cents
+    pub fn operator!=(other: Money) -> bool => self.cents != other.cents
+    pub fn operator<(other: Money) -> bool => self.cents < other.cents
+    pub fn operator<=(other: Money) -> bool => self.cents <= other.cents
+    pub fn operator>(other: Money) -> bool => self.cents > other.cents
+    pub fn operator>=(other: Money) -> bool => self.cents >= other.cents
+
     pub fn times(units: i64) -> Money throws {
         if units < 0 {
             throw error("negative quantity")

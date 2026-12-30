@@ -110,6 +110,44 @@ func (v *validator) declarations(prog program) {
 		if !f.result.IsZero() {
 			v.checkType(f.result, f.result.pos, generics)
 		}
+		if f.operator != "" {
+			v.operatorMethod(f)
+		}
+	}
+}
+
+func (v *validator) operatorMethod(f *function) {
+	if f.owner == "" {
+		v.diags.reportCode(f.pos, "gofa.semantic-error", "operator %s requires a struct receiver", f.operator)
+		return
+	}
+	if f.mutable {
+		v.diags.reportCode(f.pos, "gofa.semantic-error", "operator %s cannot be mutable", f.operator)
+	}
+	rec := v.c.syms.lookupRecord(f.owner)
+	if rec == nil {
+		v.diags.reportCode(f.pos, "gofa.semantic-error", "operator %s requires a struct receiver", f.operator)
+		return
+	}
+	if len(rec.generic) > 0 || len(f.generic) > 0 {
+		v.diags.reportCode(f.pos, "gofa.semantic-error", "operator %s is not supported on generic types", f.operator)
+	}
+	if f.operator == "!" && !f.unary {
+		v.diags.reportCode(f.pos, "gofa.semantic-error", "operator ! is unary and takes no parameters")
+	}
+	if !f.explicit {
+		v.diags.reportCode(f.pos, "gofa.semantic-error", "operator %s requires an explicit return type", f.operator)
+	}
+	for _, par := range f.params {
+		if par.mutable {
+			v.diags.reportCode(par.pos, "gofa.semantic-error", "operator %s cannot take a mutable parameter", f.operator)
+		}
+		if par.defaultExpr != nil {
+			v.diags.reportCode(par.pos, "gofa.semantic-error", "operator %s cannot have default parameters", f.operator)
+		}
+	}
+	if f.explicit && ((!f.unary && (f.operator == "==" || f.operator == "!=" || f.operator == "<" || f.operator == "<=" || f.operator == ">" || f.operator == ">=")) || f.unary && f.operator == "!") && !f.result.IsNamed("bool") {
+		v.diags.reportCode(f.result.pos, "gofa.semantic-error", "operator %s must return bool", f.operator)
 	}
 }
 

@@ -74,6 +74,8 @@ type param struct {
 type function struct {
 	bodyStart, bodyEnd       int
 	namePos                  scanner.Position
+	operator                 string
+	unary                    bool
 	generic                  []param
 	test                     string
 	abstract                 bool
@@ -138,7 +140,9 @@ type expr struct {
 	labels      []string
 	sourceOrder []int
 	update      *expr
-	moneyOp     string
+	opTarget    *function
+	opUnary     bool
+	opSwapped   bool
 
 	scopeStart, scopeEnd, recoveryStart, recoveryEnd int
 	// Enum constructors, record literals, selectors and match subjects are
@@ -957,11 +961,29 @@ func defaultHelperName(owner, name, param string, index int) string {
 	return b.String()
 }
 
+func overloadOperator(op string) bool {
+	switch op {
+	case "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "!":
+		return true
+	}
+	return false
+}
+
 func (p *parser) signature(public bool, owner string) *function {
 	f := &function{pos: p.pos, public: public, owner: owner}
 	p.need("fn")
 	f.namePos = p.pos
-	f.name = p.ident()
+	if p.take("operator") {
+		op := p.word
+		if !overloadOperator(op) {
+			fail(p.pos, "unsupported overloaded operator %q", op)
+		}
+		p.next()
+		f.operator = op
+		f.name = "operator" + op
+	} else {
+		f.name = p.ident()
+	}
 	f.generic = p.typeParams()
 	if len(f.generic) > 0 && (owner != "" || f.name == "main") {
 		fail(f.pos, "type parameters require a non-entry free function")
@@ -985,12 +1007,21 @@ func (p *parser) signature(public bool, owner string) *function {
 			break
 		}
 	}
+	if f.operator != "" {
+		if len(f.params) == 0 && (f.operator == "-" || f.operator == "!") {
+			f.unary = true
+		} else if len(f.params) != 1 {
+			fail(f.pos, "operator %s requires exactly one operand (unary - requires none)", f.operator)
+		}
+	}
 	seenDefault := false
 	for i := range f.params {
 		par := &f.params[i]
 		if par.defaultExpr != nil {
 			seenDefault = true
-			par.defaultRef = defaultHelperName(f.owner, f.name, par.name, i)
+			if !f.unary {
+				par.defaultRef = defaultHelperName(f.owner, f.name, par.name, i)
+			}
 		} else if seenDefault {
 			fail(par.pos, "required parameter %s cannot follow a parameter with a default value", par.name)
 		}
@@ -1522,7 +1553,7 @@ func (p *parser) expression(min int) *expr {
 		}
 	}
 	if p.take("catch") {
-		if e.args == nil || e.kind != "" {
+		if (e.args == nil || e.kind != "") && e.left == nil {
 			fail(pos, "catch requires a call")
 		}
 		e.handlerPos = p.pos

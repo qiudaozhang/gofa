@@ -2334,9 +2334,21 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 	if e.left == nil {
 		switch e.atom {
 		case "!":
-			rt := tc.expr(e.right, scope, typeBasic("bool"))
-			tc.require(e.right, rt, typeBasic("bool"), " after !")
-			return typeBasic("bool")
+			rt := tc.expr(e.right, scope, Type{})
+			if rt.IsZero() || isVoidType(rt) {
+				if isVoidType(rt) {
+					tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "expression has no value")
+				}
+				return Type{}
+			}
+			if tc.isBoolType(rt) {
+				return typeBasic("bool")
+			}
+			if tc.overloadedUnary(e, scope, rt) {
+				return e.typ
+			}
+			tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "cannot use %s as bool after !", rt)
+			return Type{}
 		case "-":
 			target := want
 			if elem, ok := target.OptionalElem(); ok {
@@ -2354,14 +2366,17 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 				}
 				return Type{}
 			}
-			if !tc.isNumericType(rt) {
-				tc.diags.reportCode(e.pos, "gofa.semantic-error", "operator - not defined on %s", rt)
-				return Type{}
+			if tc.isNumericType(rt) {
+				if tc.isNumericType(target) && isNumericLiteralExpr(e.right) && rt.Equal(target) {
+					return target
+				}
+				return rt
 			}
-			if tc.isNumericType(target) && isNumericLiteralExpr(e.right) && rt.Equal(target) {
-				return target
+			if tc.overloadedUnary(e, scope, rt) {
+				return e.typ
 			}
-			return rt
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "operator - not defined on %s", rt)
+			return Type{}
 		}
 	}
 	op := e.atom
@@ -2418,7 +2433,159 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 			}
 			return typeBasic("bool")
 		}
-		lt, rt := tc.binaryOperands(e, scope)
+	}
+	if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
+		return tc.binaryWithOperators(e, scope, op)
+	}
+	return Type{}
+}
+
+func (tc *typeChecker) hasOperator(t Type, op string, unary bool) (*function, bool) {
+	if t.IsZero() || isVoidType(t) {
+		return nil, false
+	}
+	owner := tc.constraintOf(t)
+	rec, _ := tc.c.recordType(owner)
+	if rec == nil {
+		return nil, false
+	}
+	f := tc.c.syms.lookupFunction(rec.name + "." + operatorKey(op, unary))
+	if f == nil || f.operator == "" || f.unary != unary || f.operator != op {
+		return nil, false
+	}
+	return f, true
+}
+
+func (tc *typeChecker) overloadedUnary(e *expr, scope *typedScope, rt Type) bool {
+	f, ok := tc.hasOperator(rt, e.atom, true)
+	if !ok {
+		return false
+	}
+	e.opTarget = f
+	e.opUnary = true
+	e.call = &callResolution{kind: callGofaOperator}
+	result := tc.resultOfCall(f, e.pos, bindings{})
+	e.typ = tc.finishCall(e, scope, result, f.throws, f.name)
+	return true
+}
+
+func (tc *typeChecker) binaryWithOperators(e *expr, scope *typedScope, op string) Type {
+	rightReceiver := func(rt, lt Type, leftDone bool) (Type, bool) {
+		f, ok := tc.hasOperator(rt, op, false)
+		if !ok {
+			return Type{}, false
+		}
+		param := f.params[0].typ
+		if !leftDone {
+			lt = tc.expr(e.left, scope, param)
+		}
+		if lt.IsNamed("int") && param.IsNamed("int64") {
+			e.left.widenInt = true
+			lt = param
+		}
+		if lt.IsZero() || isVoidType(lt) {
+			if isVoidType(lt) {
+				tc.diags.reportCode(e.left.pos, "gofa.semantic-error", "expression has no value")
+			}
+			return Type{}, true
+		}
+		tc.require(e.left, lt, param, " in "+op)
+		e.opTarget = f
+		e.opUnary = false
+		e.opSwapped = true
+		e.call = &callResolution{kind: callGofaOperator, args: []callArg{{typ: param, mode: argValue}}}
+		result := tc.resultOfCall(f, e.pos, bindings{})
+		return tc.finishCall(e, scope, result, f.throws, f.name), true
+	}
+
+	leftLit := isNumericLiteralExpr(e.left)
+	if leftLit {
+		rt := tc.expr(e.right, scope, Type{})
+		if rt.IsZero() || isVoidType(rt) {
+			if isVoidType(rt) {
+				tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "expression has no value")
+			}
+			return Type{}
+		}
+		if out, ok := rightReceiver(rt, Type{}, false); ok {
+			return out
+		}
+		if isNumericLiteralExpr(e.right) {
+			if isFloatLiteralExpr(e.left) || isFloatLiteralExpr(e.right) {
+				want := typeBasic("float64")
+				lt := tc.expr(e.left, scope, want)
+				rt = tc.expr(e.right, scope, want)
+				return tc.builtinBinary(e, op, lt, rt)
+			}
+			lt := tc.expr(e.left, scope, Type{})
+			return tc.builtinBinary(e, op, lt, rt)
+		}
+		lt := tc.expr(e.left, scope, Type{})
+		if tc.isNumericType(rt) {
+			lt = tc.expr(e.left, scope, rt)
+		}
+		return tc.builtinBinary(e, op, lt, rt)
+	}
+
+	lt := tc.expr(e.left, scope, Type{})
+	if lt.IsZero() || isVoidType(lt) {
+		if isVoidType(lt) {
+			tc.diags.reportCode(e.left.pos, "gofa.semantic-error", "expression has no value")
+		}
+		tc.expr(e.right, scope, Type{})
+		return Type{}
+	}
+	if f, ok := tc.hasOperator(lt, op, false); ok {
+		param := f.params[0].typ
+		rt := tc.expr(e.right, scope, param)
+		if rt.IsNamed("int") && param.IsNamed("int64") {
+			e.right.widenInt = true
+			rt = param
+		}
+		if rt.IsZero() || isVoidType(rt) {
+			if isVoidType(rt) {
+				tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "expression has no value")
+			}
+			return Type{}
+		}
+		tc.require(e.right, rt, param, " in "+op)
+		e.opTarget = f
+		e.opUnary = false
+		e.call = &callResolution{kind: callGofaOperator, args: []callArg{{typ: param, mode: argValue}}}
+		result := tc.resultOfCall(f, e.pos, bindings{})
+		return tc.finishCall(e, scope, result, f.throws, f.name)
+	}
+	var rt Type
+	if isNumericLiteralExpr(e.right) && tc.isNumericType(lt) {
+		rt = tc.expr(e.right, scope, lt)
+	} else {
+		rt = tc.expr(e.right, scope, Type{})
+	}
+	if rt.IsZero() || isVoidType(rt) {
+		if isVoidType(rt) {
+			tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "expression has no value")
+		}
+		return Type{}
+	}
+	if lt.IsNamed("int") && rt.IsNamed("int64") {
+		e.left.widenInt = true
+		lt = rt
+	} else if rt.IsNamed("int") && lt.IsNamed("int64") {
+		e.right.widenInt = true
+		rt = lt
+	}
+	if out, ok := rightReceiver(rt, lt, true); ok {
+		return out
+	}
+	return tc.builtinBinary(e, op, lt, rt)
+}
+
+func (tc *typeChecker) builtinBinary(e *expr, op string, lt, rt Type) Type {
+	if e.handler != "" {
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "operator %s does not throw", op)
+	}
+	switch op {
+	case "==", "!=":
 		if lt.IsZero() || rt.IsZero() || isVoidType(lt) || isVoidType(rt) {
 			if isVoidType(lt) || isVoidType(rt) {
 				tc.diags.reportCode(e.pos, "gofa.semantic-error", "expression has no value")
@@ -2430,15 +2597,10 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 		}
 		return typeBasic("bool")
 	case "<", "<=", ">", ">=":
-		lt, rt := tc.binaryOperands(e, scope)
 		if lt.IsZero() || rt.IsZero() || isVoidType(lt) || isVoidType(rt) {
 			if isVoidType(lt) || isVoidType(rt) {
 				tc.diags.reportCode(e.pos, "gofa.semantic-error", "expression has no value")
 			}
-			return typeBasic("bool")
-		}
-		if lt.Equal(rt) && tc.moneyType(lt) {
-			e.moneyOp = "compare"
 			return typeBasic("bool")
 		}
 		if !lt.Equal(rt) || !tc.isOrderedType(lt) {
@@ -2446,27 +2608,11 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 		}
 		return typeBasic("bool")
 	case "+", "-", "*", "/", "%":
-		lt, rt := tc.binaryOperands(e, scope)
 		if lt.IsZero() || rt.IsZero() || isVoidType(lt) || isVoidType(rt) {
 			if isVoidType(lt) || isVoidType(rt) {
 				tc.diags.reportCode(e.pos, "gofa.semantic-error", "expression has no value")
 			}
 			return Type{}
-		}
-		if tc.moneyType(lt) {
-			switch {
-			case op == "+" && lt.Equal(rt):
-				e.moneyOp = "Plus"
-			case op == "-" && lt.Equal(rt):
-				e.moneyOp = "Minus"
-			case op == "*" && (rt.IsNamed("int") || rt.IsNamed("int64")):
-				e.moneyOp = "Times"
-			default:
-				tc.diags.reportCode(e.pos, CodeSemanticError, "invalid Money operation: %s %s %s", lt, op, rt)
-				return Type{}
-			}
-			tc.checkThrow(e.pos)
-			return lt
 		}
 		if op == "+" && tc.isStringType(lt) && tc.isStringType(rt) {
 			if !lt.Equal(rt) {
@@ -2874,7 +3020,7 @@ func (tc *typeChecker) finishCall(e *expr, scope *typedScope, result Type, throw
 	if e.call == nil {
 		e.call = &callResolution{}
 	}
-	if len(e.call.args) != len(e.args) {
+	if e.call.kind != callGofaOperator && len(e.call.args) != len(e.args) {
 		e.call.args = make([]callArg, len(e.args))
 	}
 	e.call.throws = throws
@@ -4391,7 +4537,6 @@ func (tc *typeChecker) goTypeOf(t Type) types.Type {
 	return nil
 }
 
-// Only the embedded std/money package owns the checked arithmetic contract.
 func (tc *typeChecker) moneyType(t Type) bool {
 	alias, name, ok := strings.Cut(t.name, ".")
 	if !ok || name != "Money" {

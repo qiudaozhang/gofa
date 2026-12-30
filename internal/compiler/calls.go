@@ -9,6 +9,7 @@ type callKind uint8
 const (
 	callGofaFree callKind = iota + 1
 	callGofaMethod
+	callGofaOperator
 	callFunctionValue
 	callGoFunc
 	callGoMethod
