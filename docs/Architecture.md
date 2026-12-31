@@ -26,10 +26,10 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
     │        └── import "go/pkg" → modules.go / go list │    │
     │                                                     │    │
     ├── validateProgram (declarations.go, semantic.go) ──┤    │
-    ├── checkTypes (typecheck.go)                         │    │
+    ├── checkTypes (typecheck.go + typecheck_*.go)        │    │
     │        ├── localtypes.go：本地声明合成 go/types 视图 │    │
     │        ├── gogeneric.go：Go 泛型实例化与推导         │    │
-    │        ├── interop.go：Go/Gofa 类型映射              │    │
+    │        ├── interop.go / go_boundary.go：Go 类型映射  │    │
     │        └── callbacks.go：单方法 Go 接口回调适配      │    │
     │                                                     │    │
     ├── generate (emit.go) ── lowerer (lower.go, ir.go, ...) │
@@ -105,7 +105,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | `internal/compiler/symbols.go` | 包内函数、方法、结构体、枚举、接口符号表与冲突检查、跨包公开符号绑定、`compiledPackage` 元数据 |
 | `internal/compiler/declarations.go` | 声明校验：公开命名、类型引用、泛型参数数量/约束、重复字段和包级名称、Map 键可比较性 |
 | `internal/compiler/semantic.go` | 名称解析、作用域、赋值/控制流/断言/`defer`/`go`/迭代修改等语义检查（独立于类型推导） |
-| `internal/compiler/typecheck.go` | 表达式/语句类型推导、函数返回推导、泛型调用与约束检查、控制流返回路径、诊断收集、hover 类型记录 |
+| `internal/compiler/typecheck.go` | 类型检查入口、作用域、声明与函数结果推导 |
 | `internal/compiler/calls.go` | 调用解析结果：调用类别、结果与错误传播、Go 签名和逐实参转换计划，供 lowering 直接消费 |
 
 面向编辑器的门面：`check.go`/`completion.go`/`hover.go` 与 LSP 共用编译语义，避免为编辑器维护第二套规则。
@@ -114,13 +114,24 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 
 | 路径 | 职责 |
 |---|---|
-| `internal/compiler/typecheck.go` | Gofa 类型检查核心、Go 调用参数检查、Go 函数值/字段调用、接口约束类型参数可赋值性、多方法接口显式实现签名检查、控制流、Lambda、模式、集合/通道、诊断收集 |
+| `internal/compiler/typecheck.go` | 类型检查入口、作用域、声明与函数结果推导 |
+| `internal/compiler/typecheck_control.go` | 语句、块、循环、`if`/`select`、赋值、解构与返回路径 |
+| `internal/compiler/typecheck_expr.go` | 表达式分派、字面量、列表/Map/记录、切片/下标与 `if` 表达式 |
+| `internal/compiler/typecheck_operator.go` | 运算符、数值/字面量辅助与可比较操作数 |
+| `internal/compiler/typecheck_call.go` | 普通/泛型调用、内建与通道调用、错误恢复与结果传播 |
+| `internal/compiler/typecheck_select.go` | 选择器、字段、方法解析与包表达式 |
+| `internal/compiler/typecheck_collection.go` | 集合方法与集合回调参数计划 |
+| `internal/compiler/typecheck_lambda.go` | Lambda 上下文与回调 Lambda 类型检查 |
+| `internal/compiler/typecheck_pattern.go` | `match`、模式绑定与穷尽性检查 |
+| `internal/compiler/typecheck_constraint.go` | 可赋值性、接口实现、泛型约束、可比较性与基础类型查询 |
+| `internal/compiler/typecheck_go.go` | Go 类型映射、Go 接口参数/约束与 Go 实现检查 |
+| `internal/compiler/typecheck_diag.go` | 值兼容性与源码诊断辅助 |
 | `internal/compiler/interop.go` | Go ↔ Gofa 类型映射与泛型实例化结果渲染 |
 | `internal/compiler/go_boundary.go` | 统一检查 Go 函数、方法和函数值调用，规划参数转换、可空值、尾部错误和多返回值（含 `raw`） |
 | `internal/compiler/optionalconv.go` | 跨 Gofa 包的可选值转换：在函数参数/返回值、公开结构体字段和 `List`/`Map` 边界调用生成的 `GofaUnwrap`/`GofaMakeOption` 辅助；不改变包内 `GofaOption[T]` 布局与 golden 输出 |
 | `internal/compiler/localtypes.go` | 将本地 Gofa 结构体、枚举、接口与 `GofaOption[T]` 合成为布局一致的 `go/types` 视图，仅用于检查 |
 | `internal/compiler/gogeneric.go` | Go 泛型函数类型实参推导/显式实例化、约束/联合模式匹配、Lambda 回调结果类型参数推导 |
-| `internal/compiler/callbacks.go` | 单方法 Go 接口适配元数据、签名匹配与诊断、适配器声明生成、IR 包装 |
+| `internal/compiler/callbacks.go` | 单方法 Go 接口适配元数据、签名匹配与诊断、可变参数与 `throws` 适配、适配器声明生成、IR 包装 |
 | `internal/compiler/generic.go` | Gofa 自身泛型函数/结构体绑定、推断、约束替换与泛型结果检查 |
 
 合成 `go/types` 视图：
@@ -220,17 +231,9 @@ M12 将帧读取与串行请求处理分开。读取端按请求 ID 取消工作
 - **调试**：`gofa dap` 通过 Delve 后端提供断点、单步、调用栈与变量查看，`//line` 映射到 `.gofa`；可调试生产入口包及测试包，依赖本机 `dlv`（`GOFA_DLV`/`--dlv` 可覆盖），变量列表过滤数字编号的编译器临时变量；
 - **模块环境**：支持当前模块所属活动 `go.work`、工作区 `replace`、模块/工作区 `vendor`、本地 `replace` 与跨模块 Gofa 源码导入；`gofa vendor` 当前只生成独立模块 vendor（工作区继续使用 `go.work` 或 `go work vendor`）；workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 路径仍受 Go vendor 一致性规则限制；未全面覆盖任意 CGO 交叉编译环境；
 - **单文件边界**：`CompileStandalone` 只预处理标准库导入，含本地/跨模块 `import gofa` 的项目需通过目录/包命令编译；
-- **后续扩展建议**：
-  - 在 `callbacks.go` 扩展多方法/泛型回调适配器；
-  - 在 `project.go`/`emit.go` 继续细化函数级缓存（依赖失败汇总、磁盘空间预算）与增量分析；
-  - 在 `modules.go` 完善 CGO 工具链/环境指纹与远端只读 Gofa 模块下载/校验流程；
-  - 在 `project.go` 扩展工作区级 `gofa vendor` 或增量 vendor 更新；
-  - 扩展 `gofa dap` 支持变量过滤器与更完整的 Gofa 表达式求值映射。
+- **后续扩展建议**：按真实需求扩展泛型接口约束上的回调推导（多方法 Go 接口保持显式结构体实现）；继续细化函数级缓存与工作区 vendor；补齐 CGO 环境指纹与 Go 源调试能力。
 
 ## 7. 相关文档
 
-- [文档中心](README.md)
-- [根 README](../README.md)
-- [语言设计草案](Gofa-Design-v0.1.md)
-- [M5 工程化验收](Engineering-M5.md) · [M6](Engineering-M6.md) · [M7](Engineering-M7.md) · [M8](Engineering-M8.md) · [M9](Engineering-M9.md) · [M10](Engineering-M10.md)
-- [版本对应与本地安装包](Versioning.md) · [M19 工程记录](Engineering-M19.md)
+- [文档中心](README.md) · [根 README](../README.md) · [语言设计草案](Gofa-Design-v0.1.md) · [定位准则](Positioning.md)
+- [版本对应](Versioning.md) · [M19 工程记录](Engineering-M19.md)

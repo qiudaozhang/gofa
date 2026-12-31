@@ -118,7 +118,7 @@ python3 benchmarks/workloads.py --m11 /tmp/gofa-m11-bin --candidate bin/gofa --s
 - **新增低优先级问题与处理**：
   1. 缺失本地 `import gofa` 目录时只返回未定位的 `open ...` 错误：已在加载阶段返回带导入位置的 `cannot resolve local Gofa package` 诊断（LSP 标识 `gofa.import-unresolved`）（`internal/compiler/project.go`），新增 `TestMissingLocalGofaImportReportsCode` 回归测试。
   2. `getEntry` 解构第一项类型是普通 `V` 而非 `V?`（缺失时为零值且 `ok == false`）未写明：语言参考、标准库索引与 Beta 清单已补充。
-  3. `?.` 仅支持字段访问、不支持 `value?.method()`：已在语言参考与 Beta 清单明确限制。
+  3. 旧版试用记录称 `?.` 仅支持字段访问；当前实现同时支持 `value?.field` 与 `value?.method()`，以语言参考为准。
   4. `for` 内 `break`/`continue` 被拒与第一轮后的文档一致，确认文档准确、限制可接受。
 - 第二份报告确认第一轮文档修正生效：Map 字面量、`getEntry` 解构、`catch` 成功类型、`??` 括号优先级、`match` 表达式位置、`emit` 包粒度和两包导入路径均按修正后的文档工作。
 

@@ -264,7 +264,7 @@ _ = built.OrZero()
 - 可通过 `gofa dap` 使用 Delve 后端调试 `.gofa`（断点、单步、调用栈、变量），运行时 panic 堆栈也会定位到 `.gofa` 源文件与行号；要求本机安装 `dlv`，见[诊断手册](Diagnostics.md#dap-调试)。
 - 构建缓存、工作区/vendor 布局和跨模块 Gofa 导入规则见 [M19 记录](Engineering-M19.md)；标准库 API 与失败语义见[标准库索引](Standard-Library.md)。
 
-## 开发版 · 从 Go 的 any 提取值
+## 从 Go 的 any 提取值
 
 当 Go 已将请求体解成 `map[string]any` 时，直接读取动态值即可。下面的程序模拟默认 JSON 解码得到的 `[]any`、`map[string]any` 和 `float64`。
 

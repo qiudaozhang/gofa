@@ -414,11 +414,11 @@ skip: strconv.Atoi: parsing "bad": invalid syntax
 
 ## 9. 可选值：`T?`、`nil`、`if let`、`?.`、`??`
 
-Gofa 用 `T?` 表示“可能有值，也可能没有值”，包括从 Go 接收的可空值。构造缺失值写 `nil`，取出值可以用：
+Gofa 用 `T?` 表示“可能有值，也可能没有值”，这是 Gofa 显式声明的可选类型；Go 的指针/接口等可空值仍保持 Go 类型和 nil 语义。构造缺失值写 `nil`，取出值可以用：
 
 - `if let value = maybe { ... } else { ... }`（`else` 可省略）
 - `maybe ?? fallback`（只有左侧是 `nil` 时才计算右侧）
-- `maybe?.field`（只支持字段访问，不支持 `?.method()`）
+- `maybe?.field` 或 `maybe?.method()`（接收者缺失时跳过访问与求值）
 - `match maybe { nil => ..., Some(value) => ... }`
 
 `??` 优先级最低且右结合；和比较运算一起用时加括号：`(value ?? 0) == 1`。
@@ -642,7 +642,7 @@ fn main() {
 | 取 Map 值 | `m["a"] ?? 0` 或 `let (v, ok) = m.getEntry("a")` | 把 `getEntry` 当普通表达式用 |
 | 枚举匹配 | `match` 覆盖所有分支，块末表达式提供结果 | 把带守卫的分支当作兜底 |
 | 打印 | `println("hi", x)` | 把 `print`/`println` 当字符串方法 |
-| 可选值 | `T?`、`nil`、`if let`、`??`、`?.field` | 写 `obj?.method()` |
+| 可选值 | `T?`、`nil`、`if let`、`??`、`?.field`、`?.method()` | 对 Go 指针/接口使用 `?.` 而不是 `== nil` |
 | 导入 Gofa 包 | `import gofa "lib"` | 写成本地文件路径 `import gofa "./lib"` |
 | 测试 | `test "name" { assert ... }` | 写 Go 的 `func TestX(t *testing.T)` |
 
