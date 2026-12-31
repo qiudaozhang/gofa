@@ -220,6 +220,34 @@ fn main() throws {
 example.org 8080
 ```
 
+### Go 调用方使用 `GofaOption[T]`
+
+公开 Gofa API 中的 `T?` 会生成导出的 `GofaOption[T]`。Go 调用方可以直接命名、构造和解包；面向 Go 的 API 仍建议优先使用 `(T, bool)` 或 `(T, error)`，因为第三方 Go 库不理解 `GofaOption` 的业务含义。
+
+```gofa
+pub fn maybeTotal(ok: bool) -> int? {
+    if ok {
+        return 42
+    }
+    return nil
+}
+```
+
+生成后的 Go 包可以这样使用：
+
+```go
+var total library.GofaOption[int] = library.MaybeTotal(true)
+if value, ok := total.GofaUnwrap(); ok {
+    fmt.Println(value)
+}
+empty := library.GofaNone[int]()
+_ = empty.IsNone()
+built := library.GofaSome(7)
+_ = built.OrZero()
+```
+
+`GofaOption[T]` 还提供 `GofaMakeOption(value, ok)`、`IsSome`、`IsNone`、`OrZero`，以及 `MarshalJSON`/`UnmarshalJSON`（用于公开可选字段的 JSON 映射）。
+
 ## 迁移步骤建议
 
 1. 用 `gofa check` 检查现有包能否直接作为 Go 依赖被引入；不要先重写第三方库。

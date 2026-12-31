@@ -21,6 +21,7 @@ type goAdapter struct {
 	liftParams    []bool
 	unwrapResult  bool
 	direct        bool
+	variadic      bool
 }
 
 func isSimpleIdentifier(e *expr) bool {
@@ -96,9 +97,6 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 	if !ok {
 		return reject("cannot use function as %s: invalid interface method %s", want, method.Name())
 	}
-	if sig.Variadic() {
-		return reject("cannot use function as %s: variadic interface method %s is not supported", want, method.Name())
-	}
 	if f != nil && len(f.generic) > 0 {
 		return reject("cannot use generic function %s as %s without instantiation", f.name, want)
 	}
@@ -117,19 +115,22 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 		methodResults[i] = tc.c.convertGoType(resultGo[i]).String()
 	}
 	if isLambda {
-		if len(resultGo) == 2 && goIsErrorType(resultGo[1]) {
-			return reject("cannot use lambda as %s: method %s returns (T, error); use a named throws function", want, method.Name())
-		}
-		if len(resultGo) > 1 {
-			return reject("cannot use lambda as %s: method %s returns %d values", want, method.Name(), len(resultGo))
-		}
+		allowThrows := false
 		var result Type
-		if len(resultGo) == 1 {
+		switch {
+		case len(resultGo) == 2 && goIsErrorType(resultGo[1]):
+			allowThrows = true
+			result = tc.c.convertGoType(resultGo[0])
+		case len(resultGo) == 1 && goIsErrorType(resultGo[0]):
+			allowThrows = true
+		case len(resultGo) > 1:
+			return reject("cannot use lambda as %s: method %s returns %d values", want, method.Name(), len(resultGo))
+		case len(resultGo) == 1:
 			result = tc.c.convertGoType(resultGo[0])
 		}
 		fnType := typeFunc(paramTypes, result)
 		fnType.origin = sig
-		actual := tc.lambdaExpr(e, scope, fnType)
+		actual := tc.lambdaExprContext(e, scope, fnType, allowThrows)
 		if actual.IsZero() {
 			return Type{}, true
 		}
@@ -143,7 +144,7 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 		}
 		e.goAdapter = &goAdapter{
 			methodName: method.Name(), methodParams: methodParams, methodResults: methodResults,
-			fnParams: fnParams, fnResult: fnResult, fnType: fnType, interfaceType: want,
+			fnParams: fnParams, fnResult: fnResult, fnThrows: allowThrows, fnType: fnType, interfaceType: want, variadic: sig.Variadic(),
 		}
 		return want, true
 	}
@@ -217,7 +218,7 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 	}
 	e.goAdapter = &goAdapter{
 		methodName: method.Name(), methodParams: methodParams, methodResults: methodResults,
-		fnParams: fnParams, fnResult: fnResult, liftParams: lift, unwrapResult: unwrap, fnThrows: throws, fnType: typeFunc(params, result), interfaceType: want,
+		fnParams: fnParams, fnResult: fnResult, liftParams: lift, unwrapResult: unwrap, fnThrows: throws, fnType: typeFunc(params, result), interfaceType: want, variadic: sig.Variadic(),
 	}
 	return want, true
 }
@@ -238,6 +239,9 @@ func (c *compiler) emitAdapters(src *strings.Builder) {
 		args := make([]string, len(a.methodParams))
 		for i, p := range a.methodParams {
 			name := fmt.Sprintf("__gofaArg%d", i)
+			if a.variadic && i == len(a.methodParams)-1 {
+				p = "..." + strings.TrimPrefix(p, "[]")
+			}
 			params[i] = name + " " + p
 			args[i] = name
 			if i < len(a.liftParams) && a.liftParams[i] {
@@ -293,10 +297,10 @@ func (g *lowerer) adaptCallback(e *expr) value {
 func (tc *typeChecker) adaptGoFunction(e *expr, actual, want Type, target types.Type) bool {
 	sig, ok := target.Underlying().(*types.Signature)
 	params, result, fn := actual.Func()
-	if !ok || !fn || sig.Variadic() || len(params) != sig.Params().Len() || sig.Results().Len() > 1 || (sig.Results().Len() == 0) != result.IsZero() {
+	if !ok || !fn || len(params) != sig.Params().Len() || sig.Results().Len() > 1 || (sig.Results().Len() == 0) != result.IsZero() {
 		return false
 	}
-	a := &goAdapter{direct: true, methodName: "Invoke", fnType: actual, interfaceType: want}
+	a := &goAdapter{direct: true, methodName: "Invoke", fnType: actual, interfaceType: want, variadic: sig.Variadic()}
 	for i, param := range params {
 		gt := sig.Params().At(i).Type()
 		t := param

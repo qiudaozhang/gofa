@@ -1779,6 +1779,10 @@ func lambdaParamNames(e *expr) []string {
 }
 
 func (tc *typeChecker) lambdaExpr(e *expr, scope *typedScope, want Type) Type {
+	return tc.lambdaExprContext(e, scope, want, false)
+}
+
+func (tc *typeChecker) lambdaExprContext(e *expr, scope *typedScope, want Type, allowThrows bool) Type {
 	if want.IsOptional() {
 		tc.diags.reportCode(e.pos, "gofa.semantic-error", "lambda requires a matching fn type")
 		return Type{}
@@ -1800,9 +1804,14 @@ func (tc *typeChecker) lambdaExpr(e *expr, scope *typedScope, want Type) Type {
 	rawResult := result
 	result = callbackInput(want, result)
 	var actual Type
-	tc.withLambdaContext(result, true, false, func() {
+	propagates := tc.withLambdaContext(result, true, allowThrows, func() {
 		actual = tc.expr(e.right, child, result)
 	})
+	if allowThrows {
+		e.throws = propagates || allowThrows
+	} else {
+		e.throws = propagates
+	}
 	if result.IsZero() {
 		if !actual.IsZero() && !isVoidType(actual) {
 			tc.diags.reportCode(e.right.pos, "gofa.semantic-error", "cannot use %s as () in lambda", actual)

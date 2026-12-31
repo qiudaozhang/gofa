@@ -255,7 +255,7 @@ func (tc *typeChecker) checkGoArgs(e *expr, scope *typedScope, fn *types.Signatu
 			continue
 		}
 		if !tc.goAssignableToTarget(actual, targetGo) {
-			if a.kind != "lambda" && tc.adaptGoFunction(a, actual, expected, targetGo) {
+			if tc.adaptGoFunction(a, actual, expected, targetGo) {
 				continue
 			}
 			if sameBasicRepresentation(tc.goTypeOf(actual), targetGo) {

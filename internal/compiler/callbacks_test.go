@@ -21,6 +21,7 @@ type Multi interface {
 	A()
 	B()
 }
+type Variadic interface{ Join(sep string, parts ...string) string }
 
 func Run(h Handler, value int) string          { return h.Handle(value) }
 func Consume(w Writer, text string) (int, error) { return w.Write([]byte(text)) }
@@ -28,6 +29,12 @@ func NotifyAll(n Notifier)                     { n.Notify() }
 func GuardIt(g Guard) error                    { return g.Check() }
 func PairIt(p Pairer) (string, error)          { return p.Pair() }
 func Many(m Multi)                             { m.A(); m.B() }
+func JoinAll(v Variadic) string                { return v.Join("-", "a", "b") }
+func RunVariadic(f func(string, ...string) string) string { return f(":", "x", "y") }
+type StrErr interface{ Run(v int) (string, error) }
+type VoidErr interface{ Run(v int) error }
+func RunStrErr(h StrErr, v int) (string, error) { return h.Run(v) }
+func RunVoidErr(h VoidErr, v int) error { return h.Run(v) }
 `)
 	put(t, filepath.Join(root, "go.mod"), `module example.org/callbacksmain
 
@@ -62,6 +69,25 @@ fn pairValue() -> string throws {
     return "paired"
 }
 
+fn risky(v: int) -> string throws {
+    if v < 0 { throw error("bad") }
+    return "ok=${v}"
+}
+
+fn riskyVoid(v: int) throws {
+    if v < 0 { throw error("bad") }
+    println("void=${v}")
+}
+
+fn joinParts(sep: string, parts: List<string>) -> string {
+    var out = ""
+    for p in parts {
+        if out != "" { out += sep }
+        out += p
+    }
+    return out
+}
+
 fn main() throws {
     println(cb.Run(label, 7))
     println(cb.Run((v) => "lambda=${v}", 8))
@@ -74,6 +100,15 @@ fn main() throws {
     cb.GuardIt(verify)
     println("guarded")
     println(cb.PairIt(pairValue))
+    println(cb.JoinAll(joinParts))
+    println(cb.JoinAll((sep, parts) => "L${sep}${parts.len()}"))
+    println(cb.RunVariadic(joinParts))
+    println(cb.RunVariadic((sep, parts) => "F${sep}${parts.len()}"))
+    println(cb.RunStrErr((v) => risky(v), 5))
+    println(cb.RunStrErr((v) => risky(v), -1) catch err { "caught" })
+    cb.RunVoidErr((v) => riskyVoid(v), 6)
+    cb.RunVoidErr((v) => riskyVoid(v), -1) catch err { println("void-caught") }
+    cb.RunVoidErr((v) => throw error("direct"), 0) catch err { println("direct-caught") }
 }
 `)
 	p := runProject(t, root, false)
@@ -91,6 +126,15 @@ func Example() {
  // verify
  // guarded
  // paired
+ // a-b
+ // L-2
+ // x:y
+ // F:2
+ // ok=5
+ // caught
+ // void=6
+ // void-caught
+ // direct-caught
 }
 `})
 }
@@ -158,10 +202,10 @@ fn main() { let rw: io.ReadWriter = (n) => n }`,
 			"callback adaptation requires exactly one",
 		},
 		{
-			"lambda cannot satisfy throwing method",
+			"lambda result for void throwing method",
 			`import "io"
-fn main() { let w: io.Writer = (data) => 1 }`,
-			"use a named throws function",
+fn main() { let c: io.Closer = () => 1 }`,
+			"cannot use int as () in lambda",
 		},
 		{
 			"non-throwing callback for error result",

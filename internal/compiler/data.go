@@ -49,6 +49,7 @@ func (c *compiler) emitData(src *strings.Builder, prog program) {
 		fmt.Fprintln(src, "}")
 	}
 	if c.helpers["option"] || strings.Contains(src.String(), "GofaOption[") || hasOptional(c.generated) {
+		c.helpers["jsonOption"] = true
 		src.WriteString("type GofaOption[T any] struct{item T; ok bool}\n")
 	}
 	for _, h := range helpers {

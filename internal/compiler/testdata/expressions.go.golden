@@ -3,6 +3,7 @@ package main
 
 import __gofaFmt "fmt"
 import __gofaStrconv "strconv"
+import __gofaJSON "encoding/json"
 
 type Command struct {
 	tag  int
@@ -30,6 +31,24 @@ func __gofaMap[T, U any](items []T, f func(T) U) []U {
 		out[i] = f(v)
 	}
 	return out
+}
+func (v *GofaOption[T]) GofaOptionalTarget() any { v.ok = true; return &v.item }
+func (v GofaOption[T]) MarshalJSON() ([]byte, error) {
+	if !v.ok {
+		return []byte("null"), nil
+	}
+	return __gofaJSON.Marshal(v.item)
+}
+func (v *GofaOption[T]) UnmarshalJSON(data []byte) error {
+	var next GofaOption[T]
+	if string(data) != "null" {
+		if err := __gofaJSON.Unmarshal(data, &next.item); err != nil {
+			return err
+		}
+		next.ok = true
+	}
+	*v = next
+	return nil
 }
 func (v GofaOption[T]) GofaUnwrap() (T, bool) { return v.item, v.ok }
 func (v GofaOption[T]) IsSome() bool          { return v.ok }

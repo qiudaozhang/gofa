@@ -436,9 +436,10 @@ func (g *lowerer) closure(e *expr, typ Type) value {
 	if !ok || len(params) != len(names) {
 		fail(e.pos, "lambda requires a matching fn type")
 	}
+	throws := e.throws
 	var body []irStmt
 	sub := &lowerer{
-		compiler: g.compiler, f: &function{name: "lambda"}, body: &body,
+		compiler: g.compiler, f: &function{name: "lambda", throws: throws, result: result, explicit: true}, body: &body,
 		vars: maps.Clone(g.vars), mutable: maps.Clone(g.mutable), ref: maps.Clone(g.ref), iterating: maps.Clone(g.iterating), seq: g.seq,
 	}
 	var decl []irParam
@@ -453,7 +454,20 @@ func (g *lowerer) closure(e *expr, typ Type) value {
 		}
 		decl = append(decl, irParam{name: name, typ: params[i].String()})
 	}
-	if result.IsZero() {
+	if e.right != nil && e.right.kind == "raise" {
+		if !throws {
+			fail(e.pos, "throw requires throws on lambda")
+		}
+		err := sub.eval(e.right.right)
+		body = append(body, irPropagate{err: err.code})
+		if !result.IsZero() {
+			zero := sub.temp()
+			sub.emit(irVar{name: zero, typ: result.String()})
+			body = append(body, irReturn{values: []irExpr{irIdent(zero), irLit{"nil"}}})
+		} else {
+			body = append(body, irReturn{values: []irExpr{irLit{"nil"}}})
+		}
+	} else if result.IsZero() {
 		if e.right != nil && e.right.kind == "" && e.right.args != nil {
 			sub.call(e.right, true, false)
 		} else {
@@ -462,14 +476,29 @@ func (g *lowerer) closure(e *expr, typ Type) value {
 				body = append(body, irExprStmt{v.code})
 			}
 		}
+		if throws {
+			body = append(body, irReturn{values: []irExpr{irLit{"nil"}}})
+		}
 	} else {
 		local := callbackInput(typ, result)
 		v := sub.expected(e.right, local)
 		if local.IsOptional() && !result.IsOptional() {
 			v = sub.optionalArgument(v, result)
 		}
-		body = append(body, irReturn{values: []irExpr{v.code}})
+		if throws {
+			body = append(body, irReturn{values: []irExpr{v.code, irLit{"nil"}}})
+		} else {
+			body = append(body, irReturn{values: []irExpr{v.code}})
+		}
+	}
+	funcResult := result.String()
+	if throws {
+		if result.IsZero() {
+			funcResult = "error"
+		} else {
+			funcResult = "(" + result.String() + ",error)"
+		}
 	}
 	g.seq = sub.seq
-	return value{irFuncLit{params: decl, result: result.String(), body: body}, typ}
+	return value{irFuncLit{params: decl, result: funcResult, throws: throws, value: result, body: body}, typ}
 }

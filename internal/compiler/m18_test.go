@@ -549,6 +549,7 @@ func TestGoCallerM18TypesErrorsCallbacksOptionals(t *testing.T) {
 pub struct Summary {
     pub sku: string
     pub total: int
+    pub note: string?
 }
 
 pub fn describe(summary: Summary) -> string {
@@ -578,6 +579,7 @@ pub fn failWith(cause: error) -> () throws {
 	runGenerated(t, p, map[string]string{"export_test.go": `package library_test
 
 import (
+    "encoding/json"
     "errors"
     "testing"
 
@@ -608,6 +610,19 @@ func TestGeneratedLibrary(t *testing.T) {
     }
     if empty := library.GofaNone[int](); !empty.IsNone() || empty.OrZero() != 0 {
         t.Fatalf("empty option = %+v", empty)
+    }
+    if data, err := json.Marshal(library.GofaSome(7)); err != nil || string(data) != "7" {
+        t.Fatalf("marshal some = %s %v", data, err)
+    }
+    if data, err := json.Marshal(library.GofaNone[int]()); err != nil || string(data) != "null" {
+        t.Fatalf("marshal none = %s %v", data, err)
+    }
+    var decoded library.GofaOption[int]
+    if err := json.Unmarshal([]byte("5"), &decoded); err != nil || !decoded.IsSome() || decoded.OrZero() != 5 {
+        t.Fatalf("unmarshal some = %+v %v", decoded, err)
+    }
+    if err := json.Unmarshal([]byte("null"), &decoded); err != nil || !decoded.IsNone() {
+        t.Fatalf("unmarshal null = %+v %v", decoded, err)
     }
     got := library.Apply([]int{1, 2, 3}, func(v int) int { return v * 3 })
     if len(got) != 3 || got[0] != 3 || got[2] != 9 {

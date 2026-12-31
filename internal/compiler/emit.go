@@ -509,9 +509,8 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 			addImport(fmt.Sprintf("import %s %q\n", alias, name), scanner.Position{})
 		}
 	}
-	if c.helpers["jsonOption"] {
-		body.WriteString(`
-func (v *GofaOption[T]) GofaOptionalTarget() any {v.ok=true;return &v.item}
+	if c.helpers["option"] || strings.Contains(body.String(), "GofaOption[") || programExposesOptional(prog) {
+		body.WriteString(`func (v *GofaOption[T]) GofaOptionalTarget() any {v.ok=true;return &v.item}
 func (v GofaOption[T]) MarshalJSON() ([]byte,error){
     if !v.ok{return []byte("null"),nil}
     return __gofaJSON.Marshal(v.item)
@@ -525,10 +524,7 @@ func (v *GofaOption[T]) UnmarshalJSON(data []byte) error {
     *v=next
     return nil
 }
-`)
-	}
-	if c.helpers["option"] || strings.Contains(body.String(), "GofaOption[") || programExposesOptional(prog) {
-		body.WriteString(`func (v GofaOption[T]) GofaUnwrap() (T,bool){return v.item,v.ok}
+func (v GofaOption[T]) GofaUnwrap() (T,bool){return v.item,v.ok}
 func (v GofaOption[T]) IsSome() bool {return v.ok}
 func (v GofaOption[T]) IsNone() bool {return !v.ok}
 func (v GofaOption[T]) OrZero() T {var zero T; if v.ok {return v.item}; return zero}
