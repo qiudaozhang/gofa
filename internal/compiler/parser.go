@@ -22,6 +22,7 @@ type importSpec struct {
 	stdlib      bool
 }
 type program struct {
+	migrations       []Lint
 	embeddedStdlib   string
 	declDigests      []string
 	enums            []*enumeration
@@ -103,6 +104,7 @@ type statement struct {
 	guards                                   []statement
 	bodyStart, bodyEnd, otherStart, otherEnd int
 	valueEnd                                 int
+	reused                                   []bool // same-block assignments in a short declaration
 	recordPlan                               *recordDestructurePlan
 	fields                                   []string
 	fieldPos                                 []scanner.Position
@@ -142,13 +144,14 @@ type selectorPlan struct {
 }
 
 type expr struct {
-	callEnd     int
-	labels      []string
-	sourceOrder []int
-	update      *expr
-	opTarget    *function
-	opUnary     bool
-	opSwapped   bool
+	callEnd      int
+	bindingCount int // only the outer call of a destructuring declaration
+	labels       []string
+	sourceOrder  []int
+	update       *expr
+	opTarget     *function
+	opUnary      bool
+	opSwapped    bool
 
 	scopeStart, scopeEnd, recoveryStart, recoveryEnd int
 	// Enum constructors, record literals, selectors and match subjects are
@@ -211,6 +214,7 @@ func (p *parser) leave() { p.depth-- }
 type sourceRange struct{ start, end int }
 
 type parser struct {
+	migrations []Lint
 	mapPos     func(scanner.Position) scanner.Position
 	lastEnd    int
 	cursor     int
@@ -251,6 +255,18 @@ func parseUnit(file string, r io.Reader) (out program, err error) {
 	return parseSource(file, string(data))
 }
 
+func (p *parser) importAlias(spec *importSpec) {
+	if spec.alias != "" {
+		fail(p.pos, "import alias specified twice")
+	}
+	spec.aliasPos = p.pos
+	if p.take("_") {
+		spec.alias = "_"
+	} else {
+		spec.alias = p.ident()
+	}
+}
+
 func parseSource(file, source string) (out program, err error) {
 	defer recoverDiagnostic(&err)
 	if strings.ContainsAny(file, "\n\r") {
@@ -258,6 +274,7 @@ func parseSource(file, source string) (out program, err error) {
 	}
 	p := new(parser)
 	p.source = source
+
 	p.filename = file
 	out.interfaces = map[string][]*function{}
 	out.interfacePos = map[string]scanner.Position{}
@@ -274,10 +291,8 @@ func parseSource(file, source string) (out program, err error) {
 			stdlib = p.take("std")
 		}
 		spec := importSpec{path: "", pathPos: p.pos, local: local, stdlib: stdlib}
-		if p.tok != scanner.String && p.word == "_" && !local && !stdlib {
-			spec.aliasPos = p.pos
-			spec.alias = "_"
-			p.next()
+		if p.tok == scanner.Ident {
+			p.importAlias(&spec)
 		}
 		if p.tok != scanner.String {
 			fail(p.pos, "expected quoted import path")
@@ -286,12 +301,8 @@ func parseSource(file, source string) (out program, err error) {
 		spec.pathPos = p.pos
 		p.next()
 		if p.take("as") {
-			spec.aliasPos = p.pos
-			if p.take("_") {
-				spec.alias = "_"
-			} else {
-				spec.alias = p.ident()
-			}
+			p.importAlias(&spec)
+			p.aliasLint(spec)
 		}
 		out.imports = append(out.imports, spec)
 	}
@@ -343,6 +354,9 @@ func parseSource(file, source string) (out program, err error) {
 			}
 			for !p.take("}") {
 				m := p.signature(public, name)
+				if len(m.generic) > 0 {
+					fail(m.pos, "interface methods cannot declare type parameters")
+				}
 				for _, par := range m.params {
 					if par.defaultExpr != nil {
 						fail(par.pos, "interface method %s cannot have default parameters", m.name)
@@ -475,6 +489,7 @@ func parseSource(file, source string) (out program, err error) {
 	blanked.WriteString(p.source[last:])
 	declSource := p.filename + "\x00" + blanked.String()
 	declSum := sha256.Sum256([]byte(declSource))
+	out.migrations = p.migrations
 	out.declDigests = append(out.declDigests, hex.EncodeToString(declSum[:]))
 
 	return
@@ -579,7 +594,7 @@ func (p *parser) sourcePosition(offset int) scanner.Position {
 	return pos
 }
 
-func (p *parser) nextStringStart() int {
+func (p *parser) nextTokenStart() int {
 	i := p.cursor
 	for i < len(p.source) {
 		switch p.source[i] {
@@ -602,10 +617,8 @@ func (p *parser) nextStringStart() int {
 				continue
 			}
 			return -1
-		case '"':
-			return i
 		default:
-			return -1
+			return i
 		}
 	}
 	return -1
@@ -619,7 +632,7 @@ func (p *parser) next() {
 	if p.floatAhead() {
 		p.s.Mode |= scanner.ScanFloats
 	}
-	if offset := p.nextStringStart(); offset >= 0 {
+	if offset := p.nextTokenStart(); offset >= 0 && p.source[offset] == '"' {
 		end, err := scanGofaString(p.source, offset, 0)
 		if err != nil {
 			fail(p.sourcePosition(offset), "%s", err)
@@ -637,10 +650,10 @@ func (p *parser) next() {
 	p.word = p.s.TokenText()
 	p.pos = p.adjustPosition(p.s.Position)
 	switch p.word {
-	case "?", "+", "=", "!", "<", ">", "-", "&", "|":
+	case ":", "?", "+", "=", "!", "<", ">", "-", "&", "|":
 		pair := p.word + string(p.s.Peek())
 		switch pair {
-		case "<-", "??", "?.", "+=", "-=", "==", "!=", "<=", ">=", "->", "=>", "&&", "||":
+		case ":=", "<-", "??", "?.", "+=", "-=", "==", "!=", "<=", ">=", "->", "=>", "&&", "||":
 			p.word = pair
 			p.s.Next()
 		}
@@ -900,7 +913,7 @@ func (p *parser) need(w string) {
 func (p *parser) ident() string {
 	w := p.word
 	switch w {
-	case "mut", "fn", "let", "pub", "try", "throws", "throw", "catch", "discard", "_":
+	case "mut", "fn", "let", "pub", "throws", "throw", "catch", "discard", "_":
 		fail(p.pos, "reserved name %q", w)
 	}
 	if p.tok != scanner.Ident || token.Lookup(w).IsKeyword() || strings.HasPrefix(w, "__gofa") {
@@ -1026,8 +1039,8 @@ func (p *parser) signature(public bool, owner string) *function {
 		f.name = p.ident()
 	}
 	f.generic = p.typeParams()
-	if len(f.generic) > 0 && (owner != "" || f.name == "main") {
-		fail(f.pos, "type parameters require a non-entry free function")
+	if len(f.generic) > 0 && owner == "" && f.name == "main" {
+		fail(f.pos, "main cannot declare type parameters")
 	}
 	p.need("(")
 	for !p.take(")") {
@@ -1103,9 +1116,11 @@ func (p *parser) signature(public bool, owner string) *function {
 func (p *parser) function(public bool, owner string) *function {
 	f := p.signature(public, owner)
 	if p.take("=>") {
-		start := p.pos.Offset
-		f.body = []statement{{kind: "arrow", pos: p.pos, value: p.expression(0)}}
-		f.bodyStart, f.bodyEnd = start, p.pos.Offset
+		// Capture the source location before parsing advances to the next token
+		// (possibly EOF immediately after a string literal).
+		start := p.pos
+		f.body = []statement{{kind: "arrow", pos: start, value: p.expression(0)}}
+		f.bodyStart, f.bodyEnd = start.Offset, p.pos.Offset
 	} else {
 		body, span := p.blockRange()
 		f.body = body
@@ -1195,18 +1210,24 @@ func (p *parser) parseStatement() statement {
 		return st
 	case p.take("go"):
 		st.kind = "go"
-	case p.take("loop"):
-		st.kind = "loop"
-		st.body, span = p.blockRange()
-		st.bodyStart, st.bodyEnd = span.start, span.end
-		return st
 	case p.take("select"):
 		st.kind = "select"
 		st.body = p.selectCases()
 		return st
 	case p.word == "while":
 		fail(st.pos, "use for instead of while")
-	case p.take("for"):
+	case p.word == "for" || p.word == "loop":
+		legacy := p.word == "loop"
+		if legacy {
+			p.migrate(st.pos, "loop", "for", "Use an unconditional for loop")
+		}
+		p.next()
+		if legacy || p.word == "{" {
+			st.kind = "loop"
+			st.body, span = p.blockRange()
+			st.bodyStart, st.bodyEnd = span.start, span.end
+			return st
+		}
 		st.kind = "for"
 		if !p.forRangeAhead() {
 			st.value = p.expression(0)
@@ -1231,6 +1252,8 @@ func (p *parser) parseStatement() statement {
 		return st
 	case p.take("if"):
 		return p.ifStatement(st)
+	case p.shortDeclarationAhead():
+		p.shortBindings(&st)
 	case p.word == "let" || p.word == "var":
 		st.mutable = p.word == "var"
 		p.next()
@@ -1275,9 +1298,13 @@ func (p *parser) parseStatement() statement {
 		}
 		p.need("=")
 	case p.take("expectThrow"):
-		st.kind = "expectThrow"
+		p.migrate(st.pos, "expectThrow", "assert throws", "Use assert throws")
+		st.kind, st.op = "expectThrow", "expectThrow"
 	case p.take("assert"):
 		st.kind = "assert"
+		if p.take("throws") {
+			st.kind, st.op = "expectThrow", "assert throws"
+		}
 	case p.take("defer"):
 		st.kind = "defer"
 		if p.take("discard") {
@@ -1287,6 +1314,7 @@ func (p *parser) parseStatement() statement {
 		st.kind = "throw"
 	case p.take("discard"):
 		st.kind = "discard"
+		p.migrate(st.pos, "discard", "", "Call directly and propagate errors")
 	case p.take("return"):
 		st.kind = "return"
 		if p.word == "}" || p.word == "," || p.word == ";" || p.pos.Line > st.pos.Line {
@@ -1302,6 +1330,18 @@ func (p *parser) parseStatement() statement {
 	raw := st.kind == "let" && p.take("raw")
 	start := p.tokenStart
 	st.value = p.expression(0)
+	if st.op == ":=" && st.kind == "let" && !raw && len(st.names) > 1 && p.word == "," {
+		values := []*expr{st.value}
+		for len(values) < len(st.names) && p.take(",") {
+			values = append(values, p.expression(0))
+		}
+		st.value = &expr{kind: "tuple", pos: st.value.pos, args: values}
+	}
+	// Preserve the migration hint for a standalone legacy "try f()"
+	// without treating try as a keyword in expressions or declarations.
+	if st.kind == "expr" && isSimpleIdentifier(st.value) && st.value.atom == "try" && p.tok == scanner.Ident && p.pos.Line == st.pos.Line {
+		fail(st.pos, "remove try: calls propagate automatically in throws functions; use catch to recover")
+	}
 	st.valueEnd = p.lastEnd
 	if raw {
 		if len(st.names) < 2 {
@@ -1311,7 +1351,7 @@ func (p *parser) parseStatement() statement {
 	}
 	if st.kind == "expectThrow" {
 		if st.value.args == nil || st.value.kind != "" {
-			fail(st.pos, "expectThrow requires a call")
+			fail(st.pos, "%s requires a call", st.op)
 		}
 		st.value.expectThrow = true
 	}
@@ -1422,9 +1462,6 @@ func (p *parser) expression(min int) *expr {
 	startOffset := p.tokenStart
 	if p.word == "if" {
 		return p.ifExpr(pos)
-	}
-	if p.word == "try" {
-		fail(pos, "remove try: calls propagate automatically in throws functions; use catch to recover")
 	}
 	e := &expr{pos: pos, atom: p.word, atomPos: p.pos}
 	switch p.tok {

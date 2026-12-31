@@ -8,11 +8,11 @@ Gofa 以 Go 为编译目标，不需要重写运行时或放弃 Go 工具链、�
 
 | 主题 | Go | Gofa |
 |---|---|---|
-| 变量 | `var x int = 1`、`y := 2` | `var x: int = 1`、`let y = 2`（不可变）、`var y = 2` |
+| 变量 | `var x int = 1`、`y := 2` | `var x: int = 1`、`let y = 2`（不可变）、`var y = 2` 或 `y := 2`（可变） |
 | 函数 | `func add(a, b int) int` | `fn add(a: int, b: int) -> int => a + b`；公开函数写 `pub fn` |
 | 参数修改 | 指针或切片引用 | `mut x: int` 在签名和调用点写出修改；`mut value` |
 | 错误 | `func f() (int, error)` + `if err != nil` | `fn f() -> int throws` + `f()` / `catch` / `throw` / `wrap` |
-| 多返回值与错误 | `v, err := g()` | Go 多用 `let (v, err) = raw g()` 或 `let v = goCall()`；Gofa 函数可用 `-> (A, B)` 与 `let (a, b) = f()` |
+| 多返回值与错误 | `v, err := g()` | 用 `v, err := g()` 保留 Go 错误，或用 `v := g()` 按 Gofa 规则处理错误；Gofa 函数可用 `-> (A, B)` 与 `let (a, b) = f()` |
 | “没有值” | `(T, bool)`、指针、哨兵错误 | Go 可空结果与 Gofa 业务缺值统一用 `T?` + `if let` / `?.` / `??` / `match ... nil, Some(x)` |
 | 结构体 | `type T struct { ... }` + 方法接收者 | `struct T { field: T }` + 结构体内 `fn method() -> R`（`self`） |
 | 枚举/状态 | `const` + `switch` | `enum` + `match`，穷尽检查缺失分支（`gofa.non-exhaustive-match`）；常量可写顶层 `const MAX = ...` |
@@ -24,6 +24,71 @@ Gofa 以 Go 为编译目标，不需要重写运行时或放弃 Go 工具链、�
 | 延迟清理 | `defer f()` | `defer f()`（不能在其中 `return`/`break`/`continue`） |
 | 测试 | `func TestX(t *testing.T)` | `_test.gofa` 中 `test "名称" { assert ... }` |
 | 日志/输出 | `fmt.Println` | `println(...)`；需要格式化时调用 Go `fmt` 或标准库 |
+
+## 短声明与关键词的用途
+
+```gofa runnable
+import "strconv"
+
+fn main() {
+    n := 1
+    n, previous := 2, n
+    value, err := strconv.Atoi("42")
+    if err == nil { println(previous, n, value) }
+}
+```
+
+```text runnable-output
+1 2 42
+```
+
+同一块中的 `n` 复用已有变量，`previous` 取得更新前的值。仅更新已有变量时用 `=`。同一块的 `let` 绑定不能被短声明覆盖。`_` 忽略结果，不算新变量。通道接收支持 `v := <-ch`、`v, ok := <-ch` 和 `select` 内的 `case v := <-ch => { ... }`。条件和循环沿用 Gofa 的 `if let` 和 `for ... in` 语法。
+
+| 写法 | 解决的问题 |
+|---|---|
+| `let`、`mut` | 区分局部绑定能否重新赋值和函数能否修改调用方变量。调用点的 `mut` 让修改可见 |
+| `fn`、`pub`、`impl`、`self` | 标出函数、公开范围和方法所属类型。公开性由声明决定，方法通过 `self` 访问接收者 |
+| `throws`、`throw`、`catch` | 在签名中标明失败可能，在产生错误处抛出，在能恢复的地方处理。允许失败的函数可自动向上传播错误 |
+| `raw`、`discard` | 前者保留 Go 的原始多返回值，适合同时检查部分结果和错误。后者显式放弃成功值，普通调用仍须处理错误 |
+| `enum`、`match`、`if let` | 用带数据的变体表示业务状态，检查分支是否齐全，或仅在可选值存在时解包 |
+| `gofa`、`std`、`as` | 区分 Gofa 源码、内嵌标准库和普通 Go 导入，并允许重命名以避免冲突 |
+| `for ... in`、`for {}` | 用 `in` 标出迭代对象。无限循环写 `for { ... }`，兼容原来的 `loop { ... }` |
+| `operator` | 让金额等结构体显式定义加减、比较等运算，调用处可以使用算术符号 |
+| `test`、`assert`、`assert throws` | 让工具链直接识别测试、报告失败表达式的值，并检查预期的失败路径 |
+
+运行 `gofa check --tests --lint ./...` 查看[可选诊断](Diagnostics.md#可选静态检查)。编辑器可逐处将 `loop` 改为 `for`、`import "fmt" as f` 改为 `import f "fmt"`、`expectThrow f()` 改为 `assert throws f()`，也可去掉普通调用前的 `discard`。这些旧写法至少保留两个完整 Beta 发布周期，详见[迁移窗口](Roadmap.md)。`raw` 长期保留。
+
+清理失败需要记录时写 `defer file.Close() catch err { println(err) }`。只有明确接受清理失败时才用 `defer discard file.Close()`，快速修复不会删除其中的 `discard`。
+
+## 接收 Go 返回值
+
+**先看实例化后的 Go 签名，再看当前调用的左值数量。** 只有末位类型与 Go 内置 `error` 相同（包括类型别名）时，才使用错误处理规则。末位为 `bool`、具体错误类型或另行定义的接口，即使实现了 `Error() string`，也按普通返回值处理。变量名是否叫 `err` 不影响判断。
+
+推荐在需要传播错误时只接收成功值，在调用点恢复时使用 `catch`。如果失败时也要读取部分结果，推荐写 `raw` 并检查错误。完整解构且省略 `raw` 是兼容 Go 的简写。审查时要留意，给 `n := f()` 增加第二个接收位置会停止自动传播 `(T, error)` 中的错误。
+
+以返回 `(string, string, error)` 的 `net.SplitHostPort` 为例。
+
+| 写法 | 失败时的行为 |
+|---|---|
+| `host, port := net.SplitHostPort(addr)` | 自动向外传播，所在函数需要声明 `throws` |
+| `host, port := net.SplitHostPort(addr) catch err { ("localhost", "80") }` | 使用恢复值，`catch` 只提供成功结果 |
+| `host, port, err := net.SplitHostPort(addr)` | 保留所有结果，`err` 为 `error?`，由调用方检查 |
+| `let (host, port, err) = raw net.SplitHostPort(addr)` | 与接收全部结果相同，显式要求末位为 Go 错误 |
+
+> **警告**：`n, _ := strconv.Atoi(s)` 在业务和测试代码中都合法。这里的 `_` 占用了错误槽，编译器不会再传播错误，也不会报告 `gofa.unhandled-error`。这可能把解析失败当成合法的零值。只有确认可安全忽略时才这样写。普通 `discard f()` 只忽略成功值，仍要求处理错误。
+
+### 不同调用位置的行为
+
+| 位置 | 规则 |
+|---|---|
+| Go 函数、方法、函数值、绑定方法值 | 按解析出的同一套 Go 签名规则处理。泛型调用先推断或代入类型实参 |
+| 普通 `(A, B)` | 在声明中必须接收两个值。写 `a, _ := f()` 只忽略普通数据 |
+| 单个 `error` | 值上下文得到 `error?`。单独调用、`discard` 或带 `catch` 时按可失败调用处理 |
+| `outer(inner())` | 外层左值数量不会传给内层。内层可失败调用仍需传播或就地恢复 |
+| `catch` | 错误由处理块接收，左侧只能绑定成功值。不能再用 `raw` 同时接收错误 |
+| `defer` | 清理失败不能向外传播。推荐 `defer file.Close() catch err { println(err) }`，处理块无需补成功值。仅在明确接受丢失错误时用 `defer discard file.Close()` |
+| `go` | 只接受无返回值且不会抛错的调用。需要异步执行可失败操作时，在无返回值的包装函数内处理错误 |
+| Gofa `throws` | 不能靠多写一个左值来接收错误。使用传播或 `catch` |
 
 ## 示例：错误处理与可选值
 
@@ -117,8 +182,8 @@ next queued
 
 ## 与现有 Go 代码互操作
 
-- 继续使用 `go.mod`：`import "example.org/mod/pkg"` 调用 Go 包，别名 `import "example.org/mod/pkg" as p`。
-- Go 的 `(T, error)` 通过 `throws` 映射为 `T`；需要保留有效数据与底层 `error` 时用 `raw call()` 解构。
+- 继续使用 `go.mod`：`import "example.org/mod/pkg"` 调用 Go 包，前置别名写成 `import p "example.org/mod/pkg"`。同样支持 `import gofa d "domain"` 和 `import std t "text"`。后置 `as p` 仍有效。
+- Go 多返回值的末位为内置 `error` 或其类型别名时，按左侧接收数量选择处理方式。具体规则见[接收 Go 返回值](#接收-go-返回值)。
 - Go 单 `error` 返回在 `let e = helper.Err()` 中为 `error?`，用 `if let err = e { throw err }` 抛出存在的错误；`helper.Close()`、`discard` 与直接语句继续按 `throws` 检查，未处理报 `gofa.unhandled-error`。
 - Go 返回的可空值自动推断为 `T?`。例如 `http.NewServeMux()` 返回 `*http.ServeMux?`，调用方法前用 `if let` 或 `?? throw` 解包。传回兼容的可空 Go 参数时，编译器自动还原 nil 或原值。
 - 从 Go 调用推断出的类型（如 `context.Context`）会在生成代码使用它的成员时自动导入对应包；`gofa test` 的失败位置映射回 `_test.gofa` 源行。
@@ -193,6 +258,6 @@ fn main() throws {
 
 ### 迁移旧版错误语法
 
-把 `try f()` 改为 `f()`，把 `try f() catch err { ... }` 改为 `f() catch err { ... }`。原来的 `discard try f()` 应改成直接调用 `f()`，这样仍会传播错误。
+`try` 可用作普通标识符，例如 `try := 1` 或 `fn try() -> int => 1`。把 `try f()` 改为 `f()`，把 `try f() catch err { ... }` 改为 `f() catch err { ... }`。原来的 `discard try f()` 应改成直接调用 `f()`，这样仍会传播错误。
 
 **从 0.0.11-beta 迁移**：逐处检查普通 `discard f()`。现在失败会提前退出 `throws` 函数，在非 `throws` 函数中会产生未处理错误诊断。需要继续执行时写 `f() catch err { println(err) }`，确认可以忽略错误时可显式写 `f() catch err {}`。延迟清理 `defer discard f()` 仍丢弃结果和错误。

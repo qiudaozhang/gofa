@@ -13,6 +13,7 @@ import (
 )
 
 type typedBinding struct {
+	local      *localCandidate
 	present    bool
 	contracted bool
 	typ        Type
@@ -49,8 +50,11 @@ func (s *typedScope) declare(name string, typ Type, mutable bool) {
 	s.names[name] = typedBinding{typ: typ, mutable: mutable}
 }
 
-func (s *typedScope) isMutable(name string) bool {
+func (s *typedScope) markWrite(name string) bool {
 	b, ok := s.lookup(name)
+	if b.local != nil {
+		b.local.written = true
+	}
 	return ok && b.mutable
 }
 
@@ -569,6 +573,7 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 	switch s.kind {
 	case "let":
 		tc.checkLet(s, scope)
+		tc.trackLocal(s, scope)
 	case "receive":
 		tc.checkReceive(s, scope)
 	case "assign":
@@ -631,7 +636,7 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 			break
 		}
 		if s.kind == "expectThrow" && (tc.current == nil || !tc.current.test || tc.cleanup > 0) {
-			tc.diags.reportCode(s.pos, CodeSemanticError, "expectThrow outside test")
+			tc.diags.reportCode(s.pos, CodeSemanticError, "%s outside test", s.op)
 		}
 		if s.value != nil && s.value.kind == "match" {
 			tc.matchExpr(s.value, scope, typeVoid())
@@ -646,7 +651,7 @@ func (tc *typeChecker) statement(s *statement, scope *typedScope) controlFlow {
 		tc.expr(s.value, scope, Type{})
 		tc.statementCall = prev
 		if s.kind == "expectThrow" && (s.value.call == nil || !s.value.call.throws) {
-			tc.diags.reportCode(s.pos, CodeSemanticError, "expectThrow requires a throwing call")
+			tc.diags.reportCode(s.pos, CodeSemanticError, "%s requires a throwing call", s.op)
 		}
 	case "break":
 		if tc.cleanup > 0 {
@@ -791,6 +796,35 @@ func (tc *typeChecker) declareInvalid(scope *typedScope, names []string, mutable
 	}
 }
 
+func (tc *typeChecker) bindResults(s *statement, scope *typedScope, types []Type) {
+	for i, name := range s.names {
+		if name == "_" {
+			continue
+		}
+		var typ Type
+		if i < len(types) {
+			typ = types[i]
+		}
+		if s.reused != nil && s.reused[i] {
+			old := scope.names[name]
+			if old.local != nil {
+				old.local.written = true
+			}
+			if !old.mutable {
+				tc.diags.reportCode(s.bindingPos[i], CodeSemanticError, "cannot assign to immutable %s in :=", name)
+			} else if tc.iterating[name] {
+				tc.diags.reportCode(s.bindingPos[i], CodeSemanticError, "cannot replace list during mutable iteration")
+			} else {
+				tc.checkValue(s.bindingPos[i], typ, old.typ, " in assignment to "+name)
+			}
+			typ = old.typ
+		} else {
+			scope.declare(name, typ, s.mutable)
+		}
+		recordTypeSpan(tc.c, s.bindingPos[i], name, typ)
+	}
+}
+
 func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 	e := s.value
 	if e == nil {
@@ -810,8 +844,7 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 		}
 		actual := tc.expr(e.args[0], scope, k)
 		tc.require(e.args[0], actual, k, " in getEntry")
-		scope.declare(s.names[0], v, s.mutable)
-		scope.declare(s.names[1], typeBasic("bool"), s.mutable)
+		tc.bindResults(s, scope, []Type{v, typeBasic("bool")})
 		return
 	}
 	if e.args == nil {
@@ -819,10 +852,23 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
+	e.bindingCount = len(s.names)
 	prev := tc.tupleCall
 	tc.tupleCall = e
-	actual := tc.expr(e, scope, Type{})
+	var want Type
+	if s.op == ":=" && e.kind == "tuple" {
+		// Existing slots provide context for untyped literals and nil.
+		elems := make([]Type, len(s.names))
+		for i, name := range s.names {
+			if s.reused[i] {
+				elems[i] = scope.names[name].typ
+			}
+		}
+		want = typeTuple(elems)
+	}
+	actual := tc.expr(e, scope, want)
 	tc.tupleCall = prev
+	tc.lintGoError(s, e)
 	if e.raw && (e.call == nil || e.call.goSig == nil) {
 		tc.diags.reportCode(e.pos, CodeSemanticError, "raw requires a direct Go call")
 		tc.declareInvalid(scope, s.names, s.mutable)
@@ -838,13 +884,7 @@ func (tc *typeChecker) destructure(s *statement, scope *typedScope) {
 	if len(actual.args) != len(s.names) {
 		tc.diags.reportCode(e.pos, "gofa.semantic-error", "wrong number of bindings")
 	}
-	for i, name := range s.names {
-		var typ Type
-		if i < len(actual.args) {
-			typ = actual.args[i]
-		}
-		scope.declare(name, typ, s.mutable)
-	}
+	tc.bindResults(s, scope, actual.args)
 }
 
 func (tc *typeChecker) checkReceive(s *statement, scope *typedScope) {
@@ -855,13 +895,12 @@ func (tc *typeChecker) checkReceive(s *statement, scope *typedScope) {
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
-	if len(s.names) != 2 {
+	if len(s.names) != 2 && !(s.op == ":=" && len(s.names) == 1) {
 		tc.diags.reportCode(s.pos, "gofa.semantic-error", "receive requires (value, ok)")
 		tc.declareInvalid(scope, s.names, s.mutable)
 		return
 	}
-	scope.declare(s.names[0], elem, s.mutable)
-	scope.declare(s.names[1], typeBasic("bool"), s.mutable)
+	tc.bindResults(s, scope, []Type{elem, typeBasic("bool")})
 }
 
 func (tc *typeChecker) checkSend(s *statement, scope *typedScope) {
@@ -893,9 +932,10 @@ func (tc *typeChecker) checkSelect(s *statement, scope *typedScope) controlFlow 
 			dir, elem, ok := ch.ChanInfo()
 			if !ch.IsZero() && (!ok || dir == chanSend) {
 				tc.diags.reportCode(arm.pos, "gofa.semantic-error", "receive requires a readable channel")
-			} else if ok && dir != chanSend && len(arm.names) == 2 {
-				child.declare(arm.names[0], elem, false)
-				child.declare(arm.names[1], typeBasic("bool"), false)
+			} else if len(arm.names) > 2 {
+				tc.diags.reportCode(arm.pos, CodeSemanticError, "receive expects at most two bindings")
+			} else if ok && dir != chanSend {
+				tc.bindResults(&arm, child, []Type{elem, typeBasic("bool")})
 			}
 		case "send":
 			ch := tc.expr(arm.target, scope, Type{})
@@ -2866,7 +2906,7 @@ func (tc *typeChecker) callGofaFree(e *expr, scope *typedScope, f *function) Typ
 	tc.resolveCall(e, callGofaFree)
 	tc.orderNamed(e, f.params)
 	if f.owner == "" && len(f.generic) > 0 {
-		return tc.callGeneric(e, scope, f)
+		return tc.callGeneric(e, scope, f, bindings{})
 	}
 	if len(e.types) > 0 {
 		tc.diags.reportCode(e.pos, "gofa.semantic-error", "not a generic function")
@@ -2919,7 +2959,7 @@ func (tc *typeChecker) hasUnresolved(want Type, b bindings) bool {
 	return false
 }
 
-func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type {
+func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function, b bindings) Type {
 	if len(e.types) > 0 && len(e.types) != len(f.generic) {
 		tc.diags.reportCode(e.pos, "gofa.semantic-error", "wrong type argument count for %s", f.name)
 	}
@@ -2927,7 +2967,6 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 	for _, arg := range e.types {
 		tc.validateTypeSeen(arg, e.pos, validated)
 	}
-	b := bindings{}
 	for i, tp := range f.generic {
 		if i < len(e.types) {
 			b[tp.name] = e.types[i]
@@ -3026,7 +3065,7 @@ func (tc *typeChecker) callGeneric(e *expr, scope *typedScope, f *function) Type
 		tc.validateTypeSeen(b.apply(p.typ), e.pos, validated)
 	}
 	e.instance = b
-	result := b.apply(f.result)
+	result := tc.resultOfCall(f, e.pos, b)
 	tc.validateTypeSeen(result, e.pos, validated)
 	return tc.finishCall(e, scope, result, f.throws, f.name)
 }
@@ -3072,7 +3111,7 @@ func (tc *typeChecker) finishCall(e *expr, scope *typedScope, result Type, throw
 	}
 	if e.handler != "" {
 		yield := result
-		if noResult || e == tc.statementCall && e.discardRecovery() {
+		if noResult || (e == tc.statementCall || e.deferred) && e.discardRecovery() {
 			yield = Type{}
 		}
 		tc.recovery(e, scope, yield)
@@ -3453,6 +3492,11 @@ func (tc *typeChecker) selectorExpr(e *expr, scope *typedScope) Type {
 	if ownerType := tc.constraintOf(base); !ownerType.IsZero() {
 		if rec, b := tc.c.recordType(ownerType); rec != nil {
 			if f := tc.c.syms.lookupFunction(rec.name + "." + e.atom); f != nil {
+				if f.genericMethod() {
+					tc.diags.reportCode(e.namePos, CodeSemanticError, "generic method %s must be called directly", f.name)
+					return Type{}
+				}
+				tc.markMethodImport(rec.name)
 				if f.mutable {
 					tc.requireMutable(e.base, scope)
 				}
@@ -3600,6 +3644,13 @@ func (tc *typeChecker) methodCall(e *expr, scope *typedScope) Type {
 	return typeOptional(result)
 }
 
+// A bound method value uses the defining package just like a direct call.
+func (tc *typeChecker) markMethodImport(owner string) {
+	if alias, _, ok := strings.Cut(owner, "."); ok {
+		tc.c.methodImports[alias] = true
+	}
+}
+
 func (tc *typeChecker) resolvedMethod(e *expr, scope *typedScope, receiver Type) Type {
 	if receiver.IsZero() || isVoidType(receiver) {
 		for _, a := range e.args {
@@ -3625,12 +3676,19 @@ func (tc *typeChecker) resolvedMethod(e *expr, scope *typedScope, receiver Type)
 		}
 		tc.c.use(e.atom, MethodSymbol, f.namePos, site, f.public, false)
 		tc.resolveCall(e, callGofaMethod)
+		tc.markMethodImport(owner)
 		tc.orderNamed(e, f.params)
-		if len(e.types) > 0 {
-			tc.diags.reportCode(e.pos, "gofa.semantic-error", "not a generic function")
-		}
 		if f.mutable {
 			tc.requireMutable(e.base, scope)
+		}
+		if f.genericMethod() {
+			if b == nil {
+				b = bindings{}
+			}
+			return tc.callGeneric(e, scope, f, b)
+		}
+		if len(e.types) > 0 {
+			tc.diags.reportCode(e.pos, "gofa.semantic-error", "not a generic function")
 		}
 		params := make([]param, len(f.params))
 		copy(params, f.params)
@@ -3761,6 +3819,11 @@ func (tc *typeChecker) planCollectionArgs(e *expr, receiver Type) {
 }
 
 func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type) (Type, bool) {
+	elem, list := receiver.ListElem()
+	_, _, isMap := receiver.MapKeyVal()
+	if !list && !isMap && !tc.isStringType(receiver) {
+		return Type{}, false
+	}
 	if e.async {
 		tc.diags.reportCode(e.pos, "gofa.semantic-error", "go requires a void function")
 		for _, a := range e.args {
@@ -3792,11 +3855,6 @@ func (tc *typeChecker) collectionCall(e *expr, scope *typedScope, receiver Type)
 			tc.expr(a, scope, Type{})
 		}
 		return Type{}, true
-	}
-	elem, list := receiver.ListElem()
-	_, _, isMap := receiver.MapKeyVal()
-	if !list && !isMap && !tc.isStringType(receiver) {
-		return Type{}, false
 	}
 	if isMap && e.atom == "getEntry" {
 		key, _, _ := receiver.MapKeyVal()
@@ -3927,7 +3985,7 @@ func (tc *typeChecker) requireMutable(e *expr, scope *typedScope) {
 		}
 		e = e.base
 	}
-	if e.args != nil || e.kind != "" || !scope.isMutable(e.atom) {
+	if e.args != nil || e.kind != "" || !scope.markWrite(e.atom) {
 		tc.diags.reportCode(e.pos, "gofa.semantic-error", "expected mutable target, use var or mut for %s", e.atom)
 	}
 }
@@ -4107,7 +4165,7 @@ func (tc *typeChecker) implementsGofaInterface(actual, iface Type) (bool, string
 	if rec, b := tc.c.recordType(actual); rec != nil {
 		for _, im := range methods {
 			mf := tc.c.syms.lookupFunction(rec.name + "." + im.name)
-			if mf == nil || mf.public != im.public {
+			if mf == nil || mf.genericMethod() || mf.public != im.public {
 				return false, im.name
 			}
 			if len(mf.params) != len(im.params) || mf.throws != im.throws {
@@ -4192,7 +4250,7 @@ func (tc *typeChecker) gofaImplementsGoInterface(actual Type, iface *types.Inter
 		name := m.Name()
 		var mf *function
 		for _, cand := range []string{name, lowerFirst(name)} {
-			if f := tc.c.syms.lookupFunction(rec.name + "." + cand); f != nil {
+			if f := tc.c.syms.lookupFunction(rec.name + "." + cand); f != nil && !f.genericMethod() {
 				mf = f
 				break
 			}

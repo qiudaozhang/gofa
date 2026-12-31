@@ -33,6 +33,16 @@ func main() {
 		os.Exit(1)
 	}
 }
+func printLints(items []compiler.Lint) {
+	for _, l := range items {
+		level := "hint"
+		if l.Code == "gofa.ignored-go-error" {
+			level = "warning"
+		}
+		fmt.Fprintf(os.Stderr, "%s: %s [%s] %s\n", l.Pos, level, l.Code, l.Message)
+	}
+}
+
 func execute(args []string) error {
 	usage := errors.New("usage: gofa <check|emit|run|build|test|fmt|lsp|dap|cache|init|tidy|vendor|version> [options] <file.gofa|directory|./...>")
 	if len(args) == 0 {
@@ -68,7 +78,7 @@ func execute(args []string) error {
 		return dap.Serve(os.Stdin, os.Stdout, dap.Options{Dlv: *dlv})
 	}
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
-	var cover, race, check, tests, noCache, lines, replace bool
+	var lint, cover, race, check, tests, noCache, lines, replace bool
 	var output, runPattern string
 	var failfast bool
 	var filter *regexp.Regexp
@@ -87,6 +97,7 @@ func execute(args []string) error {
 	case "fmt":
 		flags.BoolVar(&check, "check", false, "report formatting differences")
 	case "check":
+		flags.BoolVar(&lint, "lint", false, "show optional diagnostics and migration hints")
 		flags.BoolVar(&tests, "tests", false, "include test declarations without running them")
 	case "emit":
 		flags.BoolVar(&lines, "lines", false, "include //line directives mapping generated Go to Gofa source")
@@ -180,6 +191,9 @@ func execute(args []string) error {
 			code = p.MappedFiles["main.go"]
 		}
 		if action == "check" {
+			if lint {
+				printLints(p.Lints("."))
+			}
 			return nil
 		}
 		if action != "emit" {
@@ -237,6 +251,9 @@ func execute(args []string) error {
 					if filter != nil {
 						nested = append(nested, "-run", runPattern)
 					}
+					if lint {
+						nested = append(nested, "--lint")
+					}
 					if tests {
 						nested = append(nested, "--tests")
 					}
@@ -255,6 +272,9 @@ func execute(args []string) error {
 				if len(scripts) > 0 {
 					for _, file := range scripts {
 						args := []string{"check"}
+						if lint {
+							args = append(args, "--lint")
+						}
 						if noCache {
 							args = append(args, "--no-cache")
 						}
@@ -264,7 +284,13 @@ func execute(args []string) error {
 					}
 					return nil
 				}
-				return p.Load(child.Target)
+				if err := p.Load(child.Target); err != nil {
+					return err
+				}
+				if lint {
+					printLints(p.Lints(child.Target))
+				}
+				return nil
 			})
 			if err != nil {
 				return err
@@ -277,6 +303,9 @@ func execute(args []string) error {
 			}
 		} else {
 			err = p.Load(p.Target)
+			if lint && err == nil {
+				printLints(p.Lints(p.Target))
+			}
 		}
 		if err != nil {
 			return err

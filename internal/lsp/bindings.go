@@ -58,7 +58,7 @@ func (s *server) bindingRequest(method string, src *source, all map[string]*sour
 	if editing && target.Kind != compiler.LocalSymbol && (target.Kind != compiler.FunctionSymbol || target.Name == "main") {
 		return nil, fmt.Errorf("only non-entry functions, parameters and local bindings can be renamed")
 	}
-	if method == "textDocument/rename" && (!token.IsIdentifier(p.NewName) || strings.HasPrefix(p.NewName, "__gofa") || strings.Contains(" main true false nil fn pub try throws catch throw match enum mut let test assert raw discard loop _ self as in gofa ", " "+p.NewName+" ")) {
+	if method == "textDocument/rename" && (!token.IsIdentifier(p.NewName) || strings.HasPrefix(p.NewName, "__gofa") || strings.Contains(" main true false nil fn pub throws catch throw match enum mut let test assert raw discard loop _ self as in gofa ", " "+p.NewName+" ")) {
 		return nil, fmt.Errorf("invalid Gofa identifier")
 	}
 

@@ -29,7 +29,7 @@ async function until(predicate) {
 const vscode={
     workspace:{
         getWorkspaceFolder:()=>({}),isTrusted:true,textDocuments:[doc],
-        getConfiguration:()=>({get:()=>exe}),
+        getConfiguration:()=>({get:key=>key==='lint'?true:exe}),
         onDidChangeTextDocument:f=>{change=f},
         onDidOpenTextDocument(f){open=f},onDidSaveTextDocument(){},onDidCloseTextDocument(f){close=f},
         createFileSystemWatcher(pattern){
@@ -57,8 +57,8 @@ const vscode={
         replace(uri,range,text){this.changes.push({uri,range,text})}
     },
     RelativePattern:class{constructor(root,pattern){this.root=root;this.pattern=pattern}},Range:class{constructor(sl,sc,el,ec){this.start={line:sl,character:sc};this.end={line:el,character:ec}}},
-    Diagnostic:class{constructor(range,message){this.range=range;this.message=message}},
-    DiagnosticSeverity:{Error:0},TextEdit:{replace:(_,s)=>s},CompletionItem:class{constructor(label){this.label=label}},
+    Diagnostic:class{constructor(range,message,severity){Object.assign(this,{range,message,severity})}},
+    DiagnosticSeverity:{Error:0,Warning:1,Hint:3},TextEdit:{replace:(_,s)=>s},CompletionItem:class{constructor(label){this.label=label}},
     CodeAction:class{constructor(title,kind){this.title=title;this.kind=kind}},CodeActionKind:{QuickFix:1},
     DebugAdapterExecutable:class{constructor(command,args){this.command=command;this.args=args}},
     debug:{
@@ -106,6 +106,14 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'extension.js'),'utf8'),{
     const complete=()=>providers.registerCompletionItemProvider.provideCompletionItems(doc,{line:1,character:0});
     await complete();
     assert.match(diagnostics[0].message,/broken/);
+    text='import "strconv"\nfn main() { n, _ := strconv.Atoi("bad") loop { break } println(n) }\n';
+    doc.version++;change({document:doc});
+    await complete();
+    assert.equal(diagnostics.find(d=>d.code==='gofa.ignored-go-error').severity,1);
+    const loop=diagnostics.find(d=>d.code==='gofa.migrate-loop');
+    assert.equal(loop.severity,3);
+    const migration=await providers.registerCodeActionsProvider.provideCodeActions(doc,loop.range,{diagnostics:[loop]});
+    assert.equal(migration[0].edit.changes[0].text,'for');
     text='fn main() {\nprintln(7)\n}\n';
     doc.version++;change({document:doc});
     assert.ok((await complete()).some(x=>x.label==='main'));

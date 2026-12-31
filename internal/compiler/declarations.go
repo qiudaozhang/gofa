@@ -82,6 +82,9 @@ func (v *validator) declarations(prog program) {
 		if f.owner != "" {
 			if rec := v.c.syms.lookupRecord(f.owner); rec != nil {
 				for _, gp := range rec.generic {
+					if _, exists := generics[gp.name]; exists {
+						v.diags.reportCode(f.pos, CodeSemanticError, "duplicate type parameter %s on method %s", gp.name, f.name)
+					}
 					generics[gp.name] = gp.typ
 				}
 				for _, field := range rec.fields {

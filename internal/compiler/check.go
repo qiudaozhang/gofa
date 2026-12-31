@@ -15,6 +15,7 @@ import (
 // Checker is serialized by the language server. Reuse Go metadata and
 // bounded package results while checking the current document overlays.
 type Checker struct {
+	Lints          []Lint
 	ctx            context.Context
 	root, manifest string
 	resolver       *resolver
@@ -110,6 +111,7 @@ func (c *Checker) Check(file string, overlay map[string][]byte) error {
 // CheckDocument reports whether this check covers all open files in the
 // directory. Directories of independent main scripts need one check per file.
 func (c *Checker) CheckDocument(file string, overlay map[string][]byte) (bool, error) {
+	c.Lints = nil
 	dir := filepath.Dir(file)
 	p, err := c.prepare(dir, true, overlay)
 	if err != nil {
@@ -123,11 +125,18 @@ func (c *Checker) CheckDocument(file string, overlay map[string][]byte) (bool, e
 			return false, err
 		}
 		unit.name = "main"
-		_, err = compileUnit(file, unit, "main", p.imp)
+		pkg, err := compileUnit(file, unit, "main", p.imp)
+		if err == nil {
+			c.Lints = pkg.lints
+		}
 		return false, err
 	}
 	p.CheckOnly = true
-	return true, p.Load(p.Target)
+	err = p.Load(p.Target)
+	if err == nil {
+		c.Lints = p.Lints(p.Target)
+	}
+	return true, err
 }
 
 // Hover returns inferred type information for the expression at byte offset.

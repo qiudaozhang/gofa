@@ -29,8 +29,11 @@ type signature struct {
 	throws bool
 }
 type compiler struct {
+	lints          []Lint
+	locals         []*localCandidate
 	syms           *packageSymbols
 	local          map[string]bool
+	methodImports  map[string]bool
 	foreign        map[string]types.Type
 	aliases        map[string]string
 	helpers        map[string]bool
@@ -98,6 +101,13 @@ func operatorGoName(op string, unary, public bool) string {
 func (f *function) goName() string {
 	if f.key() == "main" && f.throws {
 		return "__gofaMain"
+	}
+	if f.genericMethod() {
+		prefix := "__gofaMethod"
+		if f.public {
+			prefix = "GofaMethod"
+		}
+		return fmt.Sprintf("%s%d_%s_%s", prefix, len(f.owner), f.owner, f.name)
 	}
 	if f.operator != "" {
 		return operatorGoName(f.operator, f.unary, f.public)
@@ -271,7 +281,7 @@ type compileOptions struct {
 func compileUnitProbe(file string, prog program, pathName string, imp *resolver, probe *probeState, opts compileOptions) (result *compiledPackage, err error) {
 	defer recoverDiagnostic(&err)
 	c := &compiler{
-		local: map[string]bool{}, foreign: map[string]types.Type{}, aliases: map[string]string{},
+		local: map[string]bool{}, methodImports: map[string]bool{}, foreign: map[string]types.Type{}, aliases: map[string]string{},
 		packages:     make(map[string]*types.Package),
 		generated:    make(map[string]string),
 		active:       make(map[string]bool),
@@ -326,6 +336,7 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 	type pendingImport struct {
 		alias   string
 		exports *compiledPackage
+		site    scanner.Position
 	}
 	var pending []pendingImport
 	blank := map[string]bool{}
@@ -378,7 +389,8 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		c.aliases[pkg.Path()] = alias
 		c.local[alias] = spec.local || stdLib != nil
 		if exports := imp.exported(path); exports != nil {
-			pending = append(pending, pendingImport{alias, exports})
+			pending = append(pending, pendingImport{alias, exports, spec.pathPos})
+			continue
 		} else if spec.local || stdLib != nil {
 			return nil, fmt.Errorf("%s: import %s: local package was not compiled", file, path)
 		}
@@ -389,16 +401,23 @@ func compileUnitProbe(file string, prog program, pathName string, imp *resolver,
 		}
 	}
 	// Requalify exported signatures after every explicit import alias is known.
-	for _, item := range pending {
+	// Exported signatures may reference a third package. Bind its public
+	// declarations under an internal alias without introducing a source import.
+	explicit := len(pending)
+	for i := 0; i < len(pending); i++ {
+		item := pending[i]
 		alias, exports := item.alias, item.exports
 		aliasFor := func(target string) string {
 			if a := c.aliases[target]; a != "" {
 				return a
 			}
-			if r, ok := c.imp.(*resolver); ok {
-				if cp := r.compiled[target]; cp != nil {
-					return cp.name
-				}
+			if cp := imp.exported(target); cp != nil {
+				a := fmt.Sprintf("__gofaPkg%x", target)
+				c.aliases[target] = a
+				c.local[a] = true
+				c.packages[a] = cp.typesPkg
+				pending = append(pending, pendingImport{alias: a, exports: cp})
+				return a
 			}
 			if exports.typesPkg != nil {
 				for _, pkg := range exports.typesPkg.Imports() {
@@ -543,6 +562,16 @@ func (v *__gofaOption[T]) UnmarshalJSON(data []byte) error {
 		}
 		body.WriteString(c.generated[f.key()])
 	}
+	// Signature traversal visits maps. Keep implicit import order reproducible.
+	slices.SortFunc(pending[explicit:], func(a, b pendingImport) int { return strings.Compare(a.alias, b.alias) })
+	// Method selectors need no Go import unless emitted code names the package.
+	for i, item := range pending {
+		alias := item.alias
+		if (i >= explicit || c.methodImports[alias]) && !usesQualifier(body.String(), alias) {
+			continue
+		}
+		addImport(fmt.Sprintf("import %s %q\n", alias, item.exports.path), item.site)
+	}
 	// Import every Go package whose types appear in inferred signatures.
 	// Qualifiers are recorded during conversion, including packages the user
 	// never imported explicitly (for example context.Context from r.Context()).
@@ -636,6 +665,7 @@ func (v *__gofaOption[T]) UnmarshalJSON(data []byte) error {
 		}
 	}
 	return &compiledPackage{
+		lints:            c.findings(prog),
 		path:             pathName,
 		name:             prog.name,
 		source:           formatted,
@@ -788,6 +818,8 @@ func (c *compiler) generate(f *function) {
 	var body []irStmt
 	g := &lowerer{compiler: c, f: f, body: &body, vars: map[string]Type{}, mutable: map[string]bool{}, ref: map[string]bool{}, iterating: map[string]bool{}}
 	receiver := ""
+	var params []string
+	generics := f.generic
 	if f.owner != "" {
 		owner := f.owner
 		selfType := typeNamed(owner, nil)
@@ -798,14 +830,20 @@ func (c *compiler) generate(f *function) {
 				args = append(args, typeNamed(t.name, nil))
 			}
 			selfType = typeNamed(rec.name, args)
-			f.generic = rec.generic
+			if f.genericMethod() {
+				generics = slices.Concat(rec.generic, f.generic)
+			}
 		}
 		g.vars["self"] = selfType
 		g.mutable["self"] = f.mutable
 		g.ref["self"] = f.mutable
-		receiver = "(self " + pointer(f.mutable) + owner + ") "
+		self := "self " + pointer(f.mutable) + owner
+		if f.genericMethod() {
+			params = append(params, self)
+		} else {
+			receiver = "(" + self + ") "
+		}
 	}
-	var params []string
 	for _, p := range f.params {
 		params = append(params, p.name+" "+pointer(p.mutable)+p.typ.String())
 		g.vars[p.name] = p.typ
@@ -844,7 +882,7 @@ func (c *compiler) generate(f *function) {
 	body = optimizeIR(body, c.imports)
 	var rendered strings.Builder
 	renderIRBody(&rendered, body, "", f)
-	generated := fmt.Sprintf("//line %s:%d:%d\nfunc %s(%s) %s {\n%s}\n", f.pos.Filename, f.pos.Line, f.pos.Column, receiver+f.goName()+f.genericDecl(), strings.Join(params, ","), result, rendered.String())
+	generated := fmt.Sprintf("//line %s:%d:%d\nfunc %s(%s) %s {\n%s}\n", f.pos.Filename, f.pos.Line, f.pos.Column, receiver+f.goName()+typeDeclaration(generics), strings.Join(params, ","), result, rendered.String())
 	for i := range f.params {
 		if f.params[i].defaultExpr != nil {
 			generated += c.defaultHelperSource(f, i)

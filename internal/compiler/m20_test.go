@@ -1,6 +1,9 @@
 package compiler
 
 import (
+	"go/ast"
+	goparser "go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -116,5 +119,38 @@ func TestDiagnosticExtentAndHint(t *testing.T) {
 	explained := Explain(err)
 	if !strings.Contains(explained, "error: unhandled error") || !strings.Contains(explained, strings.Repeat("^", len("risky"))) || !strings.Contains(explained, "提示：") || strings.Contains(explained, "gofa.unhandled-error") {
 		t.Fatalf("unexpected explanation:\n%s", explained)
+	}
+}
+
+func TestIfExpressionConditionSourceLine(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "main.gofa")
+	src := "fn main() {\n    try := if true { answer() } else { 0 }\n    println(try)\n}\nfn answer() -> int => 1\n"
+	p, err := CompileStandalone(file, strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapped := p.MappedFiles["main.go"]
+	fs := token.NewFileSet()
+	tree, err := goparser.ParseFile(fs, "main.go", mapped, goparser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	ast.Inspect(tree, func(node ast.Node) bool {
+		if assign, ok := node.(*ast.AssignStmt); ok && fs.Position(assign.Pos()).Line != 2 {
+			t.Fatalf("branch assignment mapped to %v:\n%s", fs.Position(assign.Pos()), mapped)
+		}
+		branch, ok := node.(*ast.IfStmt)
+		if ok {
+			found = true
+			pos := fs.Position(branch.Cond.Pos())
+			if pos.Filename != file || pos.Line != 2 {
+				t.Fatalf("condition mapped to %v:\n%s", pos, mapped)
+			}
+		}
+		return true
+	})
+	if !found {
+		t.Fatal("missing condition")
 	}
 }

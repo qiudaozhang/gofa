@@ -1,22 +1,137 @@
 {
-  "scopeName":"source.gofa",
-  "patterns":[
-    {"name":"comment.line.double-slash.gofa","match":"//.*$"},
-    {"name":"comment.block.gofa","begin":"/\\*","end":"\\*/"},
-    {"name":"string.quoted.triple.gofa","begin":"\"\"\"","end":"\"\"\"","patterns":[
-      {"match":"\\\\.","name":"constant.character.escape.gofa"},
-      {"begin":"\\$\\{","end":"\\}","name":"meta.interpolation.gofa","patterns":[{"include":"$self"}]}
-    ]},
-    {"name":"string.quoted.double.gofa","begin":"\"","end":"\"","patterns":[
-      {"match":"\\\\.","name":"constant.character.escape.gofa"},
-      {"begin":"\\$\\{","end":"\\}","name":"meta.interpolation.gofa","patterns":[{"include":"$self"}]}
-    ]},
-    {"match":"\\b(fn|struct|enum|interface)\\s+([\\p{L}_][\\p{L}\\d_]*)","captures":{"1":{"name":"storage.type.gofa"},"2":{"name":"entity.name.function.gofa"}}},
-    {"name":"keyword.control.gofa","match":"\\b(package|import|as|std|pub|mut|let|var|fn|if|else|return|for|in|loop|break|continue|throws|catch|throw|discard|match|go|select|case|default|defer|raw|test|assert|expectThrow)\\b"},
-    {"name":"storage.type.gofa","match":"\\b(int|string|bool|byte|any|error|List|Map|Channel|Send|Recv|[A-Z]\\w*)\\b"},
-    {"name":"constant.language.gofa","match":"\\b(true|false|nil|self)\\b"},
-    {"name":"constant.numeric.gofa","match":"\\b[0-9][0-9_]*\\b"},
-    {"name":"keyword.operator.gofa","match":"<-|->|=>|\\?\\?|\\?\\.|[+*/<>=!&|?-]"},
-    {"name":"support.function.gofa","match":"\\b[a-zA-Z_]\\w*(?=\\s*\\()"}
-  ]
+  "scopeName": "source.gofa",
+  "patterns": [
+    {"include": "#annotation"},
+    {"include": "#comment"},
+    {"include": "#string"},
+    {"include": "#declaration"},
+    {"include": "#keyword"},
+    {"include": "#constant"},
+    {"include": "#number"},
+    {"include": "#operator"},
+    {"include": "#function-call"},
+    {"include": "#type"}
+  ],
+  "repository": {
+    "annotation": {
+      "match": "@[\\p{L}_][\\p{L}\\d_]*",
+      "name": "storage.type.annotation.gofa"
+    },
+    "comment": {
+      "patterns": [
+        {"name": "comment.line.double-slash.gofa", "match": "//.*$"},
+        {"name": "comment.block.gofa", "begin": "/\\*", "end": "\\*/"}
+      ]
+    },
+    "string": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.gofa",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {"include": "#string-escape"},
+            {"include": "#interpolation"}
+          ]
+        },
+        {
+          "name": "string.quoted.double.gofa",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {"include": "#string-escape"},
+            {"include": "#interpolation"}
+          ]
+        },
+        {
+          "name": "string.quoted.other.gofa",
+          "begin": "`",
+          "end": "`"
+        },
+        {
+          "name": "string.quoted.single.gofa",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            {"include": "#string-escape"}
+          ]
+        }
+      ]
+    },
+    "string-escape": {
+      "match": "\\\\.",
+      "name": "constant.character.escape.gofa"
+    },
+    "interpolation": {
+      "begin": "\\$\\{",
+      "end": "\\}",
+      "name": "meta.interpolation.gofa",
+      "patterns": [
+        {"include": "#interpolation-content"}
+      ]
+    },
+    "interpolation-content": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.gofa",
+          "begin": "\\\\\"",
+          "end": "\\\\\"|\"|$",
+          "patterns": [{"include": "#string-escape"}]
+        },
+        {"include": "#string-escape"},
+        {"include": "#nested-brace"},
+        {"include": "$self"}
+      ]
+    },
+    "nested-brace": {
+      "begin": "\\{",
+      "end": "\\}",
+      "name": "meta.brace.curly.gofa",
+      "patterns": [
+        {"include": "#interpolation-content"}
+      ]
+    },
+    "declaration": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([\\p{L}_][\\p{L}\\d_]*)",
+          "captures": {
+            "1": {"name": "storage.type.gofa"},
+            "2": {"name": "entity.name.function.gofa"}
+          }
+        },
+        {
+          "match": "\\b(struct|enum|interface)\\s+([\\p{L}_][\\p{L}\\d_]*)",
+          "captures": {
+            "1": {"name": "storage.type.gofa"},
+            "2": {"name": "entity.name.type.gofa"}
+          }
+        }
+      ]
+    },
+    "keyword": {
+      "name": "keyword.control.gofa",
+      "match": "\\b(package|import|as|std|gofa|pub|mut|let|var|const|fn|struct|enum|interface|impl|operator|if|else|return|for|in|loop|break|continue|throws|catch|throw|discard|match|go|select|case|default|defer|raw|test|assert|expectThrow)\\b"
+    },
+    "constant": {
+      "name": "constant.language.gofa",
+      "match": "\\b(true|false|nil|self)\\b"
+    },
+    "number": {
+      "name": "constant.numeric.gofa",
+      "match": "\\b(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*(?:\\.(?!\\.)[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)\\b"
+    },
+    "operator": {
+      "name": "keyword.operator.gofa",
+      "match": "\\.\\.<|\\.\\.=|\\.\\.|:=|<-|->|=>|\\?\\?|\\?\\.|==|!=|<=|>=|&&|\\|\\||[+\\-*/%<>=!&|?~]"
+    },
+    "function-call": {
+      "name": "support.function.gofa",
+      "match": "\\b[\\p{L}_][\\p{L}\\d_]*(?=\\s*\\()"
+    },
+    "type": {
+      "name": "storage.type.gofa",
+      "match": "\\b(int|i8|i16|i32|i64|u8|u16|u32|u64|uint|uint8|uint16|uint32|uint64|float32|float64|f32|f64|rune|string|bool|byte|any|error|List|Map|Channel|Send|Recv|[A-Z][\\p{L}\\d_]*)\\b"
+    }
+  }
 }

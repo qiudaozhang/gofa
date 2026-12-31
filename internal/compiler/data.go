@@ -131,6 +131,7 @@ func (g *lowerer) ifValue(e *expr) value {
 	if resultType.IsZero() || isVoidType(resultType) {
 		yes := g.collect(func() { g.block(e.thenBody, nil) })
 		no := g.collect(func() { g.block(e.elseBody, nil) })
+		g.mark(e.pos)
 		g.emit(irIf{cond: cond.code, body: yes, other: no, hasElse: true})
 		return value{typ: typeVoid()}
 	}
@@ -139,6 +140,7 @@ func (g *lowerer) ifValue(e *expr) value {
 	yield := value{code: irIdent(temp), typ: resultType}
 	yes := g.collect(func() { g.block(e.thenBody, &yield) })
 	no := g.collect(func() { g.block(e.elseBody, &yield) })
+	g.mark(e.pos)
 	g.emit(irIf{cond: cond.code, body: yes, other: no, hasElse: true})
 	return value{code: irIdent(temp), typ: resultType}
 }
@@ -536,6 +538,34 @@ func (g *lowerer) destructureRecord(s statement) {
 	}
 }
 
+// A mut parameter is a pointer in Go. Capture its result in a fresh
+// name, then write through the pointer after all RHS values are evaluated.
+func (g *lowerer) bindResults(s statement, types []Type, values []irExpr) {
+	lhs := make([]irExpr, len(s.names))
+	var refs, temps []irExpr
+	op := "="
+	for i, name := range s.names {
+		lhs[i] = irIdent(name)
+		if name == "_" {
+			continue
+		}
+		if s.reused != nil && s.reused[i] {
+			if g.ref[name] {
+				refs = append(refs, irUnary{op: "*", x: lhs[i], paren: true})
+				lhs[i] = irIdent(g.temp())
+				temps = append(temps, lhs[i])
+			}
+			continue
+		}
+		op = ":="
+		g.bind(name, types[i], s.mutable)
+	}
+	g.emit(irAssign(op, lhs, values))
+	if len(refs) > 0 {
+		g.emit(irAssign("=", refs, temps))
+	}
+}
+
 func (g *lowerer) destructure(s statement) {
 	e := s.value
 	if e.typ.kind == kindTuple {
@@ -546,16 +576,7 @@ func (g *lowerer) destructure(s statement) {
 		} else {
 			values = g.tupleValues(e)
 		}
-		lhs := make([]irExpr, len(s.names))
-		op := "="
-		for i, name := range s.names {
-			lhs[i] = irIdent(name)
-			if name != "_" {
-				op = ":="
-				g.bind(name, e.typ.args[i], s.mutable)
-			}
-		}
-		g.emit(irAssign(op, lhs, values))
+		g.bindResults(s, e.typ.args, values)
 		return
 	}
 	if e.base != nil && e.atom == "getEntry" && e.handler == "" && len(e.args) == 1 && len(s.names) == 2 {
@@ -567,13 +588,7 @@ func (g *lowerer) destructure(s statement) {
 		o := operands{g: g}
 		o.add(v.code)
 		o.add(g.expected(e.args[0], k).code)
-		g.emit(irSimple{
-			lhs: []irExpr{irIdent(s.names[0]), irIdent(s.names[1])},
-			op:  ":=",
-			rhs: []irExpr{irIndex{x: o.values[0], index: o.values[1]}},
-		})
-		g.bind(s.names[0], t, s.mutable)
-		g.bind(s.names[1], typeBasic("bool"), s.mutable)
+		g.bindResults(s, []Type{t, typeBasic("bool")}, []irExpr{irIndex{x: o.values[0], index: o.values[1]}})
 		return
 	}
 	fail(s.pos, "expected multi-result call")

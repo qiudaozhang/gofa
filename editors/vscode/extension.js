@@ -16,7 +16,9 @@ function toolEnvironment() {
 
 // Small stdio client. The Go server is also usable by other LSP clients.
 function connect(exe, publish, output) {
-    const child = spawn(exe, ['lsp'], { env:toolEnvironment(), stdio: ['pipe', 'pipe', 'pipe'] });
+    const env = toolEnvironment();
+    if (vscode.workspace.getConfiguration('gofa').get('lint') === true) env.GOFA_LINT = '1';
+    const child = spawn(exe, ['lsp'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     const pending = new Map();
     let buffer = Buffer.alloc(0), next = 0, closed = false;
     const close = error => {
@@ -115,7 +117,9 @@ async function start(context) {
         if (version !== undefined && (!doc || doc.version !== version)) return;
         if (version === undefined && doc) return;
         diagnostics.set(doc?.uri || vscode.Uri.parse(uri),items.map(item => {
-            const d = new vscode.Diagnostic(range(item.range),item.message,vscode.DiagnosticSeverity.Error);
+            const {Error,Warning,Information,Hint} = vscode.DiagnosticSeverity;
+            const severity = [Error,Error,Warning,Information,Hint][item.severity] ?? Error;
+            const d = new vscode.Diagnostic(range(item.range),item.message,severity);
             d.source = 'gofa'; d.code = item.code;
             return d;
         }));

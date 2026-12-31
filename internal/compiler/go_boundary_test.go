@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -25,6 +26,12 @@ type Node struct {
     Read func(*Node) (int, string, error)
 }
 var node = &Node{ID:7, Read:Read}
+type Alias = error
+type Other interface { Error() string }
+func Generic[T any](v T) (T,error) {return v,nil}
+func Aliased() (int, Alias) {return 7,errors.New("alias")}
+func Ordinary() (int, Other) {return 8,errors.New("ordinary")}
+func ErrorFirst() (error, int) {return errors.New("first"),9}
 func Lookup(ok bool) *Node {
     if ok {return node}
     return nil
@@ -116,6 +123,20 @@ fn main() throws {
     let (v, text, err) = raw f(empty)
     let (w, _, _) = raw node.Pair(nil)
     println(v, text, err != nil, w)
+    fv, ft, fe := f(empty)
+    mv, mt, me := node.Pair(nil)
+    ptr, list, problemErr := n.Partial()
+    println(fv, ft, fe != nil, mv, mt, me != nil, n.Same(ptr), list == nil, problemErr != nil)
+    let pair = node.Pair
+    pv, pt, pe := pair(nil)
+    let (cv, ct) = pair(nil) catch err { (0, "handled") }
+    println(pv, pt, pe != nil, cv, ct)
+    _, genericErr := n.Generic(42)
+    if genericErr != nil { throw genericErr! }
+    av, ae := n.Aliased()
+    ov, oe := n.Ordinary()
+    firstErr, last := n.ErrorFirst()
+    println(av, ae != nil, n.Aliased() catch err { 11 }, ov, oe != nil, firstErr != nil, last)
     let verify = n.Verify
     let problem = verify(nil) ?? throw error("missing Go value")
     println(problem.Error())
@@ -123,6 +144,20 @@ fn main() throws {
 }
 `)
 	p := runProject(t, root, false)
+	data, err := os.ReadFile(root + "/main.gofa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	var slots []string
+	for _, l := range p.Lints(".") {
+		if l.Code == "gofa.implicit-raw" || l.Code == "gofa.ignored-go-error" {
+			slots = append(slots, src[l.Pos.Offset:l.Pos.Offset+l.Width])
+		}
+	}
+	if strings.Join(slots, ",") != "fe,me,problemErr,pe,genericErr,ae" {
+		t.Fatalf("Go error slots: %v", slots)
+	}
 	runGenerated(t, p, map[string]string{"main_test.go": `package main
 func Example() {
     main()
@@ -143,6 +178,9 @@ func Example() {
     // 17
     // 7 ok 0 caught 1 recovered
     // 3 partial true 3
+    // 3 partial true 3 partial true true true true
+    // 3 partial true 0 handled
+    // 7 true 11 8 true true 9
     // missing
     // missing
 }

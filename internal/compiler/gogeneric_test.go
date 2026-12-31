@@ -321,6 +321,8 @@ func Split[T any](v T) (T, bool) {
 	return v, true
 }
 
+func Tail[T any](v T) (int, T) { return 42, v }
+
 func Fail[T any](v T) (T, error) {
 	var zero T
 	return zero, errors.New("boom")
@@ -342,6 +344,11 @@ fn main() {
     println(q.First, q.Second, first(h.MakePair<int, string>(2, "b")))
     let (v, ok) = h.Split(7)
     println(v, ok)
+    number, flag := h.Tail<bool>(false)
+    println(number, flag, h.Tail<error>(error("bad")) catch err { 13 })
+    inferred, firstErr := h.Fail(9)
+    explicit, secondErr := h.Fail<string>("x")
+    println(inferred, firstErr != nil, explicit == "", secondErr != nil, h.Fail(1) catch err { 5 })
     let (rawv, err) = raw h.Fail(9)
     if let e = err {
         println(rawv, e)
@@ -357,6 +364,8 @@ func Example() {
  // Output:
  // a 1 2
  // 7 true
+ // 42 false 13
+ // 0 true true true 5
  // 0 boom
 }
 `})

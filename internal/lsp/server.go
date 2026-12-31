@@ -59,12 +59,17 @@ type request struct {
 	Method string
 	Params params
 }
+type lintFix struct {
+	version            int
+	title, replacement string
+}
 type server struct {
-	ctx      context.Context
-	out      io.Writer
-	docs     map[string]document
-	checker  compiler.Checker
-	shutdown bool
+	lintFixes map[string]map[diagnosticInfo]lintFix
+	ctx       context.Context
+	out       io.Writer
+	docs      map[string]document
+	checker   compiler.Checker
+	shutdown  bool
 	// Incremental lexical index: unchanged files reuse their scan result.
 	external   map[string]bool
 	indexCache map[string]indexedSource
@@ -292,6 +297,7 @@ func (s *server) diagnose() {
 	reports := map[string][]object{}
 	external := map[string]string{}
 	linesByFile := map[string][]string{}
+	s.lintFixes = make(map[string]map[diagnosticInfo]lintFix)
 	s.fixes = make(map[string]map[diagnosticInfo]compiler.ErrorFixes)
 	seen := map[string]bool{}
 	checked := map[string]bool{}
@@ -311,6 +317,9 @@ func (s *server) diagnose() {
 		covered, err := s.checker.CheckDocument(file, overlay)
 		checked[dir] = covered
 		if err == nil {
+			if os.Getenv("GOFA_LINT") == "1" {
+				s.reportLints(reports, s.checker.Lints)
+			}
 			continue
 		}
 		for _, p := range compiler.Diagnostics(err) {
@@ -505,9 +514,36 @@ func (s *server) handle(method string, p params) (any, error) {
 }
 
 // Only offer edits for diagnostics still present in the last checked snapshot.
+func (s *server) reportLints(reports map[string][]object, items []compiler.Lint) {
+	for _, l := range items {
+		file := l.Pos.Filename
+		doc, ok := s.docs[file]
+		start, end := l.Pos.Offset, l.Pos.Offset+l.Width
+		if !ok || start < 0 || end > len(doc.Text) || end <= start {
+			continue
+		}
+		loc := span{at(doc.Text, start), at(doc.Text, end)}
+		severity := 4
+		if l.Code == "gofa.ignored-go-error" {
+			severity = 2
+		}
+		reports[file] = append(reports[file], object{"source": "gofa", "severity": severity, "message": l.Message, "code": l.Code, "range": loc})
+		if l.Title != "" {
+			if s.lintFixes[file] == nil {
+				s.lintFixes[file] = map[diagnosticInfo]lintFix{}
+			}
+			s.lintFixes[file][diagnosticInfo{l.Code, l.Message, loc}] = lintFix{doc.Version, l.Title, l.Replacement}
+		}
+	}
+}
+
 func (s *server) codeActions(file string, p params) []object {
 	actions := []object{}
 	for _, d := range p.Context.Diagnostics {
+		if fix, ok := s.lintFixes[file][d]; ok && fix.version == s.docs[file].Version {
+			actions = append(actions, object{"title": fix.title, "kind": "quickfix", "diagnostics": []diagnosticInfo{d}, "edit": object{"changes": object{uriOf(file): []object{{"range": d.Range, "newText": fix.replacement}}}}})
+			continue
+		}
 		offset := s.fixes[file][d].CatchOffset
 		text := s.docs[file].Text
 		if offset <= 0 || offset > len(text) || text[offset-1] != ')' {

@@ -12,6 +12,7 @@ import (
 // carries the generated Go source plus the exported metadata needed by
 // importers, without exposing compiler internals for mutation.
 type compiledPackage struct {
+	lints      []Lint
 	path       string
 	name       string
 	source     []byte
@@ -118,11 +119,15 @@ func collectSymbols(prog program) (*packageSymbols, error) {
 			diags.report(f.pos, "duplicate function %s", key)
 			return
 		}
-		generatedName := f.owner + "." + f.goName()
+		owner := f.owner
+		if f.genericMethod() {
+			owner = ""
+		}
+		generatedName := owner + "." + f.goName()
 		if generated[generatedName] {
 			diags.report(f.pos, "duplicate generated name %s", f.goName())
 		}
-		if f.owner == "" && packageNames[f.goName()] {
+		if owner == "" && packageNames[f.goName()] {
 			diags.report(f.pos, "duplicate package name %s", f.goName())
 		}
 		generated[generatedName] = true
@@ -153,10 +158,28 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage,
 	for _, name := range exports.interfaces {
 		qualify[name] = typeNamed(alias+"."+name, nil)
 	}
-	applyType := func(t Type) Type {
-		t = requalifyType(t, exports.qualifiers, aliasFor)
-		return qualify.apply(t)
+	// Receiver and method type parameters shadow package-level declarations.
+	// Clone only on a collision, keeping the export table immutable.
+	scoped := func(groups ...[]param) func(Type) Type {
+		names := qualify
+		cloned := false
+		for _, group := range groups {
+			for _, gp := range group {
+				if _, ok := names[gp.name]; !ok {
+					continue
+				}
+				if !cloned {
+					names = maps.Clone(qualify)
+					cloned = true
+				}
+				delete(names, gp.name)
+			}
+		}
+		return func(t Type) Type {
+			return names.apply(requalifyType(t, exports.qualifiers, aliasFor))
+		}
 	}
+	applyType := scoped()
 	for name, d := range exports.consts {
 		aliasName := alias + "." + name
 		if s.consts[aliasName] != nil {
@@ -189,6 +212,7 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage,
 		if s.records[aliasName] != nil {
 			continue
 		}
+		applyType := scoped(rec.generic)
 		copy := *rec
 		copy.name = aliasName
 		copy.fields = append([]field(nil), rec.fields...)
@@ -206,6 +230,11 @@ func (s *packageSymbols) bindLocalImport(alias string, exports *compiledPackage,
 		if s.funcs[key] != nil {
 			fail(f.pos, "duplicate function %s", key)
 		}
+		var receiver []param
+		if rec := exports.records[f.owner]; rec != nil {
+			receiver = rec.generic
+		}
+		applyType := scoped(receiver, f.generic)
 		imported := *f
 		imported.explicit = true
 		imported.result = applyType(f.result)

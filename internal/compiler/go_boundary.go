@@ -46,7 +46,21 @@ func (tc *typeChecker) finishGoCall(e *expr, scope *typedScope, res *types.Tuple
 		tc.diags.reportCode(e.pos, CodeSemanticError, "raw requires matching Go results ending in error")
 		return Type{}
 	}
-	throws := tailError && !e.raw && (count > 1 || tc.singleGoErrorIsStatement(e))
+	// Matching the full Go result list explicitly consumes the error slot.
+	// A catch block always handles the error, leaving only success values.
+	keepError := e.raw
+	if tailError && count > 1 && e.bindingCount > 1 && e.handler == "" && !e.raw {
+		switch e.bindingCount {
+		case count:
+			keepError = true
+		case count - 1:
+			// Bind only the success results and propagate the error.
+		default:
+			tc.diags.reportCode(e.pos, CodeSemanticError, "wrong number of bindings for %s: got %d, want %d or %d including error", name, e.bindingCount, count-1, count)
+			return Type{}
+		}
+	}
+	throws := tailError && !keepError && (count > 1 || tc.singleGoErrorIsStatement(e))
 	if throws {
 		count--
 	}

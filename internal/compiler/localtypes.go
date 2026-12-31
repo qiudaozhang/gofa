@@ -147,7 +147,7 @@ func (c *compiler) buildLocalRecord(name string) error {
 	slices.Sort(keys)
 	for _, key := range keys {
 		f := c.syms.funcs[key]
-		if f.owner != rec.name {
+		if f.owner != rec.name || f.genericMethod() {
 			continue
 		}
 		sig, err := c.localCallableSignature(f, subst)

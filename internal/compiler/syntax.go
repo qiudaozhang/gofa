@@ -307,6 +307,48 @@ func (p *parser) recordPattern(owner string, pos, ownerPos scanner.Position) *pa
 	return pat
 }
 
+// A comma can also separate match arms. Only commit after seeing :=.
+func (p *parser) shortDeclarationAhead() bool {
+	if p.tok != scanner.Ident {
+		return false
+	}
+	offset := p.nextTokenStart()
+	if offset < 0 {
+		return false
+	}
+	if p.source[offset] != ',' {
+		return strings.HasPrefix(p.source[offset:], ":=")
+	}
+	var look scanner.Scanner
+	look.Init(strings.NewReader(p.source[offset:]))
+	look.Error = func(*scanner.Scanner, string) {}
+	tok := look.Scan()
+	for tok == ',' {
+		if look.Scan() != scanner.Ident {
+			return false
+		}
+		tok = look.Scan()
+	}
+	return tok == ':' && look.Peek() == '='
+}
+
+func (p *parser) shortBindings(s *statement) {
+	s.kind, s.op, s.mutable = "let", ":=", true
+	for {
+		s.bindingPos = append(s.bindingPos, p.pos)
+		name := "_"
+		if !p.take("_") {
+			name = p.ident()
+		}
+		s.names = append(s.names, name)
+		if !p.take(",") {
+			break
+		}
+	}
+	s.name, s.namePos = s.names[0], s.bindingPos[0]
+	p.need(":=")
+}
+
 func (p *parser) selectCases() []statement {
 	p.need("{")
 	var cases []statement
@@ -321,7 +363,12 @@ func (p *parser) selectCases() []statement {
 			s.kind = "default"
 		} else {
 			p.need("case")
-			if p.word == "(" || p.word == "_" {
+			if p.shortDeclarationAhead() {
+				p.shortBindings(&s)
+				s.kind = "receive"
+				p.need("<-")
+				s.value = p.beforeArrow()
+			} else if p.word == "(" || p.word == "_" {
 				s.kind = "receive"
 				if !p.take("_") {
 					s.names, s.bindingPos = p.bindings()

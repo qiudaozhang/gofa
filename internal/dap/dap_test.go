@@ -28,7 +28,7 @@ func TestPrepareLaunchBuildsMappedDebugBinary(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "go.mod"), "module example.org/dapdemo\n\ngo 1.23\n")
 	writeTestFile(t, filepath.Join(root, "main.gofa"), `fn add(a: int, b: int) -> int {
-    let sum = a + b
+    let sum = if a > 0 { a + b } else { 0 }
     return sum
 }
 fn main() {
@@ -182,7 +182,7 @@ func checkBreakpoint(t *testing.T, tests bool) {
 	writeTestFile(t, filepath.Join(root, "go.mod"), "module example.org/dapbreak\n\ngo 1.23\n")
 	source := filepath.Join(root, "main.gofa")
 	writeTestFile(t, source, `fn add(a: int, b: int) -> int {
-    let sum = a + b
+    let sum = if a > 0 { a + b } else { 0 }
     return sum
 }
 fn main() {
@@ -194,7 +194,7 @@ fn main() {
 	if tests {
 		source = filepath.Join(root, "main_test.gofa")
 		writeTestFile(t, source, `test "addition" {
-    let sum = add(2, 3)
+    let sum = if true { add(2, 3) } else { 0 }
     assert sum == 5
 }
 `)
@@ -263,6 +263,9 @@ fn main() {
 	foundSum := false
 	for _, item := range vars["body"].(map[string]any)["variables"].([]any) {
 		v := item.(map[string]any)
+		if name, _ := v["name"].(string); strings.HasPrefix(strings.Trim(name, "()"), "__gofa") {
+			t.Fatalf("generated local leaked through DAP: %v", v)
+		}
 		if v["name"] == "sum" && strings.Contains(v["value"].(string), "5") {
 			foundSum = true
 		}
@@ -358,5 +361,28 @@ func TestHideTemporaries(t *testing.T) {
 	hideTemporaries(msg)
 	if got := string(msg["body"]); strings.Contains(got, `"__gofa15"`) || !strings.Contains(got, `"variablesReference":42`) || !strings.Contains(got, `"sum"`) || !strings.Contains(got, `"extra":true`) {
 		t.Fatal(got)
+	}
+}
+
+func TestHideTemporaryVariants(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{"all hidden", `{"variables":[{"name":"__gofa1"},{"name":"__gofaZero"},{"name":"__gofaZero12"},{"name":"__gofaArg0"},{"name":"(__gofa42)"}]}`, `{"variables":[]}`},
+		{"similar names", `{"variables":[{"name":"__gofaArg"},{"name":"__gofaZeroX"},{"name":"my__gofa1"},{"name":"__gofa2.field"},{"name":"(__gofa1"},{"name":"__gofa1)"},{"name":"__gofaPrivateCount"}]}`, ""},
+		{"preserve expansion and order", `{"variables":[{"name":"x","evaluateName":"x","variablesReference":42},{"name":"__gofaZero1"},{"name":"y","value":"__gofa1"}]}`, `{"variables":[{"name":"x","evaluateName":"x","variablesReference":42},{"name":"y","value":"__gofa1"}]}`},
+		{"empty", `{"variables":[]}`, ""},
+		{"error", `{"error":{"id":12}}`, ""},
+		{"malformed", `{"variables":"unexpected"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := map[string]json.RawMessage{"body": json.RawMessage(tc.body)}
+			hideTemporaries(msg)
+			want := tc.want
+			if want == "" {
+				want = tc.body
+			}
+			if got := string(msg["body"]); got != want {
+				t.Fatalf("got %s, want %s", got, want)
+			}
+		})
 	}
 }

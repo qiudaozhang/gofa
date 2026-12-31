@@ -87,7 +87,8 @@ func TestBeta5ExpectThrowChecksSuccess(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "go.mod"), "module example.org/beta\n\ngo 1.23\n")
 	put(t, filepath.Join(root, "main.gofa"), "fn main() {}\nfn ok() -> int throws => 1\n")
-	put(t, filepath.Join(root, "main_test.gofa"), `test "unexpected success" { expectThrow ok() }`)
+	put(t, filepath.Join(root, "main_test.gofa"), `test "unexpected success" { expectThrow ok() }
+test "assert unexpected success" { assert throws ok() }`)
 	p := runProject(t, root, true)
 	dir := t.TempDir()
 	if err := p.Write(dir); err != nil {
@@ -95,7 +96,7 @@ func TestBeta5ExpectThrowChecksSuccess(t *testing.T) {
 	}
 	cmd := exec.Command("go", "test", ".")
 	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "expected call to throw") {
+	if out, err := cmd.CombinedOutput(); err == nil || strings.Count(string(out), "expected call to throw") != 2 {
 		t.Fatalf("%v %s", err, out)
 	}
 }

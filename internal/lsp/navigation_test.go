@@ -201,3 +201,52 @@ fn main() {
 		})
 	}
 }
+
+func TestShortDeclarationNavigation(t *testing.T) {
+	code := `fn main() {
+    x := 1
+    x, y := 2, x
+    if true {
+        x := x + 1
+        println(x)
+    }
+    println(x, y)
+}`
+	file := filepath.Join(t.TempDir(), "main.gofa")
+	s := server{docs: map[string]document{file: {Text: code}}}
+	for _, tc := range []struct{ use, decl int }{
+		{strings.Index(code, "x, y"), strings.Index(code, "x :=")},
+		{strings.Index(code, "x +"), strings.Index(code, "x :=")},
+		{strings.Index(code, "println(x)") + 8, strings.LastIndex(code, "x :=")},
+		{strings.LastIndex(code, "y)"), strings.Index(code, "y :=")},
+	} {
+		reply, err := s.symbolRequest("textDocument/definition", file, params{Position: at(code, tc.use)})
+		if err != nil || reply == nil || reply.(object)["range"].(span).Start != at(code, tc.decl) {
+			t.Fatalf("definition at %d: %v %v", tc.use, reply, err)
+		}
+	}
+}
+
+func TestPrefixImportIndex(t *testing.T) {
+	root := t.TempDir()
+	src := scan(filepath.Join(root, "main.gofa"), `import f "fmt"
+import gofa l "lib"
+import std t "text"
+import "strings" as old
+import _ "image/png"
+import gofa _
+`, root)
+	if len(src.goImports) != 2 || src.goImports["f"] != "fmt" || src.goImports["old"] != "strings" || src.stdImports["t"] != "text" || src.imports["l"] != filepath.Join(root, "lib") {
+		t.Fatalf("wrong imports: %v %v %v", src.goImports, src.stdImports, src.imports)
+	}
+}
+
+func TestRenameToTry(t *testing.T) {
+	code := "fn main() { value := 1 println(value) }"
+	file := filepath.Join(t.TempDir(), "main.gofa")
+	s := server{docs: map[string]document{file: {Text: code}}}
+	reply, err := s.symbolRequest("textDocument/rename", file, params{Position: at(code, strings.Index(code, "value")), NewName: "try"})
+	if err != nil || reply == nil {
+		t.Fatalf("rename to try: %v %v", reply, err)
+	}
+}

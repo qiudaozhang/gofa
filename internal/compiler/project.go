@@ -374,6 +374,7 @@ func (p *Project) Load(rel string) error {
 		all.enums = append(all.enums, unit.enums...)
 		all.records = append(all.records, unit.records...)
 		all.consts = append(all.consts, unit.consts...)
+		all.migrations = append(all.migrations, unit.migrations...)
 		all.declDigests = append(all.declDigests, unit.declDigests...)
 	}
 	if len(inputs) == 0 {

@@ -6,11 +6,8 @@ type bindings map[string]Type
 
 func (b bindings) apply(typ Type) Type { return typ.Substitute(b) }
 
-func (f *function) genericDecl() string {
-	if f.owner != "" {
-		return ""
-	}
-	return typeDeclaration(f.generic)
+func (f *function) genericMethod() bool {
+	return f.owner != "" && len(f.generic) != 0
 }
 
 func typeDeclaration(params []param) string {

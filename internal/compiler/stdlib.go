@@ -183,6 +183,7 @@ func CompileStandaloneWithCache(file string, r io.Reader, cacheDir string, check
 	if err != nil {
 		return nil, err
 	}
+	p.imp.register(compiled)
 	p.setGenerated("main.go", compiled)
 	p.addStdlibFiles()
 	return p, nil

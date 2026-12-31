@@ -44,6 +44,36 @@ type source struct {
 
 var kinds = map[string]int{"fn": 12, "struct": 23, "interface": 11, "enum": 10, "let": 13, "var": 13}
 
+// Keep indexing useful when an edit leaves the rest of the file incomplete.
+func scanImport(words []word) (kind, alias, path string) {
+	kind = "go"
+	if len(words) > 0 && (words[0].text == "gofa" || words[0].text == "std") {
+		kind = words[0].text
+		words = words[1:]
+	}
+	if len(words) > 0 && words[0].ident {
+		alias = words[0].text
+		words = words[1:]
+	}
+	if len(words) == 0 || !strings.HasPrefix(words[0].text, "\"") {
+		return "", "", ""
+	}
+	path, err := strconv.Unquote(words[0].text)
+	if err != nil || path == "" {
+		return "", "", ""
+	}
+	if len(words) > 1 && words[1].text == "as" {
+		if alias != "" || len(words) < 3 || !words[2].ident {
+			return "", "", ""
+		}
+		alias = words[2].text
+	}
+	if alias == "" {
+		alias = filepath.Base(path)
+	}
+	return kind, alias, path
+}
+
 func scan(file, text, root string) *source {
 	src := &source{text: text, goImports: map[string]string{}, stdImports: map[string]string{}, file: file, imports: map[string]string{}}
 	var l scanner.Scanner
@@ -65,24 +95,34 @@ func scan(file, text, root string) *source {
 			scope = scope[:strings.LastIndex(scope[:len(scope)-1], "/")+1]
 		}
 	}
+	// Keep local completion available while incomplete code cannot bind.
+	short := map[int]bool{}
 	for i, w := range src.words {
-		if w.text == "import" && i+1 < len(src.words) && strings.HasPrefix(src.words[i+1].text, "\"") {
-			goPath, _ := strconv.Unquote(src.words[i+1].text)
-			alias := filepath.Base(goPath)
-			if i+3 < len(src.words) && src.words[i+2].text == "as" {
-				alias = src.words[i+3].text
+		if w.text != ":" || i+1 >= len(src.words) || src.words[i+1].text != "=" || src.words[i+1].offset != w.offset+1 {
+			continue
+		}
+		for j := i - 1; j >= 0 && src.words[j].ident; j -= 2 {
+			if src.words[j].text != "_" {
+				short[j] = true
 			}
-			if alias != "_" {
-				src.goImports[alias] = goPath
+			if j == 0 || src.words[j-1].text != "," {
+				break
 			}
 		}
-		if w.text == "import" && i+1 < len(src.words) && src.words[i+1].text == "gofa" && i+2 < len(src.words) && strings.HasPrefix(src.words[i+2].text, "\"") {
-			path, _ := strconv.Unquote(src.words[i+2].text)
-			alias := filepath.Base(path)
-			if i+4 < len(src.words) && src.words[i+3].text == "as" {
-				alias = src.words[i+4].text
+	}
+	locals := map[string]bool{}
+	for i, w := range src.words {
+		if w.text == "import" {
+			kind, alias, path := scanImport(src.words[i+1:])
+			if alias == "" || alias == "_" {
+				continue
 			}
-			if alias != "_" {
+			switch kind {
+			case "go":
+				src.goImports[alias] = path
+			case "std":
+				src.stdImports[alias] = path
+			case "gofa":
 				dir := ""
 				cleaned := pathpkg.Clean(path)
 				first := strings.SplitN(path, "/", 2)[0]
@@ -107,20 +147,19 @@ func scan(file, text, root string) *source {
 				}
 			}
 		}
-		if w.text == "import" && i+2 < len(src.words) && src.words[i+1].text == "std" {
-			path, _ := strconv.Unquote(src.words[i+2].text)
-			alias := path
-			if i+4 < len(src.words) && src.words[i+3].text == "as" {
-				alias = src.words[i+4].text
-			}
-			if alias != "_" {
-				src.stdImports[alias] = path
-			}
-		}
 		if !w.ident || i == 0 {
 			continue
 		}
 		kind := kinds[src.words[i-1].text]
+		if short[i] {
+			if locals[w.scope+w.text] {
+				continue
+			}
+			kind = 13
+		}
+		if kind == 13 {
+			locals[w.scope+w.text] = true
+		}
 		if kind == 0 {
 			continue
 		}

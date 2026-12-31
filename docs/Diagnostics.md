@@ -2,7 +2,20 @@
 
 [根 README](../README.md) · [入门教程](Tutorial.md) · [语言参考](Language-Reference.md) · [架构说明](Architecture.md)
 
-Gofa 尽量在生成 Go 之前报告源码位置，并对可恢复阶段收集多个诊断。语法错误、部分生成阶段仍可能只报告第一个错误；CLI 与 LSP 共享同一份诊断位置和消息。CLI 输出不显示数字编号，统一使用 `error:`；LSP 另外附带稳定的符号标识（如 `gofa.unhandled-error`）供编辑器与自动化使用。
+Gofa 尽量在生成 Go 之前报告源码位置，并对可恢复阶段收集多个诊断。语法错误、部分生成阶段仍可能只报告第一个错误；CLI 与 LSP 共享同一份诊断位置和消息。CLI 编译错误不显示数字编号，统一使用 `error:`；LSP 另外附带稳定的符号标识（如 `gofa.unhandled-error`）供编辑器与自动化使用。
+
+## 可选静态检查
+
+执行 `gofa check --lint --tests ./...`。单文件也可用 `gofa check --lint main.gofa`。通过编译检查的包会向标准错误流输出带位置和代码的警告与提示，不影响退出状态，也不改写源文件。默认关闭。VS Code 中打开 `gofa.lint` 后重载窗口，其他客户端可用 `GOFA_LINT=1 gofa lsp`。
+
+| 代码 | 含义与处理 |
+|---|---|
+| `gofa.ignored-go-error` | 警告。对 `(T, error)` 写 `n, _ := strconv.Atoi(s)` 会丢掉错误。优先传播或处理。确实要丢弃时可写 `n, _ := raw strconv.Atoi(s)` 明示意图 |
+| `gofa.implicit-raw` | 提示。完整解构如 `n, err := strconv.Atoi(s)` 保留错误，停止自动传播。可显式加 `raw`，仍需自己检查 `err` |
+| `gofa.prefer-let` | 提示。未重新赋值的单个标量局部变量优先用 `let`。需要修改时，类型可推断用 `:=`，需要标注类型用 `var`。混合声明、后续复用、`mut` 传参和复杂类型不自动改写 |
+| `gofa.migrate-loop`、`gofa.migrate-as`、`gofa.migrate-discard`、`gofa.migrate-expectThrow` | 提示。编辑器提供[逐处迁移](Go-Migration.md)的快速修复。导入别名含有需要保留的注释、跨行或前置后会与命名空间冲突时仅提示。保留 `defer discard` |
+
+前两项只针对直接解构且未写 `raw` 的 Go 调用。按实例化后的签名核对末位内置 `error`（含别名）和完整左值数。普通多返回值、仅接收成功值、已用 `catch` 的调用不会触发。未处理错误仍按原规则报错。格式化不会迁移语法或改变可变性。
 
 ## 诊断格式与位置
 
@@ -17,7 +30,7 @@ main.gofa:12:13: error: unhandled error from load; declare throws or use a catch
 
 - CLI 格式为 `文件:行:列: error: 信息`，使用用户 `.gofa` 源位置；生成 Go 后的 `go/parser`/`go/types` 错误会经 `//line` 映射回 Gofa 源。
 - 下划线/诊断范围覆盖出错 token；LSP 使用 UTF-16 坐标和文档版本，并在需要时为诊断附带下表的符号 `code`。
-- 可恢复阶段（声明、类型检查、控制流）可一次返回多个诊断；符号标识是粗粒度分类，不替代消息，CLI 不显示这些标识。
+- 可恢复阶段（声明、类型检查、控制流）可一次返回多个诊断；符号标识是粗粒度分类，不替代消息，普通编译错误的 CLI 输出不显示这些标识。
 
 | LSP 符号标识 | 典型含义 | 示例/处理 |
 |---|---|---|
@@ -128,7 +141,7 @@ fn main() {
 `gofa dap` 从标准输入输出提供 Debug Adapter Protocol，并通过 Delve（`dlv`，或 `GOFA_DLV`/`--dlv` 指定）驱动调试：
 
 1. 适配器为 `.gofa` 文件或包目录生成带 `//line` 的映射 Go 模块，并用 `go build -gcflags=all=-N -l` 构建调试二进制（临时目录在会话结束时清理）。
-2. 适配器把 `launch` 请求改写为 Delve 的 `exec` 调试；Delve 消费 `//line` 调试信息，因此断点、单步、调用栈与源码显示指向 `.gofa` 文件和行号，局部变量保持 Gofa 名称（默认隐藏 `__gofa` 后接数字的临时变量）。
+2. 适配器把 `launch` 请求改写为 Delve 的 `exec` 调试；Delve 消费 `//line` 调试信息，因此断点、单步、调用栈与源码显示指向 `.gofa` 文件和行号，局部变量保持 Gofa 名称（默认隐藏 `__gofa123` 这类临时变量、错误传播用的 `__gofaZero` 和 `__gofaZero0` 等零值，以及 `__gofaArg0` 等回调适配器参数）。
 3. VS Code 扩展贡献 `gofa` 调试类型；打开 Gofa 项目后创建 `type: "gofa"` 的启动配置，`program` 为 `.gofa` 文件或包目录，可选 `args`、`cwd`、`stopOnEntry`、`env`。
 4. 依赖：需要在本机安装 Delve（`dlv`）并确保可执行文件能被 `gofa dap` 找到。构建失败会直接作为 `launch` 错误返回，并在调试控制台显示编译诊断。
 

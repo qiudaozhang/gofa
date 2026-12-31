@@ -210,7 +210,19 @@ func formatMethod(f *function, b bindings) string {
 		}
 		params = append(params, name+": "+b.apply(p.typ).String())
 	}
-	detail := "fn " + f.name + "(" + strings.Join(params, ", ") + ")"
+	detail := "fn " + f.name
+	if len(f.generic) > 0 {
+		var types []string
+		for _, p := range f.generic {
+			name := p.name
+			if constraint := b.apply(p.typ).String(); constraint != "any" {
+				name += ": " + constraint
+			}
+			types = append(types, name)
+		}
+		detail += "<" + strings.Join(types, ", ") + ">"
+	}
+	detail += "(" + strings.Join(params, ", ") + ")"
 	if !f.result.IsZero() {
 		detail += " -> " + b.apply(f.result).String()
 	}

@@ -81,7 +81,7 @@ func (g *lowerer) receiveExpr(s statement) (irExpr, Type) {
 	if !ok || dir == chanSend {
 		fail(s.pos, "receive requires a readable channel")
 	}
-	if len(s.names) != 0 && len(s.names) != 2 {
+	if len(s.names) != 0 && len(s.names) != 2 && !(s.op == ":=" && len(s.names) == 1) {
 		fail(s.pos, "receive requires (value, ok)")
 	}
 	return irUnary{op: "<-", x: ch.code}, elem
@@ -91,7 +91,9 @@ func (g *lowerer) bindReceive(s statement, elem Type) {
 		return
 	}
 	g.bind(s.names[0], elem, s.mutable)
-	g.bind(s.names[1], typeBasic("bool"), s.mutable)
+	if len(s.names) == 2 {
+		g.bind(s.names[1], typeBasic("bool"), s.mutable)
+	}
 }
 func (g *lowerer) concurrent(s statement) {
 	switch s.kind {
@@ -111,8 +113,7 @@ func (g *lowerer) concurrent(s statement) {
 		if len(s.names) == 0 {
 			g.emit(irExprStmt{recv})
 		} else {
-			g.emit(irAssign(":=", []irExpr{irIdent(s.names[0]), irIdent(s.names[1])}, []irExpr{recv}))
-			g.bindReceive(s, elem)
+			g.bindResults(s, []Type{elem, typeBasic("bool")}, []irExpr{recv})
 		}
 	case "select":
 		// Materialize channel and send expressions once in source order. Only the

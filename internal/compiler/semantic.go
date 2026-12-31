@@ -98,9 +98,43 @@ func (v *validator) function(f *function) {
 	v.generics = prevGenerics
 }
 
+// The RHS has already been resolved in the original scope. Only names
+// declared in this block are assignments; outer names are shadowed.
+func (v *validator) shortBindings(s *statement, scope *localScope) {
+	seen := map[string]bool{}
+	fresh := false
+	s.reused = make([]bool, len(s.names))
+	for i, name := range s.names {
+		if name == "_" {
+			continue
+		}
+		pos := s.bindingPos[i]
+		if seen[name] {
+			v.diags.reportCode(pos, CodeSemanticError, "repeated name %s on left side of :=", name)
+			continue
+		}
+		seen[name] = true
+		if decl, ok := scope.names[name]; ok {
+			s.reused[i] = true
+			v.c.use(name, LocalSymbol, decl, pos, false, false)
+		} else {
+			fresh = true
+			v.declareFrom(scope, name, pos, s.valueEnd, false)
+		}
+	}
+	if !fresh {
+		v.diags.reportCode(s.pos, CodeSemanticError, "no new variables on left side of :=")
+	}
+}
+
 func (v *validator) block(body []statement, scope *localScope) {
 	for i := range body {
 		s := &body[i]
+		if s.op == ":=" {
+			v.expr(s.value, scope)
+			v.shortBindings(s, scope)
+			continue
+		}
 		switch s.kind {
 		case "let":
 			if !s.typ.IsZero() {
@@ -129,8 +163,12 @@ func (v *validator) block(body []statement, scope *localScope) {
 				switch arm.kind {
 				case "receive":
 					v.expr(arm.value, scope)
-					for i, name := range arm.names {
-						v.declare(child, name, arm.bindingPos[i])
+					if arm.op == ":=" {
+						v.shortBindings(&arm, child)
+					} else {
+						for i, name := range arm.names {
+							v.declare(child, name, arm.bindingPos[i])
+						}
 					}
 				case "send":
 					v.expr(arm.target, scope)
@@ -197,7 +235,7 @@ func (v *validator) expr(e *expr, scope *localScope) {
 		switch e.kind {
 		case "match":
 			v.matchExpr(e, scope)
-		case "list", "map":
+		case "list", "map", "tuple":
 			for _, a := range e.args {
 				v.expr(a, scope)
 			}

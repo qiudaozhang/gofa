@@ -169,7 +169,19 @@ func (g *lowerer) prepareCall(e *expr, callee irExpr, pkg string) irCall {
 	o := operands{g: g}
 	kind := e.call.kind
 	capture := kind == callGoValue || kind == callGoMethod || kind == callFunctionValue || kind == callGofaMethod
-	if capture {
+	genericMethod := kind == callGofaMethod && e.target.genericMethod()
+	if genericMethod {
+		// Capture self before evaluating arguments, just like a method value.
+		sel, ok := callee.(irSelector)
+		if !ok {
+			fail(e.pos, "missing receiver for generic method %s", e.target.name)
+		}
+		recv := sel.x
+		if e.target.mutable {
+			recv = irUnary{op: "&", x: recv, paren: true}
+		}
+		o.add(recv)
+	} else if capture {
 		o.add(callee)
 	}
 	g.appendCallArgs(&o, e, pkg)
@@ -183,6 +195,22 @@ func (g *lowerer) prepareCall(e *expr, callee irExpr, pkg string) irCall {
 			ordered[i] = args[pos]
 		}
 		args = ordered
+	}
+	if genericMethod {
+		name := e.target.goName()
+		if pkg != "" {
+			name = pkg + "." + name
+		}
+		_, receiverArgs, _ := e.base.typ.Instance()
+		var concrete []string
+		for _, arg := range receiverArgs {
+			concrete = append(concrete, arg.String())
+		}
+		for _, tp := range e.target.generic {
+			concrete = append(concrete, e.instance[tp.name].String())
+		}
+		args = append([]irExpr{callee}, args...)
+		callee = irTypeApply{base: qualifiedIRName(name), args: concrete}
 	}
 	return irCall{callee: callee, args: args, ellipsis: e.spread}
 }

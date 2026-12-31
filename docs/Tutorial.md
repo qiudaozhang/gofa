@@ -54,7 +54,8 @@ fn main() {
 ## 2. 变量、常量、类型与字符串
 
 - `let name = expr`：不可变绑定，默认会从右侧推导类型。
-- `var name = expr`：可变绑定，可以重新赋值。
+- `var name = expr` 和 `name := expr` 都声明可变局部变量，编译器从右侧推断类型。
+- `x, y := 2, x` 先读取原来的 `x`。如果当前块已有可变的 `x`，这行会更新它并新建 `y`。如果只有外层有 `x`，这行会在当前块新建两个变量。
 - `let name: T = expr` / `var name: T = expr`：需要明确类型时写类型标注。
 - `const name = expr`：顶层常量，只能在文件顶层声明。
 - 基本类型：`int`、`i64`、`int8`…`uint64`、`float64`、`float32`、`bool`、`string`、`byte`、`rune`。
@@ -86,7 +87,7 @@ C:\temp\notes
 
 注意：
 
-- `let` 不能再赋值；需要改变值时用 `var`。
+- `let` 不能再赋值。需要改变值时用 `var` 或 `:=` 声明。
 - 字符串用双引号或反引号，字符用单引号：`'a'` 是 `rune`。
 - 嵌套插值可以直接在 `${...}` 中写字符串和花括号，例如 `"${text.join(["a", "b"], "-")}"`。
 
@@ -137,7 +138,7 @@ fn main() {
 - 语句级 `if` 同样支持 `else if` 链。
 - `for value in list { ... }` 遍历集合；`for n in 1..=4 { ... }` 遍历闭区间，`1..<4` 是左闭右开。
 - 需要索引时用 `.enumerated()`：`for (index, value) in values.enumerated()`。
-- 条件循环可写 `for cond { ... }`；无限循环写 `loop { ... }`。
+- 条件循环可写 `for cond { ... }`；无限循环用 `for { ... }`，原有 `loop { ... }` 仍有效。
 - `break`/`continue` 可用于 `loop` 和 `for` 循环。
 
 ```gofa runnable
@@ -170,7 +171,7 @@ fn main() {
     }
 
     var countdown = 3
-    loop {
+    for {
         if countdown == 0 {
             break
         }
@@ -526,16 +527,21 @@ import gofa "lib"               // 项目内 Gofa 包（相对模块根）
 import std "text"               // 内嵌标准库
 ```
 
-默认命名空间取导入路径的最后一段：`import "net/http"` 用 `http.*`，`import std "text"` 用 `text.*`，`import gofa "lib"` 用 `lib.*`。需要改名字时写 `as 别名`（例如 `import std "text" as strings`）；`_` 表示只加载包不使用其名称。
+默认命名空间取导入路径的最后一段：`import "net/http"` 用 `http.*`，`import std "text"` 用 `text.*`，`import gofa "lib"` 用 `lib.*`。别名可写在路径前，如 `import f "fmt"` 或 `import std t "text"`。原有 `import std "text" as t` 仍有效。`_` 表示只加载包不使用其名称。
 
 测试写在 `*_test.gofa` 中，用 `test "名称" { ... }` 和 `assert`：
 
 ```gofa
 // main_test.gofa
+import "strconv"
+
 test "answer" {
     assert 21 * 2 == 42
+    assert throws strconv.Atoi("bad")
 }
 ```
+
+`assert throws` 只调用一次。若转换成功，测试失败。需要检查错误时可追加 `catch err { assert "${err}" != "" }`。
 
 运行 `gofa check --tests .`、`gofa test .` 或 `gofa test -race ./...`。`import gofa "lib"` 的路径规则是相对模块根；如果模块根在上一级目录，要写完整路径如 `import gofa "app/lib"`。Go 依赖整理用 `gofa tidy`，离线打包用 `gofa vendor`，详见[版本对应与本地安装包](Versioning.md)和 [M19 记录](Engineering-M19.md)。
 
@@ -624,14 +630,14 @@ fn main() {
 
 | 你想做的事 | 正确写法 | 常见错误 |
 |---|---|---|
-| 声明变量 | `let x = 1` / `var x = 1` | 用 `:=` 或 `var x int`（那是 Go） |
+| 声明变量 | `let x = 1` / `var x = 1` / `x := 1` | 写成 `var x int`，或用 `:=` 重复声明同一块中的单个变量 |
 | 修改函数参数 | `fn f(mut x: int)`，调用 `f(mut a)` | 忘了在调用点写 `mut` |
 | 函数返回 | `fn f() -> int`，返回值写 `return 1` 或 `=> 1` | 公开函数省略返回类型 |
 | 可能失败 | `fn f() -> T throws`，调用 `let x = f()` | 未声明 `throws` 且未处理错误 |
 | 忽略结果 | `discard f()` 或 `f()`，两者都检查错误 | 用 `_ = f()` |
 | 条件 | `if x > 0 { ... }` | 给条件加括号 `if (x > 0)` |
 | 多分支条件 | 有值/语句级 `if` 均可写 `else if` | — |
-| 循环 | `for x in xs { ... }`、`for i in 0..<3 { ... }`、`for cond { ... }`、`loop { ... }`；各类循环都支持 `break`/`continue` | — |
+| 循环 | `for x in xs { ... }`、`for i in 0..<3 { ... }`、`for cond { ... }`、`for { ... }`；各类循环都支持 `break`/`continue` | — |
 | Map 字面量 | `var m: Map<string, int> = { "a": 1 }` | 写 `Map<string, int> { "a": 1 }` |
 | 取 Map 值 | `m["a"] ?? 0` 或 `let (v, ok) = m.getEntry("a")` | 把 `getEntry` 当普通表达式用 |
 | 枚举匹配 | `match` 覆盖所有分支，块末表达式提供结果 | 把带守卫的分支当作兜底 |

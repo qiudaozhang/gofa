@@ -188,6 +188,8 @@ func (g *lowerer) block(body []statement, yield *value) bool {
 		case "discard", "expr", "expectThrow":
 			if yield != nil && i == len(body)-1 && s.kind == "expr" {
 				v := g.expected(s.value, yield.typ)
+				// An inner call can emit its own line before the branch result.
+				g.mark(s.pos)
 				g.emit(irOne("=", yield.code, v.code))
 				return false
 			}

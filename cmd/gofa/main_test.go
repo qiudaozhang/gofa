@@ -596,3 +596,38 @@ func TestPersistentFunctionCacheCLI(t *testing.T) {
 	}
 	checkFiles(0)
 }
+
+func TestLintOptIn(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "main.gofa")
+	for name, src := range map[string]string{"go.mod": "module example.org/lint\n\ngo 1.23\n", "main.gofa": `import "strconv"
+fn main() { n, _ := strconv.Atoi("bad") println(n) }`, "main_test.gofa": `test "bad" { expectThrow strconv.Atoi("bad") }`} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		args            []string
+		warnings, hints int
+	}{
+		{[]string{"check", file}, 0, 0},
+		{[]string{"check", "--lint", file}, 1, 0},
+		{[]string{"check", "--lint", root}, 1, 0},
+		{[]string{"check", "--lint", "--tests", filepath.Join(root, "...")}, 1, 1},
+	} {
+		log, err := os.CreateTemp(t.TempDir(), "stderr")
+		if err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			old := os.Stderr
+			defer func() { os.Stderr = old; log.Close() }()
+			os.Stderr = log
+			err = execute(tc.args)
+		}()
+		data, readErr := os.ReadFile(log.Name())
+		if err != nil || readErr != nil || strings.Count(string(data), "warning [gofa.ignored-go-error]") != tc.warnings || strings.Count(string(data), "hint [gofa.migrate-expectThrow]") != tc.hints {
+			t.Fatalf("%v: %v %v %s", tc.args, err, readErr, data)
+		}
+	}
+}

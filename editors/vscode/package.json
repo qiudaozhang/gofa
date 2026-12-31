@@ -64,6 +64,11 @@
           "scope": "machine",
           "description": "Gofa executable on PATH or absolute path to bin/gofa."
         },
+        "gofa.lint": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show optional Go error warnings, style hints and migration quick fixes. Reload the window after changing this setting."
+        },
         "gofa.checkOnSave": {
           "type": "boolean",
           "default": true,

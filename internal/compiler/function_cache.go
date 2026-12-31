@@ -126,11 +126,6 @@ func (c *compiler) replayFunction(f *function, entry *functionCacheEntry) {
 	if !f.explicit {
 		f.result = c.results[f]
 	}
-	if f.owner != "" {
-		if rec := c.syms.lookupRecord(f.owner); rec != nil {
-			f.generic = rec.generic
-		}
-	}
 	for path, alias := range entry.Imports {
 		c.imports[path] = alias
 	}
