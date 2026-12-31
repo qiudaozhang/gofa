@@ -464,7 +464,7 @@ none
 no user
 ```
 
-Go 返回的指针、接口、切片、映射、通道、函数值都会自动转成可选值。`let data = os.ReadFile(path)` 在错误传播后得到 `List<byte>?`。如果缺失和空文件在业务上等价，可以写 `let data = os.ReadFile(path) ?? []`。
+Go 返回的指针、接口、切片、映射、通道、函数值保持 Go 类型和 nil 语义，不自动转成 `T?`。`let data = os.ReadFile(path)` 在错误传播后得到 `List<byte>`；需要检查 Go 指针或接口是否为 nil 时写 `if x != nil`。
 
 ## 10. 接口与泛型
 

@@ -48,8 +48,8 @@ func (c *compiler) emitData(src *strings.Builder, prog program) {
 		}
 		fmt.Fprintln(src, "}")
 	}
-	if c.helpers["option"] || strings.Contains(src.String(), "__gofaOption[") || hasOptional(c.generated) {
-		src.WriteString("type __gofaOption[T any] struct{item T; ok bool}\n")
+	if c.helpers["option"] || strings.Contains(src.String(), "GofaOption[") || hasOptional(c.generated) {
+		src.WriteString("type GofaOption[T any] struct{item T; ok bool}\n")
 	}
 	for _, h := range helpers {
 		if c.helpers[h.name] {
@@ -59,7 +59,7 @@ func (c *compiler) emitData(src *strings.Builder, prog program) {
 }
 func hasOptional(src map[string]string) bool {
 	for _, s := range src {
-		if strings.Contains(s, "__gofaOption[") {
+		if strings.Contains(s, "GofaOption[") {
 			return true
 		}
 	}
@@ -121,6 +121,9 @@ func (g *lowerer) expected(e *expr, typ Type) value {
 		v = g.eval(e)
 	}
 	if optional && !v.typ.IsOptional() {
+		if v.typ.IsGoNilable() {
+			return goOption(v.code, typ)
+		}
 		return value{irComposite{typ: typ.String(), fields: []irField{{key: "item", value: v.code}, {key: "ok", value: irLit{"true"}}}}, typ}
 	}
 	return v

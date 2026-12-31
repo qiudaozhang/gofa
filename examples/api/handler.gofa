@@ -13,9 +13,7 @@ fn listTasks(w: http.ResponseWriter, r: http.Request) {
         http.Error(w, "编码失败", 500)
         return
     }
-    if let headers = w.Header() {
-        headers.Set("Content-Type", "application/json")
-    }
+    w.Header().Set("Content-Type", "application/json")
     w.Write(data) catch err {
         println("响应写入失败", err)
         0

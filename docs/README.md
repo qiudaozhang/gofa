@@ -15,6 +15,7 @@
 7. [诊断与故障排查手册](Diagnostics.md)：诊断格式与符号标识、快速修复、取消恢复与运行时堆栈定位。
 8. [架构说明](Architecture.md)：编译器分层、包加载、模块工作区/vendor 环境、类型系统、IR、后端验证、缓存与 LSP 结构。
 9. [语言设计草案](Gofa-Design-v0.1.md)：目标语言规范、完整示例、语法与设计取舍；其中包含尚未实现的提案语法。
+10. [定位准则](Positioning.md)：Go 生态兼容与语法独立的边界、设计审查问题和当前约束。
 10. [工程里程碑记录](#工程里程碑记录)：各阶段验收内容、设计决定和测试覆盖。
 11. [发展路线图](Roadmap.md) · M21 后的 Beta 迭代、外部试用、兼容性冻结与 1.0 验收条件。
 12. [版本对应与本地安装包](Versioning.md)：组件版本唯一来源（当前 `0.0.14-beta`，`0.0.x-beta` 预览线）、Go/平台要求与本地打包安装流程。
@@ -38,6 +39,7 @@
 |---|---|
 | [Architecture.md](Architecture.md) | 编译器管线、源码/Go 包模型、工作区与 vendor 环境、类型检查与合成 `go/types`、lowering/IR、Go 后端、诊断、增量缓存、构建缓存、LSP 与后续扩展点 |
 | [Gofa-Design-v0.1.md](Gofa-Design-v0.1.md) | 语言设计草案与目标规范：语法、错误/缺值、结构体/接口/泛型、枚举、集合、Go 互操作、并发、模块、工具和交付顺序 |
+| [Positioning.md](Positioning.md) | 定位准则：Go 生态兼容与语法独立的边界、设计审查问题、当前约束 |
 | [Standard-Library.md](Standard-Library.md) | 标准库预览：`import std` 命名空间、M17/M18 包的公开 API、边界用例、失败语义、复制/共享说明与 Go 对应 |
 
 ## 工程里程碑记录

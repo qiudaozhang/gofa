@@ -3,9 +3,12 @@ import "net/http/httptest"
 test "GET /tasks" {
     register()
     let req = httptest.NewRequest("GET", "/tasks", nil)
-    let rec = httptest.NewRecorder() ?? throw error("missing Go value")
-    (http.DefaultServeMux ?? throw error("missing router")).ServeHTTP(rec, req)
+    let rec = httptest.NewRecorder()
+    if http.DefaultServeMux == nil {
+        throw error("missing router")
+    }
+    http.DefaultServeMux.ServeHTTP(rec, req)
     assert rec.Code == 200
-    assert (rec.Header() ?? throw error("missing headers")).Get("Content-Type") == "application/json"
-    assert (rec.Body ?? throw error("missing body")).String() == "[\"更新文档\",\"修复登录\",\"补测试\"]"
+    assert rec.Header().Get("Content-Type") == "application/json"
+    assert rec.Body.String() == "[\"更新文档\",\"修复登录\",\"补测试\"]"
 }

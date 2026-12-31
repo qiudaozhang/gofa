@@ -26,7 +26,7 @@ fn read(raw: any) -> int throws {
 
 fn main() throws {
     let db: *sql.DB? = nil
-    let ctx = context.Background() ?? throw error("missing context")
+    let ctx = context.Background()
     println(db == nil, inspect("ok"), inspect(3), ctx.Value("absent") == nil)
     let row: Map<string, any> = {"id": 7}
     let rows: List<any> = [row]

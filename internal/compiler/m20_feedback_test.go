@@ -72,7 +72,7 @@ fn handle(w: http.ResponseWriter?, r: *http.Request?) {
 
 fn main() {
     let mux = http.NewServeMux()
-    if let router = mux { router.HandleFunc("/", handle) }
+    if mux != nil { mux.HandleFunc("/", handle) }
     println(mux != nil)
 }
 `)
@@ -111,11 +111,11 @@ replace example.org/errhelper => ./helper
 	put(t, filepath.Join(root, "main.gofa"), `import "example.org/errhelper"
 
 fn fail() throws {
-    throw (errhelper.Err("boom") ?? error("missing"))
+    throw errhelper.Err("boom")
 }
 
 fn main() throws {
-    let e = errhelper.Err("from helper") ?? throw error("missing Go value")
+    let e = errhelper.Err("from helper")
     println(e.Error())
     errhelper.Quiet()
     fail() catch err {
@@ -194,7 +194,7 @@ struct App {
 
 fn newMux() -> *http.ServeMux throws {
     let app = App { prefix: "missing" }
-    let mux = http.NewServeMux() ?? throw error("missing mux")
+    let mux = http.NewServeMux()
     mux.HandleFunc("/hello", app.hello)
     return mux
 }
@@ -262,7 +262,10 @@ fn requireMux(mux: *http.ServeMux?) -> *http.ServeMux throws {
     return mux ?? throw error("missing")
 }
 fn main() throws {
-    let mux = http.NewServeMux() ?? throw error("unexpected")
+    let mux = http.NewServeMux()
+    if mux == nil {
+        throw error("unexpected")
+    }
     println(requireMux(mux) == mux)
     let fallback = requireMux(nil) catch err {
         println(err)

@@ -101,7 +101,11 @@ func TestHTTPHandlerInterfaceCallbackRuntime(t *testing.T) {
 	put(t, filepath.Join(root, "main.gofa"), `import "net/http"
 
 fn handle(w: http.ResponseWriter, r: http.Request) {
-    let data = bytes("ok:" + (r.URL?.Path ?? ""))
+    var path = ""
+    if r.URL != nil {
+        path = r.URL.Path
+    }
+    let data = bytes("ok:" + path)
     w.Write(data) catch err {
         println(err)
         0

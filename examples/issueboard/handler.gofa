@@ -40,7 +40,7 @@ struct Store {
         var title = ""
         var priority = 0
         var closed = false
-        let row = self.db.QueryRowContext(ctx, "SELECT title, priority, closed FROM issues WHERE id = ?", id) ?? throw error("missing row")
+        let row = self.db.QueryRowContext(ctx, "SELECT title, priority, closed FROM issues WHERE id = ?", id)
         row.Scan(mut title, mut priority, mut closed) catch err {
             if errors.Is(err, sql.ErrNoRows) {
                 return IssueLookup { issue: Issue { id: "", title: "", priority: 0, closed: false }, found: false }
@@ -52,15 +52,15 @@ struct Store {
 
     fn handle(w: http.ResponseWriter, r: http.Request) throws {
         if !collections.within(r.Method, ["POST", "GET", "PATCH"]) {
-            (w.Header() ?? throw error("missing headers")).Set("Allow", "GET, POST, PATCH")
+            w.Header().Set("Allow", "GET, POST, PATCH")
             http.Error(w, "unsupported method", 405)
             return
         }
         let parent = r.Context()
         let (maybeCtx, maybeCancel) = gocontext.WithTimeout(parent, 2 * time.Second)
-        let cancel = maybeCancel ?? throw error("missing cancel function")
+        let cancel = maybeCancel
         defer cancel()
-        let ctx = maybeCtx ?? throw error("missing context")
+        let ctx = maybeCtx
         self.serveRequest(ctx, w, r) catch err {
             let status = if errors.Is(err, gocontext.DeadlineExceeded) {
                 504
@@ -74,8 +74,11 @@ struct Store {
     }
 
     fn serveRequest(ctx: gocontext.Context, w: http.ResponseWriter, r: http.Request) -> () throws {
-        let requestURL = r.URL ?? throw error("missing URL")
-        let query = requestURL.Query() ?? throw error("missing query")
+        let requestURL = r.URL
+        if requestURL == nil {
+            throw error("missing URL")
+        }
+        let query = requestURL.Query()
         if r.Method == "POST" {
             let title = strings.TrimSpace(query.Get("title"))
             let raw = collections.first<string>(query["priority"] ?? ["3"]) ?? "3"
@@ -86,7 +89,7 @@ struct Store {
             }
             let requested = strings.TrimSpace(query.Get("id"))
             let id = if requested == "" { uuid.NewString() } else { requested }
-            let result = self.db.ExecContext(ctx, "INSERT INTO issues(id, title, priority) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING", id, title, priority) ?? throw error("missing result")
+            let result = self.db.ExecContext(ctx, "INSERT INTO issues(id, title, priority) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING", id, title, priority)
             let changed = result.RowsAffected()
             if changed == 1 {
                 respond(w, 201, Issue { id, title, priority, closed: false })
@@ -116,7 +119,7 @@ struct Store {
         }
         var issue = lookup.issue
         if r.Method == "PATCH" {
-            let result = self.db.ExecContext(ctx, "UPDATE issues SET closed = 1 WHERE id = ? AND closed = 0", id) ?? throw error("missing result")
+            let result = self.db.ExecContext(ctx, "UPDATE issues SET closed = 1 WHERE id = ? AND closed = 0", id)
             let changed = result.RowsAffected()
             if changed == 0 {
                 http.Error(w, "already closed", 409)
@@ -129,7 +132,7 @@ struct Store {
 }
 
 fn openStore(path: string) -> Store throws {
-    let db = sql.Open("sqlite", path) ?? throw error("missing database")
+    let db = sql.Open("sqlite", path)
     db.SetMaxOpenConns(1)
     db.Ping()
     let store = Store { db: db }
@@ -158,7 +161,7 @@ struct App {
 
 fn respond(w: http.ResponseWriter, status: int, issue: Issue) throws {
     let body = json.Marshal(issue)
-    (w.Header() ?? throw error("missing headers")).Set("Content-Type", "application/json")
+    w.Header().Set("Content-Type", "application/json")
     w.WriteHeader(status)
     w.Write(body) catch err {
         println(err)

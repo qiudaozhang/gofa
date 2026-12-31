@@ -28,7 +28,10 @@ fn unwrapContext(ctx: Context) -> gocontext.Context throws {
 pub fn withCancel(parent: Context) -> Cancel throws {
     let base = unwrapContext(parent)
     let (rawContext, stopFunc) = gocontext.WithCancel(base)
-    return Cancel { context: Context { inner: rawContext }, stopFunc: stopFunc ?? throw error("missing cancel function") }
+    if stopFunc == nil {
+        throw error("missing cancel function")
+    }
+    return Cancel { context: Context { inner: rawContext }, stopFunc: stopFunc }
 }
 
 pub fn withTimeout(parent: Context, milliseconds: i64) -> Cancel throws {
@@ -39,7 +42,10 @@ pub fn withTimeout(parent: Context, milliseconds: i64) -> Cancel throws {
     let durationText = strconv.FormatInt(milliseconds, 10) + "ms"
     let span = gotime.ParseDuration(durationText)
     let (rawContext, stopFunc) = gocontext.WithTimeout(base, span)
-    return Cancel { context: Context { inner: rawContext }, stopFunc: stopFunc ?? throw error("missing cancel function") }
+    if stopFunc == nil {
+        throw error("missing cancel function")
+    }
+    return Cancel { context: Context { inner: rawContext }, stopFunc: stopFunc }
 }
 
 pub fn isDone(ctx: Context) -> bool {
@@ -61,9 +67,19 @@ pub fn isCanceled(err: error) -> bool {
     return goerrors.Is(err, gocontext.Canceled) || goerrors.Is(err, gocontext.DeadlineExceeded)
 }
 
-pub fn canceled() -> error => gocontext.Canceled ?? error("context canceled")
+pub fn canceled() -> error {
+    if gocontext.Canceled != nil {
+        return gocontext.Canceled
+    }
+    return error("context canceled")
+}
 
-pub fn deadlineExceeded() -> error => gocontext.DeadlineExceeded ?? error("context deadline exceeded")
+pub fn deadlineExceeded() -> error {
+    if gocontext.DeadlineExceeded != nil {
+        return gocontext.DeadlineExceeded
+    }
+    return error("context deadline exceeded")
+}
 
 pub fn contextOf(cancel: Cancel) -> Context => cancel.context
 

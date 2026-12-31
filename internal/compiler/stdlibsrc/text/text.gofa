@@ -23,7 +23,7 @@ pub fn cut(value: string, separator: string) -> CutResult {
     return CutResult { before: before, after: after, found: found }
 }
 
-pub fn split(value: string, separator: string) -> List<string> => strings.Split(value, separator) ?? []
+pub fn split(value: string, separator: string) -> List<string> => strings.Split(value, separator)
 
 pub fn splitLines(value: string) -> List<string> {
     if value == "" {

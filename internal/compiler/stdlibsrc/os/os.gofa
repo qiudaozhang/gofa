@@ -2,7 +2,7 @@ package os
 
 import "os" as goos
 
-pub fn args() -> List<string> => goos.Args ?? []
+pub fn args() -> List<string> => goos.Args
 
 pub fn executable() -> string throws {
     let path = goos.Executable()

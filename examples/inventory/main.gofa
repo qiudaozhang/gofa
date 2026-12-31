@@ -99,7 +99,10 @@ fn writeOutput(ctx: context.Context, outputPath: string, content: string) -> () 
     }
     context.check(ctx)
     let directory = path.dir(outputPath)
-    let temporary = goos.CreateTemp(directory, ".inventory-*.tmp") ?? throw error("missing temporary file")
+    let temporary = goos.CreateTemp(directory, ".inventory-*.tmp")
+    if temporary == nil {
+        throw error("missing temporary file")
+    }
     let temporaryPath = temporary.Name()
     defer discard goos.Remove(temporaryPath)
     temporary.Close()

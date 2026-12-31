@@ -32,7 +32,10 @@ fn main() throws {
     let app = lib.App {}
     http.HandleFunc("/", app.serve)
     let w = httptest.NewRecorder()
-    let mux = http.DefaultServeMux ?? throw error("missing mux")
+    let mux = http.DefaultServeMux
+    if mux == nil {
+        throw error("missing mux")
+    }
     mux.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
     let (count, writeErr) = raw httptest.NewRecorder().Write(bytes("ok"))
     if writeErr != nil { throw writeErr }

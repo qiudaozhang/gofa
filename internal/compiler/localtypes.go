@@ -229,7 +229,7 @@ func (c *compiler) buildLocalEnum(name string) error {
 	return nil
 }
 
-// localOptionOrigin builds the synthetic go/types view of __gofaOption[T].
+// localOptionOrigin builds the synthetic go/types view of GofaOption[T].
 // The runtime declaration is emitted by emitData with the same field layout,
 // so values of optional types can cross Go generic boundaries.
 func (c *compiler) localOptionOrigin() (*types.Named, error) {
@@ -239,7 +239,7 @@ func (c *compiler) localOptionOrigin() (*types.Named, error) {
 	if c == nil || c.localPkg == nil {
 		return nil, fmt.Errorf("no local package for optional type")
 	}
-	obj := types.NewTypeName(token.NoPos, c.localPkg, "__gofaOption", nil)
+	obj := types.NewTypeName(token.NoPos, c.localPkg, "GofaOption", nil)
 	named := types.NewNamed(obj, nil, nil)
 	tp := types.NewTypeParam(types.NewTypeName(token.NoPos, c.localPkg, "T", nil), types.Universe.Lookup("any").Type())
 	named.SetTypeParams([]*types.TypeParam{tp})
@@ -251,7 +251,7 @@ func (c *compiler) localOptionOrigin() (*types.Named, error) {
 	return named, nil
 }
 
-// localOptionType maps a Gofa optional type to __gofaOption[T] for go/types.
+// localOptionType maps a Gofa optional type to GofaOption[T] for go/types.
 func (c *compiler) localOptionType(t Type, subst map[string]types.Type) (types.Type, error) {
 	elem, ok := t.OptionalElem()
 	if !ok {
@@ -300,7 +300,7 @@ func (c *compiler) isLocalOptionNamed(t types.Type) bool {
 	if c.localOption != nil && named.Origin() == c.localOption {
 		return true
 	}
-	return c.localPkg != nil && named.Obj().Pkg() == c.localPkg && named.Obj().Name() == "__gofaOption"
+	return c.localPkg != nil && named.Obj().Pkg() == c.localPkg && named.Obj().Name() == "GofaOption"
 }
 
 func (c *compiler) buildLocalInterface(name string) error {

@@ -2,24 +2,20 @@ import "net/http/httptest"
 import "context" as gocontext
 
 fn request(app: App, method: string, url: string, status: int) -> string throws {
-    let w = httptest.NewRecorder() ?? throw error("missing recorder")
-    let r = httptest.NewRequest(method, url, nil) ?? throw error("missing request")
+    let w = httptest.NewRecorder()
+    let r = httptest.NewRequest(method, url, nil)
     app.serve(w, r)
     if w.Code != status {
-        throw error("unexpected HTTP status ${w.Code} for ${method} ${url}: ${(w.Body ?? throw error("missing body")).String()}")
+        throw error("unexpected HTTP status ${w.Code} for ${method} ${url}: ${w.Body.String()}")
     }
-    return (w.Body ?? throw error("missing body")).String()
+    return w.Body.String()
 }
 
 fn sendStatus(app: App, method: string, url: string, results: Send<int>) {
-    if let w = httptest.NewRecorder() {
-        if let r = httptest.NewRequest(method, url, nil) {
-            app.serve(w, r)
-            results <- w.Code
-            return
-        }
-    }
-    results <- 0
+    let w = httptest.NewRecorder()
+    let r = httptest.NewRequest(method, url, nil)
+    app.serve(w, r)
+    results <- w.Code
 }
 
 test "工单持久化、幂等重复提交与重复关闭" {
@@ -55,25 +51,23 @@ test "初始化生命周期、超时、取消与关闭" {
     let app = App { store: store }
     request(app, "POST", "/issues?title=live", 201)
 
-    let (expiredCtx, maybeStopExpired) = gocontext.WithTimeout(gocontext.Background(), 0)
-    let stopExpired = maybeStopExpired ?? throw error("missing cancel function")
+    let (expiredCtx, stopExpired) = gocontext.WithTimeout(gocontext.Background(), 0)
     defer stopExpired()
-    let expiredReq = (httptest.NewRequest("GET", "/issues?id=missing", nil) ?? throw error("missing request")).WithContext(expiredCtx) ?? throw error("missing request")
-    let expiredRec = httptest.NewRecorder() ?? throw error("missing recorder")
+    let expiredReq = httptest.NewRequest("GET", "/issues?id=missing", nil).WithContext(expiredCtx)
+    let expiredRec = httptest.NewRecorder()
     app.serve(expiredRec, expiredReq)
     assert expiredRec.Code == 504
 
-    let (canceledCtx, maybeStopCanceled) = gocontext.WithCancel(gocontext.Background())
-    let stopCanceled = maybeStopCanceled ?? throw error("missing cancel function")
+    let (canceledCtx, stopCanceled) = gocontext.WithCancel(gocontext.Background())
     stopCanceled()
-    let canceledReq = (httptest.NewRequest("GET", "/issues?id=missing", nil) ?? throw error("missing request")).WithContext(canceledCtx) ?? throw error("missing request")
-    let canceledRec = httptest.NewRecorder() ?? throw error("missing recorder")
+    let canceledReq = httptest.NewRequest("GET", "/issues?id=missing", nil).WithContext(canceledCtx)
+    let canceledRec = httptest.NewRecorder()
     app.serve(canceledRec, canceledReq)
     assert canceledRec.Code == 503
 
     store.close()
-    let closedReq = httptest.NewRequest("GET", "/issues?id=missing", nil) ?? throw error("missing request")
-    let closedRec = httptest.NewRecorder() ?? throw error("missing recorder")
+    let closedReq = httptest.NewRequest("GET", "/issues?id=missing", nil)
+    let closedRec = httptest.NewRecorder()
     app.serve(closedRec, closedReq)
     assert closedRec.Code == 500
 }

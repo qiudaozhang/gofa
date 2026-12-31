@@ -7,7 +7,7 @@ import "io/fs" as gofs
 import "os"
 
 pub fn readText(path: string) -> string throws {
-    let data = os.ReadFile(path) ?? []
+    let data = os.ReadFile(path)
     return string(data)
 }
 
@@ -16,7 +16,7 @@ pub fn writeText(path: string, text: string) -> () throws {
 }
 
 pub fn readBytes(path: string) -> List<byte> throws {
-    return os.ReadFile(path) ?? []
+    return os.ReadFile(path)
 }
 
 pub fn writeBytes(path: string, data: List<byte>) -> () throws {
@@ -53,7 +53,10 @@ fn chunkBuffer(size: int) -> List<byte> {
 
 pub fn readBytesContext(ctx: context.Context, path: string) -> List<byte> throws {
     context.check(ctx)
-    let file = os.Open(path) ?? throw error("missing file")
+    let file = os.Open(path)
+    if file == nil {
+        throw error("missing file")
+    }
     defer file.Close() catch err {}
     let buffer = chunkBuffer(4096)
     var out: List<byte> = []
@@ -65,11 +68,11 @@ pub fn readBytesContext(ctx: context.Context, path: string) -> List<byte> throws
                 out.push(buffer[i])
             }
         }
-        if let cause = readErr {
-            if errors.Is(cause, goio.EOF) {
+        if readErr != nil {
+            if errors.Is(readErr, goio.EOF) {
                 break
             }
-            throw cause
+            throw readErr
         }
     }
     context.check(ctx)
@@ -83,7 +86,10 @@ pub fn readTextContext(ctx: context.Context, path: string) -> string throws {
 
 pub fn writeBytesContext(ctx: context.Context, path: string, data: List<byte>) -> () throws {
     context.check(ctx)
-    let file = os.Create(path) ?? throw error("missing file")
+    let file = os.Create(path)
+    if file == nil {
+        throw error("missing file")
+    }
     defer file.Close() catch err {}
     var offset = 0
     loop {
@@ -101,8 +107,8 @@ pub fn writeBytesContext(ctx: context.Context, path: string, data: List<byte>) -
         if written > 0 {
             offset += written
         }
-        if let cause = writeErr {
-            throw cause
+        if writeErr != nil {
+            throw writeErr
         }
         if written == 0 {
             throw error("write returned no progress")

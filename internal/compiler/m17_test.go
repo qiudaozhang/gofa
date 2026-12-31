@@ -46,11 +46,11 @@ fn main() throws {
     println(text.parseInt("-42"), text.formatInt(-42))
 
     let syntax = text.parseInt("x") catch err {
-        println(errors.is(err, strconv.ErrSyntax ?? throw error("missing syntax error")), errors.is(err, strconv.ErrRange ?? throw error("missing range error")))
+        println(errors.is(err, strconv.ErrSyntax), errors.is(err, strconv.ErrRange))
         0
     }
     let overflow = text.parseInt("999999999999999999999999") catch err {
-        println(errors.is(err, strconv.ErrSyntax ?? throw error("missing syntax error")), errors.is(err, strconv.ErrRange ?? throw error("missing range error")))
+        println(errors.is(err, strconv.ErrSyntax), errors.is(err, strconv.ErrRange))
         1
     }
     println(syntax, overflow)

@@ -27,8 +27,8 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 ### 显式错误与缺值
 
 - 函数用 `throws` 显式声明错误契约。调用失败时自动向上传播，也可用 `catch` 恢复或 `throw` 返回错误。
-- `T?`、`nil`、`if let`、`?.` 与惰性求值 `??` 区分“有效零值”和“缺失值”，禁止嵌套可选被静默压平；Go 可空返回值进入 Gofa 时自动转换为 `T?`，传回 Go 时自动还原。
-- `raw` 不会丢弃同时返回的有效数据与底层 `error`，适合文件和网络等 Go API；Go 单 `error` 返回在值上下文为 `error?`，在语句上下文保留 `throws` 检查。
+- `T?`、`nil`、`if let`、`?.` 与惰性求值 `??` 区分“有效零值”和“缺失值”，禁止嵌套可选被静默压平；Go 可空类型（指针、接口、切片、映射、通道、函数值）保持 Go 类型与 nil 语义，不自动包装为 `T?`。
+- `raw` 不会丢弃同时返回的有效数据与底层 `error`，适合文件和网络等 Go API；Go 单 `error` 返回在值上下文为 `error`，在语句上下文保留 `throws` 检查。
 - 迁移友好的语言便利项：顶层 `const`、rune 字面量、字符串 `.bytes()`/`.runes()`、开放切片、元组返回/解构（含 `throws` 元组）、`impl` 方法块、条件 `for`/`break`/`continue`、`else if` 与支持块分支的 `match`、插值内嵌字符串字面量与 `defer discard f()`。
 
 ### 清晰的类型、可变性与控制流
@@ -51,7 +51,7 @@ Gofa 的目标不是重新实现 C/Go 的运行时，而是改善 Go 之上的**
 - 本地结构体、枚举、接口、泛型实例和可选类型可作为 Go 泛型类型实参；本地方法可满足 `fmt.Stringer`、`comparable` 以及多方法 Go 接口约束（以显式结构体方法实现）。
 - Gofa 顶层函数、函数值、结构体方法值和 Lambda 可适配任意**单方法 Go 接口**，包括 `http.Handler`、`http.HandlerFunc` 及自定义 `Handler`/`Writer` 回调；Go 结构体函数字段、函数返回值等 Go 函数值也可直接调用。
 - 支持 `*T` 指针类型和跨包 Go 外部类型身份；推断到的 Go 类型自动导入对应包，未使用 Go 导入与测试失败映射回 `.gofa` 源位置。
-- 生成 Go 包可供 Go 调用方使用，保留公开函数、结构体、枚举和方法的 Go 导出形式；跨 Gofa 包的可选值通过 `GofaUnwrap`/`GofaMakeOption` 在函数、字段与容器边界转换，Go 调用方也可拆包/构造可选值。
+- 生成 Go 包可供 Go 调用方使用，保留公开函数、结构体、枚举和方法的 Go 导出形式；公开 Gofa 可选值表示为导出的 `GofaOption[T]`，提供 `GofaUnwrap`/`GofaMakeOption`/`GofaSome`/`GofaNone` 等边界辅助，Go 调用方可直接命名和操作。
 
 ### 可验证且有工具链支撑
 
@@ -71,7 +71,7 @@ Gofa 目前是**实验性语言和编译器项目**，以下场景不适合把 G
 - **要求变量面板完全隐藏生成临时变量的项目**：`gofa dap` 与 VS Code 调试配置已支持生产入口包和测试进程的 `.gofa` 断点、单步、调用栈与变量查看（需要本机 `dlv`，可由 `GOFA_DLV`/`--dlv` 指定），[测试调试](docs/Diagnostics.md#dap-调试)可按用例筛选，变量列表隐藏数字临时变量、错误传播零值和回调适配器参数，仍可能看到其他生成符号；运行时 panic 堆栈继续定位到 `.gofa` 源文件与行号。
 - **依赖完整 Go 泛型与回调边界的项目**：复杂 Go 联合/交叉约束已支持类型集满足性检查、Gofa 泛型运算符推导与指向实参/类型实参的本地化诊断，其余复杂泛型问题仍可能由 `go/types` 最终校验；多方法 Go 接口不能由单个函数/Lambda 适配；可变参数接口方法、Lambda 直接声明 `throws`、泛型接口约束上的回调推导仍有边界。
 - **把 Gofa 当成纯 Go 模块直接交给 Go 工具链管理**：Go 工具链不识别 `.gofa` 导入，直接运行 `go mod tidy` 或 `go mod vendor` 可能看不到仅在 Gofa 源码中使用的依赖；请使用 `gofa tidy`/`gofa vendor`（后者当前仅支持独立模块，工作区沿用 `go.work`/`go work vendor`）。任意 CGO 交叉编译环境也未全面验证。
-- **要求所有 Gofa 公共类型都成为通用 Go 公共 API 的库作者**：本地类型和可选类型主要用于 Gofa 与 Go 泛型互操作；可选标量在 Go 边界表示为不透明具名包装 `__gofaOption[T]`，不承诺任意第三方 Go 库理解其业务含义。
+- **要求所有 Gofa 公共类型都成为通用 Go 公共 API 的库作者**：本地类型和可选类型主要用于 Gofa 与 Go 泛型互操作；公开可选值在 Go 边界表示为 `GofaOption[T]`，不承诺任意第三方 Go 库理解其业务含义，面向 Go 的 API 优先使用 `(T, bool)` 或 `(T, error)`。
 - **对分配、延迟和生成代码形状极度敏感的底层库**：Gofa 的 lowering 会引入显式临时变量、辅助闭包和可选/集合包装，且没有“零开销抽象”承诺；关键路径应先检查 `gofa emit` 输出并做基准测试。
 - **依赖尚未实现的工具能力**：`gofa test` 只缓存成功结果，读取外部环境变量或网络/时间等非确定性测试需加 `--no-cache`；增量分析在包级缓存之上支持跨进程复用生成的 Go 函数（回调适配器和自动导入场景保守跳过），完整调试器和更细粒度 IDE 索引仍待后续里程碑。
 
@@ -180,7 +180,7 @@ Gofa 编译器是分层管线，I/O、语义检查、lowering 与 Go 后端相�
 
 - **诊断优先于生成**：解析、名称解析、类型检查和控制流检查尽量在 Gofa 源码层报告问题；生成 Go 后仍做一次 `go/types` 校验作为最终兜底。
 - **独立 IR**：lowering 负责错误传播、可选值、短路、模式匹配和循环等语义展开；Go 后端只渲染结构化 IR，不重新推导 Gofa 语义。
-- **合成 Go 类型视图**：为本地结构体、枚举、接口和 `__gofaOption[T]` 建立与生成 Go 布局一致的 `go/types` 视图，用于 Go 泛型与约束检查，不产生两套运行时表示。
+- **合成 Go 类型视图**：为本地结构体、枚举、接口和 `GofaOption[T]` 建立与生成 Go 布局一致的 `go/types` 视图，用于 Go 泛型与约束检查，不产生两套运行时表示。
 - **包级与函数级增量缓存**：LSP 检查器按包文件内容/overlay、本地依赖递归指纹、`go.mod`/`go.sum`、模块名和实际纳入的测试文件缓存成功与失败结果；包内未修改函数可跨进程复用生成的 Go、导入与辅助代码，结果类型来自本次检查，包声明、依赖或函数推断结果变化会使相关缓存失效；hover 类型和补全复用同一缓存。
 - **函数快照**：默认按包启用，128 至 4096 个函数时保存到用户缓存目录。可用 `GOFA_CACHE_DIR` 指定可信目录，`GOFA_FUNCTION_CACHE=on` 允许小包落盘，`off` 单独禁用函数持久化。LSP 不会将未保存的编辑写入快照。
 - **磁盘构建与测试缓存**：`gofa build`/`run` 按生成模块内容、模块清单、Go 实际选中的依赖文件、Go 版本与目标环境生成缓存键，原子存取二进制；`gofa test` 还以测试参数和源码模块树（含测试读取的 fixture/数据文件）为键缓存成功结果与输出，失败不缓存，可用 `--no-cache` 绕过，`GOFA_CACHE_DIR` 可覆盖缓存目录。
@@ -296,7 +296,7 @@ cd examples/issueboard
 - **模块与导入**：`import "github.com/..."` 引用外部 Go 包；`import gofa "相对路径"` 引用项目内 Gofa 包，`import gofa "模块路径/子包"` 直接导入同一模块图/工作区/vendor 中的 Gofa 源码；支持 Go 风格的前置别名（如 `import f "fmt"`）、原有 `as` 别名和 `_` 空白导入。自动发现当前模块所属的 `go.work`，支持 `GOWORK=off`/显式工作区路径、工作区 `replace`、模块级与工作区级 `vendor`；`gofa tidy`/`gofa vendor` 识别仅在 `.gofa` 中使用的依赖，vendor 模式额外保存 `__gofa_src` 与 `gofa-modules.json`。LSP 监测模块清单、`go.work`、`vendor/modules.txt` 及伴随 Gofa 模块源码，支持跨模块定义跳转；VS Code 扩展自动刷新监听范围内的 `.go`、`.gofa` 源码和清单变化。未接入监听的客户端可保存 Gofa 文件刷新诊断。二进制缓存跟踪实际参与构建的工作区、replace 和 vendor 源码。
 - **Go 泛型**：支持 Go 泛型函数/类型的显式类型实参、实参推导和返回值使用；本地 Gofa 类型、泛型实例和可选类型可作为 Go 泛型类型实参；以 Go 接口为约束的 Gofa 类型参数可传给 Go 接口参数。
 - **接口与回调**：本地结构体方法可显式实现单/多方法 Go 接口及约束，签名/错误尾项不匹配在 Gofa 层诊断；函数值/Lambda 可适配单方法 Go 接口；Go 函数值、结构体回调字段可直接调用；`http.HandlerFunc` 路径保留空值保护。
-- **可选值跨包**：公开接口包含可选性的 Gofa 包生成 `GofaUnwrap`/`GofaMakeOption`，跨包参数、返回值、结构体字段与 `List`/`Map` 容器在边界转换；Go 调用方可拆包和构造可选实参。
+- **可选值跨包**：公开接口包含可选性的 Gofa 包生成导出类型 `GofaOption[T]` 及 `GofaUnwrap`/`GofaMakeOption`/`GofaSome`/`GofaNone`，跨包参数、返回值、结构体字段与 `List`/`Map` 容器在边界转换；Go 调用方可直接命名、拆包和构造可选实参，但第三方 Go 库不理解其业务含义。
 - **Go 返回值与解构**：`n, err := strconv.Atoi(s)` 保留数据和末位错误，`n := strconv.Atoi(s)` 仍要求传播或处理错误。原有 `raw` 写法继续有效。结构体支持按字段名解构、别名和 `_` 忽略（`let { x, y: vertical } = point`）。
 - **LSP**：诊断、类型补全（含标准库导入成员与签名详情）、hover、定义/引用/符号导航、顶层函数与局部绑定重命名、格式化；支持 UTF-16 坐标和未保存 overlay。
 - **VS Code 扩展**：语法高亮、代码片段、保存诊断、格式化及 LSP 客户端，详见 [编辑器说明](editors/vscode/README.md)。
@@ -347,7 +347,7 @@ cd examples/issueboard
 - `gofa vendor` 的工作区级支持（当前独立模块可用，工作区继续使用 `go.work`/`go work vendor`）；任意 CGO 交叉编译环境，以及 workspace vendor 中使用 `../` 等越出临时模块目录的相对 `replace` 布局；单文件编译命令只处理标准库/Go 导入，含 `import gofa` 的项目请使用目录包命令；
 - 标准库已提供按包独立版本元数据（`standardLibraryPackages`），但尚不支持公开的按包版本选择/独立下载升级、嵌套标准包、标准库声明的源码定义跳转与重命名；`std/json` 的严格解码将缺失的可选字段和 null 都映射为 nil；`std/context` 的可取消文件/流 I/O 在块边界检查取消，不强制中断阻塞的系统调用；跨包可选值尚未覆盖公开接口方法签名或枚举载荷；标准库流接口当前以文件路径和标准流为主，尚未公开通用 Go `io.Reader`/`io.Writer` 适配；
 - 语言设计草案中尚未落地的新语法提案；
-- 可选类型跨 Go 边界以 `__gofaOption[T]` 具名包装传递，第三方 Go 库无法直接理解其语义；
+- 可选类型跨 Go 边界以导出的 `GofaOption[T]` 具名包装传递，第三方 Go 库无法直接理解其语义；
 - 独立类型与控制流阶段可收集多个诊断，但语法阶段和部分生成阶段仍报告首个错误；
 - 公开 Beta 通过 GitHub Releases 分发预构建工具链；VS Code Marketplace 发布暂缓（压缩包内附本地 VSIX，仅验证手动安装）。Windows 短测试与路径/链接/replace 专项已由 CI 实际跑通，完整回归仍在 Linux CI 执行，发布前建议在目标 Windows 机器再用本地安装包验收一次。
 

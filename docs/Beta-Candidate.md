@@ -16,7 +16,7 @@
 - **语句与控制流**：`let`/`var`、元组解构与 `_`、结构体按字段名解构、`if`/`if let`（含语句级 `else if`）、`for` 区间/集合/`.enumerated()`/通道与条件循环、`loop`、`match`（可独立使用，支持块分支和直接 `throw`）、`return`、`defer`/`defer discard`、`go`、`select` 与 `default`；`break`/`continue` 可用于各类循环。
 - **错误与可选值**：`throws`、`catch err { ... }`、`throw`、`wrap`、`raw`、`error(...)`、`discard`、`T?`/`nil`/`if let`/`?.`/`??`；支持带 `throws` 的元组返回（`let (a, b) = f()`）；Go 单 `error` 上下文规则与 Go nil 语义（见[语言参考](Language-Reference.md)）。
 - **字符串与集合内建方法**：`string.len`/`byteLen`/`bytes`/`runes`；`List.len`/`push`/`get`/`filter`/`map`/`sortedBy`/`take`/`clone`；`Map` 下标、`let (value, ok) = map.getEntry(key)`（仅两变量解构，`value` 为普通 `V`）、`len`、`remove`、`clone`；Map 字面量为 `{ key: value }` 并由类型上下文推断类型。
-- **Go 互操作**：Go 函数/方法/字段/常量/变量/泛型调用，`as` 别名，`*T` 指针，单方法接口函数/Lambda 适配，显式结构体方法实现多方法 Go 接口，Go 函数值与回调，`mut` 引用修改，公开 Gofa API 生成 Go 导出形式与可选值边界 `GofaUnwrap`/`GofaMakeOption`。
+- **Go 互操作**：Go 函数/方法/字段/常量/变量/泛型调用，`as` 别名，`*T` 指针，单方法接口函数/Lambda 适配，显式结构体方法实现多方法 Go 接口，Go 函数值与回调，`mut` 引用修改，公开 Gofa API 生成 Go 导出形式与可选值边界 `GofaOption[T]`/`GofaUnwrap`/`GofaMakeOption`/`GofaSome`/`GofaNone`。
 - **明确不在候选内**：泛型函数/方法默认参数、带块 Lambda、泛型结构体运算符重载、`&&`/`||`/`??`/赋值/下标重载、`any` 到具体类型动态转换、结构体 JSON 反射/标签、列表/Map 结构相等比较。
 
 ## 2. 候选标准库清单
@@ -44,7 +44,7 @@
 
 - **命令**：`check [--tests]`、`fmt [--check]`、`emit [--lines]`、`run`、`build [-o out] [-no-cache]`、`test [-race] [-cover] [-no-cache]`、`lsp`、`cache clean`、`init [--module path]`、`tidy [--dry-run]`、`vendor [--dry-run]`、`version [--json]`；`./...` 递归用于 `check`/`fmt`/`test`；`test -cover` 在 Go 语句覆盖率之外输出 Gofa 源码行覆盖率，过滤测试文件与编译器生成的辅助函数。错误统一写标准错误并以非零退出；`run`/`test` 透传被运行程序的失败退出码。诊断 CLI 格式为 `文件:行:列: error: 信息`（不显示数字编号）；LSP 诊断附带符号 `code`（如 `gofa.unhandled-error`）。
 - **模块布局**：`go.mod` 最低 `go 1.23`；SQLite Issueboard 示例要求 Go 1.26+；内嵌标准库生成到 `__gofa_std/<name>`，跨模块 Gofa 源码生成到 `__gofa_deps/<导入路径>`，vendor 源码清单为 `vendor/gofa-modules.json`，用户不得直接导入保留目录。
-- **生成 Go**：干净输出不包含本地路径与 `//line`；`emit --lines`/运行时映射使用 `.gofa` 源码位置。公开 Gofa 函数/结构体/枚举/方法生成可调用的 Go 导出 API；可选值跨 Gofa 包边界使用 `GofaUnwrap`/`GofaMakeOption`/`__gofaOption[T]`。内部 IR、临时变量名、生成文件具体排版与私有辅助函数不作为稳定契约，允许在 Beta 修复中调整。
+- **生成 Go**：干净输出不包含本地路径与 `//line`；`emit --lines`/运行时映射使用 `.gofa` 源码位置。公开 Gofa 函数/结构体/枚举/方法生成可调用的 Go 导出 API；可选值跨 Gofa 包边界使用导出的 `GofaOption[T]` 与 `GofaUnwrap`/`GofaMakeOption`/`GofaSome`/`GofaNone`。内部 IR、临时变量名、生成文件具体排版与私有辅助函数不作为稳定契约，允许在 Beta 修复中调整。
 - **工具链事实来源**：当前统一 Beta 预览版本 `0.0.14-beta`（`0.0.x-beta` 版本线），组件版本来自 `internal/version`；不承诺按包标准库版本或独立升级。
 
 ## 4. 已知限制

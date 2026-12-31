@@ -13,7 +13,7 @@ func TestTypeSubstituteIsStructural(t *testing.T) {
 	}{
 		{"T", "int"},
 		{"List<T>", "[]int"},
-		{"Map<string, T?>", "map[string]__gofaOption[int]"},
+		{"Map<string, T?>", "map[string]GofaOption[int]"},
 		{"T.Stringer", "T.Stringer"},
 		{"Token", "Token"},
 		{"Box<T>", "Box[int]"},

@@ -27,7 +27,7 @@ pub fn Label() -> string => "local"
 import gofa "local"
 
 fn main() {
-    println(util.Answer(), len(util.Twice("x") ?? []), local.Label())
+    println(util.Answer(), len(util.Twice("x")), local.Label())
 }
 `)
 	p := runProject(t, app, false)

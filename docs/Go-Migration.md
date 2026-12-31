@@ -13,7 +13,7 @@ Gofa 以 Go 为编译目标，不需要重写运行时或放弃 Go 工具链、�
 | 参数修改 | 指针或切片引用 | `mut x: int` 在签名和调用点写出修改；`mut value` |
 | 错误 | `func f() (int, error)` + `if err != nil` | `fn f() -> int throws` + `f()` / `catch` / `throw` / `wrap` |
 | 多返回值与错误 | `v, err := g()` | 用 `v, err := g()` 保留 Go 错误，或用 `v := g()` 按 Gofa 规则处理错误；Gofa 函数可用 `-> (A, B)` 与 `let (a, b) = f()` |
-| “没有值” | `(T, bool)`、指针、哨兵错误 | Go 可空结果与 Gofa 业务缺值统一用 `T?` + `if let` / `?.` / `??` / `match ... nil, Some(x)` |
+| “没有值” | `(T, bool)`、指针、哨兵错误 | Go 可空值保持 Go nil 语义；Gofa 业务缺值用显式 `T?` + `if let` / `?.` / `??` / `match ... nil, Some(x)` |
 | 结构体 | `type T struct { ... }` + 方法接收者 | `struct T { field: T }` + 结构体内 `fn method() -> R`（`self`） |
 | 枚举/状态 | `const` + `switch` | `enum` + `match`，穷尽检查缺失分支（`gofa.non-exhaustive-match`）；常量可写顶层 `const MAX = ...` |
 | 接口 | 隐式实现 | 显式方法集满足接口；多方法约束用 `struct` 方法实现 |
@@ -72,7 +72,7 @@ fn main() {
 |---|---|
 | `host, port := net.SplitHostPort(addr)` | 自动向外传播，所在函数需要声明 `throws` |
 | `host, port := net.SplitHostPort(addr) catch err { ("localhost", "80") }` | 使用恢复值，`catch` 只提供成功结果 |
-| `host, port, err := net.SplitHostPort(addr)` | 保留所有结果，`err` 为 `error?`，由调用方检查 |
+| `host, port, err := net.SplitHostPort(addr)` | 保留所有结果，`err` 为 `error`，由调用方检查 `err != nil` |
 | `let (host, port, err) = raw net.SplitHostPort(addr)` | 与接收全部结果相同，显式要求末位为 Go 错误 |
 
 > **警告**：`n, _ := strconv.Atoi(s)` 在业务和测试代码中都合法。这里的 `_` 占用了错误槽，编译器不会再传播错误，也不会报告 `gofa.unhandled-error`。这可能把解析失败当成合法的零值。只有确认可安全忽略时才这样写。普通 `discard f()` 只忽略成功值，仍要求处理错误。
@@ -83,7 +83,7 @@ fn main() {
 |---|---|
 | Go 函数、方法、函数值、绑定方法值 | 按解析出的同一套 Go 签名规则处理。泛型调用先推断或代入类型实参 |
 | 普通 `(A, B)` | 在声明中必须接收两个值。写 `a, _ := f()` 只忽略普通数据 |
-| 单个 `error` | 值上下文得到 `error?`。单独调用、`discard` 或带 `catch` 时按可失败调用处理 |
+| 单个 `error` | 值上下文得到 `error`，可用 `!= nil` 检查。单独调用、`discard` 或带 `catch` 时按可失败调用处理 |
 | `outer(inner())` | 外层左值数量不会传给内层。内层可失败调用仍需传播或就地恢复 |
 | `catch` | 错误由处理块接收，左侧只能绑定成功值。不能再用 `raw` 同时接收错误 |
 | `defer` | 清理失败不能向外传播。推荐 `defer file.Close() catch err { println(err) }`，处理块无需补成功值。仅在明确接受丢失错误时用 `defer discard file.Close()` |
@@ -184,15 +184,15 @@ next queued
 
 - 继续使用 `go.mod`：`import "example.org/mod/pkg"` 调用 Go 包，前置别名写成 `import p "example.org/mod/pkg"`。同样支持 `import gofa d "domain"` 和 `import std t "text"`。后置 `as p` 仍有效。
 - Go 多返回值的末位为内置 `error` 或其类型别名时，按左侧接收数量选择处理方式。具体规则见[接收 Go 返回值](#接收-go-返回值)。
-- Go 单 `error` 返回在 `let e = helper.Err()` 中为 `error?`，用 `if let err = e { throw err }` 抛出存在的错误；`helper.Close()`、`discard` 与直接语句继续按 `throws` 检查，未处理报 `gofa.unhandled-error`。
-- Go 返回的可空值自动推断为 `T?`。例如 `http.NewServeMux()` 返回 `*http.ServeMux?`，调用方法前用 `if let` 或 `?? throw` 解包。传回兼容的可空 Go 参数时，编译器自动还原 nil 或原值。
+- Go 单 `error` 返回在 `let e = helper.Err()` 中为 `error`，用 `if e != nil { throw e }` 检查；`helper.Close()`、`discard` 与直接语句继续按 `throws` 检查，未处理报 `gofa.unhandled-error`。
+- Go 返回的可空值保持 Go 类型，例如 `http.NewServeMux()` 返回 `*http.ServeMux`，用 `if mux != nil` 检查；`T?` 只在显式声明时使用，此时 nil 转为 `None`、非空转为 `Some`。
 - 从 Go 调用推断出的类型（如 `context.Context`）会在生成代码使用它的成员时自动导入对应包；`gofa test` 的失败位置映射回 `_test.gofa` 源行。
-- Go 函数声明可以直接调用。Go 函数变量和函数字段先用 `if let` 或 `??` 解包。向 Go 传递具名函数或方法值时，可空参数声明为 `T?`，例如 `fn handle(w: http.ResponseWriter?, r: *http.Request?)`。Lambda 自动推断可选参数。单方法接口（如 `http.Handler`）也支持这种适配。
+- Go 函数声明可以直接调用。Go 函数变量和函数字段保留原类型，可先判断 `!= nil`。向 Go 传递具名函数或方法值时，参数可直接使用 Go 可空类型，例如 `fn handle(w: http.ResponseWriter, r: *http.Request)`；也支持显式 `T?` 适配。Lambda 按 Go 签名推断。单方法接口（如 `http.Handler`）也支持这种适配。
 - Go 的泛型类型/函数可用于 Gofa 本地类型、枚举、可选类型作为类型实参；`go/types` 在生成后兜底检查。
-- 生成 Go 保留公开 API：Go 调用方可以 `import` 生成的 Go 包；跨包可选值经 `GofaUnwrap`/`GofaMakeOption` 转换。
+- 生成 Go 保留公开 API：Go 调用方可以 `import` 生成的 Go 包；公开可选值使用导出的 `GofaOption[T]` 与 `GofaUnwrap`/`GofaMakeOption`/`GofaSome`/`GofaNone`。第三方 Go 库不理解其业务含义，面向 Go 的 API 建议优先返回 `(T, bool)` 或 `(T, error)`。
 - 详细互操作测试与已知边界见 [M18 记录](Engineering-M18.md) 和 [根 README](../README.md)。
 
-下面的例子只解析地址。`url.Parse` 的错误自动传播，成功返回的指针通过 `?.Host` 读取字段。`split` 将两个成功结果直接转发给调用方。
+下面的例子只解析地址。`url.Parse` 的错误自动传播，成功返回的指针保持 Go 类型并用 `== nil` 检查，`Host` 直接读取。`split` 将两个成功结果直接转发给调用方。
 
 ```gofa runnable
 import "net"
@@ -204,7 +204,13 @@ fn split(addr: string) -> (string, string) throws {
 
 fn main() throws {
     let u = url.Parse("https://example.org:8080/path")
-    let addr = u?.Host ?? "localhost:80"
+    if u == nil {
+        throw error("missing URL")
+    }
+    var addr = u.Host
+    if addr == "" {
+        addr = "localhost:80"
+    }
     let (host, port) = split(addr)
     println(host, port)
 }

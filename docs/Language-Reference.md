@@ -165,13 +165,13 @@ fn main() {
 
 - 直接调用 Go 包函数、方法、字段、常量、变量和泛型；可用前置别名或 `as` 避免冲突。Go 命名基础类型（如 `time.Duration`）可通过类型调用显式转换，例如 `time.Duration(seconds) * time.Second`。向 Go `any` 或接口参数传递表达式时，`nil` 可作为分支值，例如 `if ready { value } else { nil }`。
 - `mut` 参数对应 Go 指针/引用修改；Go 返回的指针和回调签名确定的引用参数保留底层引用，指针参数可写 `*T`。
-- Go 指针、接口、切片、映射、通道和函数值在进入 Gofa 时直接推断为 `T?`。[原有非空契约](Beta-0.0.5.md)和[新增非空契约](Beta-0.0.6.md) 中的直接调用在成功时默认推断为非可选。包变量和字段读取仍保留可选性。`nil` 表示缺失，非 nil 的空切片和空映射表示存在。编译器保留原值和引用身份。
-- 用 `if let`、`match`、`??` 或 `?.field` 处理缺失。直接调用可空函数或访问可空接收者的方法前，先解包。向兼容的 Go 参数传递 `T?` 时，缺失值还原为 nil，存在的值传递原值。带类型空指针装入 Go 接口时，接口本身有值；用 `typeAs<*T>` 提取空指针得到缺失。
+- Go 指针、接口、切片、映射、通道和函数值保持 Go 类型和 nil 语义，不自动包装为 `T?`；可用 `== nil`/`!= nil` 检查，`nil` 可赋给 Go 可空类型。空切片、空映射和 nil 仍按 Go 语义区分。Gofa `T?` 只由 Gofa 显式声明。
+- 处理 Go 可空值用 `if x != nil`、`== nil` 和 Go 原生的 nil 判断；`if let`、`match`、`??`、`?.field` 只用于 Gofa `T?`。向显式 `T?` 目标转换 Go 可空值时按 nil 决定 `None`/`Some`；把 `T?` 传回兼容 Go 参数时，缺失值还原为 nil，存在的值传递原值。带类型空指针装入 Go 接口时，接口本身有值。
 - Go 命名基础类型与底层类型相同的非命名基础类型可以在调用边界自动转换，例如 `time.Duration` 与 `i64`。`int` 可在普通赋值、传参、返回及与 `i64` 的混合算术和比较中提升为 `i64`。两个 `int` 组成的子表达式仍按 `int` 计算。反向转换、其他位宽转换或不同命名类型之间仍需显式转换，`mut` 不做提升。
 - Go 调用先解析签名并完成泛型实例化。只有末位类型与内置 `error` 相同（含别名）时才按错误处理。左值数量只作用于直接解构的调用。**注意**，`n, _ := strconv.Atoi(s)` 显式丢弃错误，不触发未处理错误诊断。详见[调用位置与返回值规则](Go-Migration.md#接收-go-返回值)。
-- Go 函数、方法或函数值返回 `(A, B, error)` 时，可用 `let (a, b) = call()` 自动传播错误，或加 `catch err { (fallbackA, fallbackB) }` 恢复。用 `a, b, err := call()` 或 `let (a, b, err) = call()` 接收全部结果时，保留最后的 `error?` 和失败时的部分数据。显式 `raw` 写法继续有效。`?? throw error(...)` 用于把 Gofa 可选值转换为显式错误。Go 单 `error` 返回在值上下文为 `error?`，不可变绑定可在 `if err != nil` 中直接 `throw err`，其他情况须先解包，在 `discard`/直接语句上下文按 `throws` 检查（`gofa.unhandled-error`）。
-- 推断得到的 Go 类型若在生成代码中使用，会自动导入对应 Go 包；Gofa 具名回调（包括方法值）须将 Go 可空输入声明为 `T?`，Lambda 自动推断。回调的可选返回值在返回 Go 时还原。
-- 公开的 Gofa 结构体、枚举、方法和函数生成对应 Go 导出 API；跨包可选值通过 `GofaUnwrap`/`GofaMakeOption` 在边界转换。
+- Go 函数、方法或函数值返回 `(A, B, error)` 时，可用 `let (a, b) = call()` 自动传播错误，或加 `catch err { (fallbackA, fallbackB) }` 恢复。用 `a, b, err := call()` 或 `let (a, b, err) = call()` 接收全部结果时，保留最后的 `error` 和失败时的部分数据。显式 `raw` 写法继续有效。`?? throw error(...)` 用于把 Gofa 可选值转换为显式错误。Go 单 `error` 返回在值上下文为 `error`，可用 `if err != nil` 后 `throw err`；在 `discard`/直接语句上下文按 `throws` 检查（`gofa.unhandled-error`）。
+- 推断得到的 Go 类型若在生成代码中使用，会自动导入对应 Go 包；Gofa 回调参数可直接声明为 Go 可空类型（也可显式声明 `T?` 由适配层转换），Lambda 按 Go 签名推断。回调的可选返回值在返回 Go 时还原。
+- 公开的 Gofa 结构体、枚举、方法和函数生成对应 Go 导出 API；公开可选值表示为 `GofaOption[T]`，提供 `GofaUnwrap`/`GofaMakeOption`/`GofaSome`/`GofaNone` 等辅助。它不是 Go 惯用 API，面向 Go 调用方的接口应优先使用 `(T, bool)` 或 `(T, error)`。
 - 多方法 Go 接口需要显式结构体方法；单方法接口可由函数/Lambda 适配；复杂 Go 联合/交叉约束使用类型集满足性检查，Gofa 泛型参数可按类型集共同支持的比较/数值运算使用，约束错误定位到具体实参/类型实参并附所需类型集。
 
 ## 项目、测试与工具

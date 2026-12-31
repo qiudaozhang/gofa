@@ -15,7 +15,7 @@ import "database/sql" as dbsql
 import "fmt"
 
 fn outcome(db: *dbsql.DB) -> string throws {
-    let tx = sql.begin(context.Background() ?? throw error("missing context"), db)
+    let tx = sql.begin(context.Background(), db)
     defer discard tx.Rollback()
     return match sql.commit(tx) {
         sql.CommitOutcome.Committed => "ok",
@@ -29,15 +29,15 @@ fn stop(cancel: context.CancelFunc, value: any) -> any {
 }
 
 fn main() throws {
-    let db = dbsql.Open("probe", "") ?? throw error("missing db")
+    let db = dbsql.Open("probe", "")
     defer discard db.Close()
     db.SetMaxOpenConns(1)
     println(outcome(db), outcome(db))
-    let ctx = context.Background() ?? throw error("missing context")
-    let rows = db.QueryContext(ctx, "probe") ?? throw error("missing rows")
+    let ctx = context.Background()
+    let rows = db.QueryContext(ctx, "probe")
     let (childCtx, stopFn) = context.WithCancel(ctx)
-    let child = childCtx ?? throw error("missing context")
-    let cancel = stopFn ?? throw error("missing cancel function")
+    let child = childCtx
+    let cancel = stopFn
     defer cancel()
     let empty: List<Map<string, any>> = []
     let result = sql.scanContextWith(child, rows, value => stop(cancel, value)) catch err {

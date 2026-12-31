@@ -17,14 +17,14 @@ import "fmt"
 import "slices"
 
 fn transaction(db: *other.DB) throws {
-    let tx = sql.begin(ctx.Background() ?? throw error("missing context"), db)
+    let tx = sql.begin(ctx.Background(), db)
     defer discard tx.Rollback()
     tx.Commit()
 }
 
 fn main() throws {
     let parts: List<List<int>> = [[1], [2]]
-    println(slices.Concat(...parts) ?? [])
+    println(slices.Concat(...parts))
     let values: List<any> = [1, "test"]
     println(fmt.Sprintf("%d %s", ...values))
     let fields = json.parseObject("{\"amount\":9007199254740993.10,\"note\":null,\"zero\":0,\"flag\":false}")

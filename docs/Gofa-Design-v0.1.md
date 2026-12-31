@@ -2,7 +2,7 @@
 
 > **文档状态**：这是 Gofa 的语言设计草案与目标规范，包含已经实现的语法和尚未落地的提案。当前实现范围、命令、工具链能力和不适用边界以根 [README](../README.md) 为准；实现架构见 [架构说明](Architecture.md)；全部文档索引见 [文档中心](README.md)。
 
-**讨论稿 · 已合并两轮语法决议。** 目标读者是准备写第一个 Gofa 程序的人和实现编译器的人。第 1 节记录实现路线与当前范围，第 2 节为 M2 可运行验收程序。其余章节既有已实现设计，也包含后续目标语法。第 16 节汇总已定规则与仍待讨论的问题。短例可省略所在函数、导入和业务类型，第 2 节是一份完整的目标程序。
+**讨论稿 · 已合并两轮语法决议。** 目标读者是准备写第一个 Gofa 程序的人和实现编译器的人。语言定位与生态边界见[定位准则](Positioning.md)。第 1 节记录实现路线与当前范围，第 2 节为 M2 可运行验收程序。其余章节既有已实现设计，也包含后续目标语法。第 16 节汇总已定规则与仍待讨论的问题。短例可省略所在函数、导入和业务类型，第 2 节是一份完整的目标程序。
 
 希望写一个命令行工具时，读者只需看函数签名就能知道输入、输出、可能的失败和修改行为。希望调用 Go 库时，可以直接对照它的文档。发生性能问题时，能找到对应的 Go 代码。
 
@@ -157,7 +157,7 @@ let hex = 0xff
 | T? | 明确缺值，不能直接作为 T 使用 |
 | (A, B) | 首版仅限多返回解构及迭代绑定 |
 | `List<T>`、`Map<K, V>`、`[T; N]` | 切片、映射、定长数组 |
-| 外部 Go 引用 | 编译器自动转换为 `T?`，保留引用身份，向 Go 传参时还原 |
+| 外部 Go 引用 | 保持 Go 类型和 nil 语义；Gofa `T?` 只在显式声明时使用 |
 | any | 动态值，Go 返回的 any 推断为 `any?`，动态容器内的值通过 `typeAs<T>` 提取 |
 
 ```gofa
@@ -302,7 +302,7 @@ loop {
 | `-> Task throws` | 得到任务或失败 | 严格解析必填行 |
 | `-> Task? throws` | 成功时也可能没有任务 | 数据库查找或解析注释行 |
 
-throws 标注函数可能返回错误，? 只参与可选类型、可选访问和缺值处理。私有无值函数可写 `fn save() throws`，公开形式为 `pub fn save() -> () throws`。调用处自动检查错误，成功后保留 Gofa 可选结果的可空性；Go 可空返回值统一转为 `T?`。没有 catch 时，错误返回给调用者，因此外层函数必须声明 throws。带 catch 时可以在普通函数内恢复。
+throws 标注函数可能返回错误，? 只参与可选类型、可选访问和缺值处理。私有无值函数可写 `fn save() throws`，公开形式为 `pub fn save() -> () throws`。调用处自动检查错误，成功后保留 Gofa 可选结果的可空性；Go 可空返回值保持 Go 类型和 nil 语义。没有 catch 时，错误返回给调用者，因此外层函数必须声明 throws。带 catch 时可以在普通函数内恢复。
 
 ```gofa
 let task = find(id)                     // Task?
@@ -316,7 +316,7 @@ let required = task ?? throw error("任务不存在")
 let foundTask = find(id) ?? throw error("任务不存在")
 ```
 
-nil 在 Gofa 内部只表示可选值缺失。Go 可空值进入 Gofa 时转换为 `T?`，传给兼容的 Go 参数时还原。禁止重复可选类型。泛型将产生嵌套可选值时拒绝实例化，需显式使用枚举表达两层状态。?. 对已可选结果扁平化，?? 右侧惰性求值。空串、0、false 和空列表都是有效值。
+nil 在 Gofa 内部表示可选值缺失，也是 Go 可空类型的原生 nil。Go 可空类型保持 Go 语义；只有显式目标为 `T?` 时才把 nil/非空转换为缺失/存在值。禁止重复可选类型。泛型将产生嵌套可选值时拒绝实例化，需显式使用枚举表达两层状态。?. 对已可选结果扁平化，?? 右侧惰性求值。空串、0、false 和空列表都是有效值。
 
 ```gofa
 fn save(tasks: List<Task>) throws {
@@ -495,12 +495,12 @@ for task in tasks {
 |---|---|
 | int 或 string | int 或 string |
 | (string, string, bool) | 三值解构，bool 不自动转可选 |
-| error | 值上下文为 `error?`；`discard`/语句上下文按 `throws` 检查 |
+| error | 值上下文为 `error`；`discard`/语句上下文按 `throws` 检查 |
 | (T, error) | `-> T throws` |
 | (A, B, error) | `-> (A, B) throws` |
-| (*T, error) | `-> *T? throws`，保留外部引用身份 |
-| []byte | `List<byte>?`，nil 与非 nil 空切片可区分 |
-| 非 error 的接口、指针、函数、通道 | 自动包装为 `T?` |
+| (*T, error) | `-> *T throws`，保留外部引用身份和 Go nil |
+| []byte | `List<byte>`（Go slice），nil 与非 nil 空切片可用 `== nil` 区分 |
+| 非 error 的接口、指针、切片、map、函数、通道 | 保持 Go 类型与 nil 语义；显式 `T?` 目标才转换 |
 
 只识别末位静态类型为 Go 内建 error 或其类型别名的结果。已知成功必不为空的 API 以后可用受审查的声明文件收窄。接口内装有带类型的 nil 指针时，接口本身仍可能非 nil。Gofa 不承诺检测 Go 实现内部的空指针。
 
@@ -511,12 +511,12 @@ let (n, err) = raw reader.Read(buf)
 if n > 0 {
     consume(buf[0..<n])
 }
-if let cause = err {
-    if !errors.Is(cause, io.EOF) { throw cause }
+if err != nil {
+    if !errors.Is(err, io.EOF) { throw err }
 }
 ```
 
-raw 仅允许直接 Go 调用，此处 err 类型为 error?。对已知有部分结果的标准库函数，lint 提醒检查 raw。Go 返回的 nil map 转为缺失值，读写前可用 `?? {}` 提供空映射。
+raw 仅允许直接 Go 调用，此处 err 类型为 Go 的 `error`。对已知有部分结果的标准库函数，lint 提醒检查 raw。Go 返回的 nil map 保持 Go map 语义，读取前可按需用 `== nil` 检查或初始化。
 
 **隐藏指针**　保留 Go 标准库和第三方包的原始导出名，例如 os.ReadFile、json.Unmarshal。传递地址时用 mut 标明可能写回。以下示例中，编译器为 mut config 生成 Go 的 &config，即使 json.Unmarshal 的第二个参数声明为 any。普通 config 依旧按值传递。
 
@@ -560,9 +560,7 @@ fn listTasks(w: http.ResponseWriter, r: http.Request) {
         http.Error(w, "编码失败", 500)
         return
     }
-    if let headers = w.Header() {
-        headers.Set("Content-Type", "application/json")
-    }
+    w.Header().Set("Content-Type", "application/json")
     w.Write(data) catch err {
         println("响应写入失败", err)
         0

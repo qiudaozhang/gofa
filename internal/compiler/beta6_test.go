@@ -29,10 +29,9 @@ fn main() throws {
     println("""no "escaping" here""")
     println(x, n < base, n == x, widen(n), n + base)
     let w = httptest.NewRecorder()
-    println(w.Body!.String() == "")
+    println(w.Body.String() == "")
     let ctx = context.Background()
-    let old = ctx ?? throw error("missing context")
-    println(old.Err() == nil)
+    println(ctx.Err() == nil)
     println(checked(0))
     checked(nil) catch err { println("missing") }
     let root = error("root")

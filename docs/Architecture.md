@@ -117,8 +117,8 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 | `internal/compiler/typecheck.go` | Gofa 类型检查核心、Go 调用参数检查、Go 函数值/字段调用、接口约束类型参数可赋值性、多方法接口显式实现签名检查、控制流、Lambda、模式、集合/通道、诊断收集 |
 | `internal/compiler/interop.go` | Go ↔ Gofa 类型映射与泛型实例化结果渲染 |
 | `internal/compiler/go_boundary.go` | 统一检查 Go 函数、方法和函数值调用，规划参数转换、可空值、尾部错误和多返回值（含 `raw`） |
-| `internal/compiler/optionalconv.go` | 跨 Gofa 包的可选值转换：在函数参数/返回值、公开结构体字段和 `List`/`Map` 边界调用生成的 `GofaUnwrap`/`GofaMakeOption` 辅助；不改变包内 `__gofaOption[T]` 布局与 golden 输出 |
-| `internal/compiler/localtypes.go` | 将本地 Gofa 结构体、枚举、接口与 `__gofaOption[T]` 合成为布局一致的 `go/types` 视图，仅用于检查 |
+| `internal/compiler/optionalconv.go` | 跨 Gofa 包的可选值转换：在函数参数/返回值、公开结构体字段和 `List`/`Map` 边界调用生成的 `GofaUnwrap`/`GofaMakeOption` 辅助；不改变包内 `GofaOption[T]` 布局与 golden 输出 |
+| `internal/compiler/localtypes.go` | 将本地 Gofa 结构体、枚举、接口与 `GofaOption[T]` 合成为布局一致的 `go/types` 视图，仅用于检查 |
 | `internal/compiler/gogeneric.go` | Go 泛型函数类型实参推导/显式实例化、约束/联合模式匹配、Lambda 回调结果类型参数推导 |
 | `internal/compiler/callbacks.go` | 单方法 Go 接口适配元数据、签名匹配与诊断、适配器声明生成、IR 包装 |
 | `internal/compiler/generic.go` | Gofa 自身泛型函数/结构体绑定、推断、约束替换与泛型结果检查 |
@@ -126,7 +126,7 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 合成 `go/types` 视图：
 
 - 本地类型不会生成第二份运行时定义；视图只服务于 Go 泛型约束、接口实现和 `comparable` 检查；
-- `__gofaOption[T]` 在生成 Go 与合成视图中都表示 `struct { item T; ok bool }`；
+- `GofaOption[T]` 在生成 Go 与合成视图中都表示 `struct { item T; ok bool }`；
 - 最终生成的 Go 源码仍通过 `go/types` 检查，保证合成视图与真实声明一致。
 
 ### Lowering、IR 与 Go 后端
@@ -149,9 +149,9 @@ Gofa 以 Go 为唯一编译目标，架构遵循以下约束：
 
 lowering 负责的语义展开：
 
-- 可选值统一使用 `__gofaOption[T]{item, ok}`；`??` 右侧惰性求值；`?.` 只在有效时拆包；
+- 可选值统一使用导出的 `GofaOption[T]{item, ok}`；`??` 右侧惰性求值；`?.` 只在有效时拆包；
 - 标准库源码本身也是 Gofa 包，随用户项目一起经过检查、lowering、IR 与 Go 最终校验；没有独立的运行时或第二套标准库类型规则；
-- 跨包可选值在调用/字段/容器边界按 `GofaUnwrap`/`GofaMakeOption` 转换，包内仍使用本地 `__gofaOption[T]`；公开接口包含可选性的包会生成这两个辅助，Go 调用方也可使用；
+- 跨包可选值在调用/字段/容器边界按 `GofaUnwrap`/`GofaMakeOption` 转换，公开可选值统一表示为导出的 `GofaOption[T]`，并提供 `GofaUnwrap`/`GofaMakeOption`/`GofaSome`/`GofaNone` 等辅助；Go 调用方也可直接使用；
 - Go 函数类型变量与 Go 结构体函数字段通过 `callGoValue` 调用，保持 Go 参数转换、错误尾项和可选结果映射；
 - 可能失败的调用展开为显式错误检查、零值构造和返回/传播；`catch` 使用显式恢复块而不依赖异常；
 - `&&`/`||` 保留短路，条件中的错误检查留在条件内；

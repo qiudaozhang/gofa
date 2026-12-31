@@ -13,11 +13,10 @@ import (
 )
 
 type typedBinding struct {
-	local      *localCandidate
-	present    bool
-	contracted bool
-	typ        Type
-	mutable    bool
+	local   *localCandidate
+	present bool
+	typ     Type
+	mutable bool
 }
 
 type typedScope struct {
@@ -717,12 +716,6 @@ func (tc *typeChecker) checkLet(s *statement, scope *typedScope) {
 		return
 	}
 	scope.declare(name, actual, s.mutable)
-	// Keep older two-step unwraps valid when a newly reviewed API now
-	// infers a non-optional result. Do not relax ?? for arbitrary values.
-	if b, ok := scope.names[name]; ok && s.value.call != nil && s.value.call.goSig != nil && !actual.IsOptional() && tc.nonNilGoCall(s.value) {
-		b.contracted = true
-		scope.names[name] = b
-	}
 	recordTypeSpan(tc.c, s.namePos, name, actual)
 }
 
@@ -1301,10 +1294,10 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 	case "true", "false":
 		return tc.contextualBasic(want, typeBasic("bool"), "bool")
 	case "nil":
-		if want.IsOptional() {
+		if want.IsOptional() || want.IsGoNilable() {
 			return want
 		}
-		tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional type")
+		tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional type or Go nilable type")
 		return Type{}
 	}
 	if strings.HasPrefix(atom, "\"") {
@@ -1333,10 +1326,6 @@ func (tc *typeChecker) atomExpr(e *expr, scope *typedScope, want Type) Type {
 		return tc.contextualBasic(want, typeBasic("int"), "int")
 	}
 	if b, ok := scope.lookup(atom); ok {
-		if b.contracted && e.keepOptional && want.IsZero() {
-			e.goResult = goLiftNil
-			return typeOptional(b.typ)
-		}
 		if b.present && !want.IsZero() && !want.IsOptional() {
 			if elem, ok := b.typ.OptionalElem(); ok && tc.assignable(elem, want) {
 				e.narrowed = true
@@ -2456,16 +2445,16 @@ func (tc *typeChecker) binaryExpr(e *expr, scope *typedScope, want Type) Type {
 		if isNilExpr(e.right) {
 			e.left.keepOptional = true
 			lt := tc.expr(e.left, scope, Type{})
-			if !lt.IsOptional() && !lt.IsZero() {
-				tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional type")
+			if !lt.IsOptional() && !lt.IsGoNilable() && !lt.IsZero() {
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional type or Go nilable type")
 			}
 			return typeBasic("bool")
 		}
 		if isNilExpr(e.left) {
 			e.right.keepOptional = true
 			rt := tc.expr(e.right, scope, Type{})
-			if !rt.IsOptional() && !rt.IsZero() {
-				tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional type")
+			if !rt.IsOptional() && !rt.IsGoNilable() && !rt.IsZero() {
+				tc.diags.reportCode(e.pos, "gofa.semantic-error", "nil requires an optional type or Go nilable type")
 			}
 			return typeBasic("bool")
 		}

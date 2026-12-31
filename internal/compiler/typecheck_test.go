@@ -42,7 +42,7 @@ fn main() {
 		"cannot use string as int in argument to add",
 		"missing field age",
 		"?? requires optional value",
-		"cannot use __gofaOption[int] as int in declaration of f",
+		"cannot use GofaOption[int] as int in declaration of f",
 		"cannot use string as int in list literal",
 	}
 	for i, p := range problems {
@@ -84,8 +84,8 @@ func TestTypeCheckDiagnostics(t *testing.T) {
 		{"if let needs optional", `fn main() { if let x = 1 { println(x) } }`, "if let requires optional value"},
 		{"safe access needs optional", `struct U { name: string } fn main() { let u = U { name: "a" } println(u?.name) }`, "?. requires optional receiver"},
 		{"coalesce needs optional", `fn main() { println(1 ?? 2) }`, "?? requires optional value"},
-		{"optional assignment", `fn f() -> int? { return nil } fn main() { var x = 0 x = f() }`, "cannot use __gofaOption[int] as int in assignment"},
-		{"optional argument", `fn f() -> int? { return nil } fn need(n: int) {} fn main() { need(f()) }`, "cannot use __gofaOption[int] as int in argument to need"},
+		{"optional assignment", `fn f() -> int? { return nil } fn main() { var x = 0 x = f() }`, "cannot use GofaOption[int] as int in assignment"},
+		{"optional argument", `fn f() -> int? { return nil } fn need(n: int) {} fn main() { need(f()) }`, "cannot use GofaOption[int] as int in argument to need"},
 		{"list index type", `fn main() { let xs = [1] let x = xs["a"] }`, "cannot use string as int in index"},
 		{"map key type", `fn main() { let m: Map<string, int> = {} let x = m[1] }`, "cannot use int as string in map key"},
 		{"map optional value", `fn main() { let m: Map<string, int?> = {} let x = m["a"] }`, "use getEntry for optional map values"},

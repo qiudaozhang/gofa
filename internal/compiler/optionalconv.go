@@ -2,7 +2,7 @@ package compiler
 
 import "strings"
 
-// Optional values use a package-local __gofaOption[T] representation in the
+// Optional values use a package-local GofaOption[T] representation in the
 // generated Go code. At Gofa package boundaries values are converted through
 // the generated GofaUnwrap/GofaMakeOption helpers so optionals can cross
 // packages without exposing unexported Go types.

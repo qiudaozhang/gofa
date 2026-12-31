@@ -4,9 +4,9 @@ import "maps"
 
 // Emit only the generic helpers actually used by the program.
 var helpers = []struct{ name, src string }{
-	{"typeAs", `func __gofaTypeAs[T any](input any) __gofaOption[T] {
+	{"typeAs", `func __gofaTypeAs[T any](input any) GofaOption[T] {
  item, ok := input.(T)
- return __gofaOption[T]{item:item,ok:ok}
+ return GofaOption[T]{item:item,ok:ok}
  }`},
 	{"emptyList", `func __gofaEmptyList[T any](_ T) []T { return []T{} }`},
 	{"emptyMap", `func __gofaEmptyMap[K comparable,V any](_ K,_ V) map[K]V { return map[K]V{} }`},
@@ -19,9 +19,9 @@ var helpers = []struct{ name, src string }{
  for i,e:=range order {out[i]=items[e.index]}
  return out
  }`},
-	{"find", `func __gofaFind[T any](items []T, f func(T)bool) __gofaOption[T] {
- for _,v:=range items{if f(v){return __gofaOption[T]{v,true}}}
- return __gofaOption[T]{}
+	{"find", `func __gofaFind[T any](items []T, f func(T)bool) GofaOption[T] {
+ for _,v:=range items{if f(v){return GofaOption[T]{v,true}}}
+ return GofaOption[T]{}
  }`},
 	{"any", `func __gofaAny[T any](items []T, f func(T)bool) bool {
  for _,v:=range items{if f(v){return true}}
@@ -51,9 +51,9 @@ var helpers = []struct{ name, src string }{
  for i,v:=range items{out[i]=f(v)}
  return out
  }`},
-	{"findErr", `func __gofaFindErr[T any](items []T, f func(T)(bool,error)) (__gofaOption[T],error) {
- for _,v:=range items{if ok,err:=f(v);err!=nil{return __gofaOption[T]{},err}else if ok{return __gofaOption[T]{v,true},nil}}
- return __gofaOption[T]{},nil
+	{"findErr", `func __gofaFindErr[T any](items []T, f func(T)(bool,error)) (GofaOption[T],error) {
+ for _,v:=range items{if ok,err:=f(v);err!=nil{return GofaOption[T]{},err}else if ok{return GofaOption[T]{v,true},nil}}
+ return GofaOption[T]{},nil
  }`},
 	{"anyErr", `func __gofaAnyErr[T any](items []T, f func(T)(bool,error)) (bool,error) {
  for _,v:=range items{if ok,err:=f(v);err!=nil{return false,err}else if ok{return true,nil}}
@@ -92,9 +92,9 @@ var helpers = []struct{ name, src string }{
  for i,e:=range order {out[i]=items[e.index]}
  return out,nil
  }`},
-	{"get", `func __gofaGet[T any](items []T,i int) __gofaOption[T] {
- if i<0||i>=len(items){return __gofaOption[T]{}}
- return __gofaOption[T]{items[i],true}
+	{"get", `func __gofaGet[T any](items []T,i int) GofaOption[T] {
+ if i<0||i>=len(items){return GofaOption[T]{}}
+ return GofaOption[T]{items[i],true}
  }`},
 	{"take", `func __gofaTake[T any](items []T,n int) []T {
  n=min(n,len(items))

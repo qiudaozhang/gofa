@@ -69,9 +69,6 @@ func (tc *typeChecker) finishGoCall(e *expr, scope *typedScope, res *types.Tuple
 	case 0:
 	case 1:
 		result, e.call.resultMode = tc.goInput(res.At(0).Type())
-		if elem, ok := result.OptionalElem(); ok && tc.nonNilGoCall(e) {
-			result, e.call.resultMode = elem, goDirect
-		}
 	default:
 		if e != tc.tupleCall && e != tc.statementCall && e != tc.discardCall && !e.deferred && !e.async {
 			tc.diags.reportCode(e.pos, CodeSemanticError, "multiple value results require destructuring: %s", name)
@@ -160,18 +157,14 @@ func goNilableType(t types.Type) bool {
 // goInput classifies a Go value at the point it enters Gofa, independently
 // of the expected type. The payload retains the original Go identity.
 func (tc *typeChecker) goInput(t types.Type) (Type, goResultMode) {
-	typ := tc.c.goType(t)
-	if goNilableType(t) && !typ.IsOptional() {
-		return typeOptional(typ), goLiftNil
-	}
-	return typ, goDirect
+	// Go nilable values keep their Go identity and nil semantics. Gofa
+	// optionals are created only for an explicit Gofa T? target.
+	return tc.c.goType(t), goDirect
 }
 
-// Only lambdas at a Go boundary need a native signature and optional locals.
+// Go callback parameters keep their Go nilable types. Explicit Gofa optional
+// parameters remain available through the adapter path.
 func callbackInput(fn, t Type) Type {
-	if fn.origin != nil && !t.IsOptional() && goNilableType(t.origin) {
-		return typeOptional(t)
-	}
 	return t
 }
 
@@ -261,14 +254,6 @@ func (tc *typeChecker) checkGoArgs(e *expr, scope *typedScope, fn *types.Signatu
 			tc.planCallArg(e, i, expected, argOptional)
 			continue
 		}
-		if sig, ok := targetGo.Underlying().(*types.Signature); ok && a.kind != "lambda" && actual.kind == kindFunc && actual.origin == nil && len(actual.params) == sig.Params().Len() {
-			for j, param := range actual.params {
-				if goNilableType(sig.Params().At(j).Type()) && !param.IsOptional() {
-					tc.diags.reportCode(a.pos, CodeSemanticError, "Go callback parameter %d must be optional", j+1)
-					break
-				}
-			}
-		}
 		if !tc.goAssignableToTarget(actual, targetGo) {
 			if a.kind != "lambda" && tc.adaptGoFunction(a, actual, expected, targetGo) {
 				continue
@@ -352,6 +337,9 @@ func (tc *typeChecker) resultMode(actual, want Type) goResultMode {
 		return goDirect
 	}
 	if elem, optional := want.OptionalElem(); optional && tc.assignable(actual, elem) {
+		if actual.IsGoNilable() {
+			return goLiftNil
+		}
 		return goPresent
 	}
 	if actual.origin != nil && want.kind == kindNamed && sameBasicRepresentation(actual.origin, tc.goTypeOf(want)) {
@@ -398,61 +386,4 @@ func (g *lowerer) liftGoNil(code irExpr, target Type) value {
 	tmp := g.temp()
 	g.emit(irOne(":=", irIdent(tmp), goOption(x, target).code))
 	return value{irIdent(tmp), target}
-}
-
-// Match resolved Go identities, never source aliases or function values.
-// These contracts apply only to normal returns after error propagation.
-func (tc *typeChecker) nonNilGoCall(e *expr) bool {
-	if e.raw || e.keepOptional || e.handler != "" {
-		return false
-	}
-	switch e.call.kind {
-	case callGoFunc:
-		pkg := tc.c.packages[e.base.atom]
-		if pkg == nil {
-			return false
-		}
-		switch pkg.Path() + "." + e.atom {
-		case "fmt.Errorf", "strings.Split", "strings.SplitAfter", "io.ReadAll",
-			"database/sql.Open", "context.Background", "context.TODO",
-			"net/http/httptest.NewServer", "net/http/httptest.NewTLSServer",
-			"github.com/redis/go-redis/v9.ParseURL", "github.com/redis/go-redis/v9.NewClient",
-			"net/http.Get", "net/http.Post", "net/http.PostForm",
-			"net/http/httptest.NewRequest", "net/http/httptest.NewRecorder":
-			return true
-		}
-	case callGoMethod:
-		recv := e.call.goSig.Recv()
-		if recv == nil {
-			return false
-		}
-		t := types.Unalias(recv.Type())
-		if ptr, ok := t.(*types.Pointer); ok {
-			t = types.Unalias(ptr.Elem())
-		}
-		named, ok := t.(*types.Named)
-		if !ok || named.Obj().Pkg() == nil {
-			return false
-		}
-		switch named.Obj().Pkg().Path() + "." + named.Obj().Name() {
-		case "database/sql.DB", "database/sql.Conn", "database/sql.Tx", "database/sql.Stmt":
-			switch e.atom {
-			case "QueryRow", "QueryRowContext", "Query", "QueryContext", "Exec", "ExecContext":
-				return true
-			}
-		case "net/http/httptest.ResponseRecorder":
-			return e.atom == "Header"
-		case "net/http.Client":
-			switch e.atom {
-			case "Get", "Post", "PostForm", "Do":
-				return true
-			}
-		case "github.com/redis/go-redis/v9.cmdable":
-			switch e.atom {
-			case "Get", "Set", "SetNX", "Del", "Keys", "TTL", "Ping":
-				return true
-			}
-		}
-	}
-	return false
 }

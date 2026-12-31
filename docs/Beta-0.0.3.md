@@ -18,7 +18,10 @@ import "net"
 import "net/url"
 
 fn address(text: string) -> (string, string) throws {
-    let u = url.Parse(text) ?? throw error("missing URL")
+    let u = url.Parse(text)
+    if u == nil {
+        throw error("missing URL")
+    }
     return net.SplitHostPort(u.Host)
 }
 

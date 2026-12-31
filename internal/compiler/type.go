@@ -104,6 +104,18 @@ func typeTuple(elems []Type) Type {
 	return Type{kind: kindTuple, args: elems}
 }
 
+// IsGoNilable reports whether t is a Go nilable type whose nil value keeps
+// Go semantics. Gofa optionals are deliberately excluded.
+func (t Type) IsGoNilable() bool {
+	if t.IsZero() || t.IsOptional() {
+		return false
+	}
+	if t.kind == kindPointer || t.name == "error" || t.name == "any" {
+		return true
+	}
+	return t.origin != nil && goNilableType(t.origin)
+}
+
 func (t Type) IsZero() bool { return t.kind == kindInvalid }
 
 func (t Type) String() string {
@@ -123,7 +135,7 @@ func (t Type) String() string {
 		if t.elem == nil {
 			return ""
 		}
-		return "__gofaOption[" + t.elem.String() + "]"
+		return "GofaOption[" + t.elem.String() + "]"
 	case kindList:
 		if t.elem == nil {
 			return ""

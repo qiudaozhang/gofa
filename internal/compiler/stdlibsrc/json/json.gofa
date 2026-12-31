@@ -412,7 +412,7 @@ pub fn at(value: Value, path: string) -> Value throws {
         return value
     }
     var current = value
-    for part in (strings.Split(path, ".") ?? []) {
+    for part in strings.Split(path, ".") {
         current = step(current, part) catch err {
             throw wrap(err, "JSON path ${path} at '${part}'")
         }
@@ -652,7 +652,7 @@ fn encodeObject(members: Map<string, Value>, depth: int) -> List<byte> throws {
 }
 
 pub fn marshal(value: any) -> string throws {
-    let data = codec.Marshal(value) ?? throw error("missing JSON bytes")
+    let data = codec.Marshal(value)
     return string(data)
 }
 
@@ -665,7 +665,7 @@ pub fn parseObject(text: string) -> Map<string, any> throws {
     if !codec.Valid(bytes(text)) || !strings.HasPrefix(strings.TrimSpace(text), "{") {
         throw error("expected a single JSON object")
     }
-    let decoder = codec.NewDecoder(strings.NewReader(text)) ?? throw error("missing JSON decoder")
+    let decoder = codec.NewDecoder(strings.NewReader(text))
     decoder.UseNumber()
     var fields: Map<string, any> = {}
     decoder.Decode(mut fields)

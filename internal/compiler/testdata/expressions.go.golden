@@ -19,7 +19,7 @@ type User struct {
 type Box[T any] struct {
 	value T
 }
-type __gofaOption[T any] struct {
+type GofaOption[T any] struct {
 	item T
 	ok   bool
 }
@@ -31,16 +31,29 @@ func __gofaMap[T, U any](items []T, f func(T) U) []U {
 	}
 	return out
 }
+func (v GofaOption[T]) GofaUnwrap() (T, bool) { return v.item, v.ok }
+func (v GofaOption[T]) IsSome() bool          { return v.ok }
+func (v GofaOption[T]) IsNone() bool          { return !v.ok }
+func (v GofaOption[T]) OrZero() T {
+	var zero T
+	if v.ok {
+		return v.item
+	}
+	return zero
+}
+func GofaSome[T any](item T) GofaOption[T]                { return GofaOption[T]{item: item, ok: true} }
+func GofaNone[T any]() GofaOption[T]                      { return GofaOption[T]{} }
+func GofaMakeOption[T any](item T, ok bool) GofaOption[T] { return GofaOption[T]{item: item, ok: ok} }
 func show(item Named) {
 	__gofa1 := item.Display()
 	__gofaFmt.Println(__gofa1)
 }
-func first[T any](items []T) __gofaOption[T] {
+func first[T any](items []T) GofaOption[T] {
 	__gofa1 := len(items)
 	if __gofa1 == 0 {
-		return __gofaOption[T]{}
+		return GofaOption[T]{}
 	}
-	return __gofaOption[T]{item: items[0], ok: true}
+	return GofaOption[T]{item: items[0], ok: true}
 }
 func labels[T Named](items []T) []string {
 	__gofa2 := __gofaMap(items, func(item T) string {

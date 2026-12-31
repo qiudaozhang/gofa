@@ -6,15 +6,21 @@ import "io" as goio
 import "os"
 
 pub fn copyFile(srcPath: string, dstPath: string) -> i64 throws {
-    let src = os.Open(srcPath) ?? throw error("missing source")
+    let src = os.Open(srcPath)
+    if src == nil {
+        throw error("missing source")
+    }
     defer src.Close() catch err {}
-    let sourceInfo = src.Stat() ?? throw error("missing source metadata")
+    let sourceInfo = src.Stat()
     if sourceInfo.IsDir() {
         throw error("cannot copy a directory")
     }
-    let dst = os.OpenFile(dstPath, os.O_WRONLY + os.O_CREATE, 0o666) ?? throw error("missing destination")
+    let dst = os.OpenFile(dstPath, os.O_WRONLY + os.O_CREATE, 0o666)
+    if dst == nil {
+        throw error("missing destination")
+    }
     defer dst.Close() catch err {}
-    let destInfo = dst.Stat() ?? throw error("missing destination metadata")
+    let destInfo = dst.Stat()
     if os.SameFile(sourceInfo, destInfo) {
         throw error("source and destination are the same file")
     }
@@ -25,7 +31,7 @@ pub fn copyFile(srcPath: string, dstPath: string) -> i64 throws {
 }
 
 pub fn readStdin() -> List<byte> throws {
-    return goio.ReadAll(os.Stdin) ?? []
+    return goio.ReadAll(os.Stdin)
 }
 
 pub fn writeStdout(text: string) -> () throws {
@@ -46,16 +52,22 @@ fn chunkBuffer(size: int) -> List<byte> {
 
 pub fn copyFileContext(ctx: context.Context, srcPath: string, dstPath: string) -> i64 throws {
     context.check(ctx)
-    let src = os.Open(srcPath) ?? throw error("missing source")
+    let src = os.Open(srcPath)
+    if src == nil {
+        throw error("missing source")
+    }
     defer src.Close() catch err {}
-    let sourceInfo = src.Stat() ?? throw error("missing source metadata")
+    let sourceInfo = src.Stat()
     if sourceInfo.IsDir() {
         throw error("cannot copy a directory")
     }
     context.check(ctx)
-    let dst = os.OpenFile(dstPath, os.O_WRONLY + os.O_CREATE, 0o666) ?? throw error("missing destination")
+    let dst = os.OpenFile(dstPath, os.O_WRONLY + os.O_CREATE, 0o666)
+    if dst == nil {
+        throw error("missing destination")
+    }
     defer dst.Close() catch err {}
-    let destInfo = dst.Stat() ?? throw error("missing destination metadata")
+    let destInfo = dst.Stat()
     if os.SameFile(sourceInfo, destInfo) {
         throw error("source and destination are the same file")
     }
@@ -79,19 +91,19 @@ pub fn copyFileContext(ctx: context.Context, srcPath: string, dstPath: string) -
                     offset += written
                     total += i64(written)
                 }
-                if let cause = writeErr {
-                    throw cause
+                if writeErr != nil {
+                    throw writeErr
                 }
                 if written == 0 {
                     throw error("write returned no progress")
                 }
             }
         }
-        if let cause = readErr {
-            if goerrors.Is(cause, goio.EOF) {
+        if readErr != nil {
+            if goerrors.Is(readErr, goio.EOF) {
                 break
             }
-            throw cause
+            throw readErr
         }
     }
     context.check(ctx)
@@ -101,7 +113,10 @@ pub fn copyFileContext(ctx: context.Context, srcPath: string, dstPath: string) -
 pub fn readStdinContext(ctx: context.Context) -> List<byte> throws {
     context.check(ctx)
     let buffer = chunkBuffer(4096)
-    let stdin = os.Stdin ?? throw error("missing stdin")
+    let stdin = os.Stdin
+    if stdin == nil {
+        throw error("missing stdin")
+    }
     var out: List<byte> = []
     loop {
         context.check(ctx)
@@ -111,11 +126,11 @@ pub fn readStdinContext(ctx: context.Context) -> List<byte> throws {
                 out.push(buffer[i])
             }
         }
-        if let cause = readErr {
-            if goerrors.Is(cause, goio.EOF) {
+        if readErr != nil {
+            if goerrors.Is(readErr, goio.EOF) {
                 break
             }
-            throw cause
+            throw readErr
         }
     }
     return out

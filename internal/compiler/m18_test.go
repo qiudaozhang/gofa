@@ -485,7 +485,7 @@ pub struct Worker {
 
     pub fn run(v: int) -> int throws {
         if v < 0 {
-            throw (h.ErrRejected ?? error("missing error"))
+            throw h.ErrRejected
         }
         return v * 2
     }
@@ -498,28 +498,28 @@ fn main() throws {
     println(h.Describe(worker), h.DescribeGeneric<Worker>(worker), describe(worker))
     println(h.Run(worker, 4), h.RunGeneric(worker, 5))
     let rejected = h.Run(worker, -1) catch err {
-        println(errors.is(err, h.ErrRejected ?? throw error("missing error")));
+        println(errors.is(err, h.ErrRejected));
         0 - 1
     }
     println(rejected)
-    let hooks = h.NewHooks("hook", (x) => x + 3) ?? throw error("missing Go value")
-    let transform = hooks.Transform ?? throw error("missing transform")
+    let hooks = h.NewHooks("hook", (x) => x + 3)
+    let transform = hooks.Transform
     println(hooks.Label, h.ApplyHook(hooks, 4), transform(10))
-    let add = h.Choose(5) ?? throw error("missing Go value")
+    let add = h.Choose(5)
     println(add(7))
     let absent = h.MaybeHooks(false)
     let present = h.MaybeHooks(true)
     println(absent == nil)
-    if let item = present {
-        println(item.Label)
+    if present != nil {
+        println(present.Label)
     }
     let (value, partialErr) = raw h.Partial(true)
-    if let cause = partialErr {
-        println(value, errors.is(cause, h.ErrRejected ?? throw error("missing error")))
+    if partialErr != nil {
+        println(value, errors.is(partialErr, h.ErrRejected))
     } else {
         println("unexpected")
     }
-    println(h.Apply([1, 2], (x) => x + 10) ?? [])
+    println(h.Apply([1, 2], (x) => x + 10))
 }
 `)
 	p := runProject(t, root, false)
@@ -601,6 +601,13 @@ func TestGeneratedLibrary(t *testing.T) {
     }
     if got := library.OptionalText(library.GofaMakeOption(0, false)); got != "value=0" {
         t.Fatalf("empty optional = %q", got)
+    }
+    var option library.GofaOption[int] = library.GofaSome(9)
+    if !option.IsSome() || option.IsNone() || option.OrZero() != 9 {
+        t.Fatalf("exported option = %+v", option)
+    }
+    if empty := library.GofaNone[int](); !empty.IsNone() || empty.OrZero() != 0 {
+        t.Fatalf("empty option = %+v", empty)
     }
     got := library.Apply([]int{1, 2, 3}, func(v int) int { return v * 3 })
     if len(got) != 3 || got[0] != 3 || got[2] != 9 {

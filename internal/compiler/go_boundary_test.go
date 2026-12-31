@@ -75,12 +75,15 @@ func Verify(n *Node) error {
 `)
 	put(t, root+"/main.gofa", `import "example.org/native" as n
 
-fn echo(x: *n.Node?) -> *n.Node? => x
+fn echo(x: *n.Node) -> *n.Node => x
 fn values(ok: bool) -> (*n.Node?, i64) throws {
     return n.Values(ok)
 }
 fn read() -> (int, string) throws {
-    let f = n.Factory() ?? throw error("missing Go value")
+    let f = n.Factory()
+    if f == nil {
+        throw error("missing Go value")
+    }
     let (i, s) = f(nil)
     return (i, s)
 }
@@ -88,10 +91,20 @@ fn main() throws {
     let empty = n.Lookup(false)
     let found = n.Lookup(true)
     println(empty == nil, nil != found, n.Same(found), n.Same(empty))
-    println(n.Lookup(false)?.ID ?? 0, n.Lookup(true)?.Next?.ID ?? 9)
-    if let x = n.Lookup(true) { println(n.Same(x)) }
-    let node = found ?? throw error("missing node")
-    println(match n.Lookup(false) { nil => "empty", Some(x) => "found" })
+    var emptyID = 0
+    if empty != nil {
+        emptyID = empty.ID
+    }
+    var nextID = 9
+    if found != nil && found.Next != nil {
+        nextID = found.Next.ID
+    }
+    println(emptyID, nextID)
+    if found != nil { println(n.Same(found)) }
+    let node = found
+    if node == nil { throw error("missing node") }
+    let optNode: *n.Node? = n.Lookup(false)
+    println(match optNode { nil => "empty", Some(x) => "found" })
     let typed: any? = n.TypedNil()
     let absent: any? = n.Nothing()
     println(n.RoundTrip(x => x), n.RoundTrip(echo))
@@ -113,9 +126,11 @@ fn main() throws {
     let x: i64 = 17
     let count: i64 = n.Echo(x)
     println(count)
-    let readNode = node.Read ?? throw error("missing reader")
+    let readNode = node.Read
+    if readNode == nil { throw error("missing reader") }
     let (a, b) = readNode(found)
-    let reader = n.Reader ?? throw error("missing reader")
+    let reader = n.Reader
+    if reader == nil { throw error("missing reader") }
     let (c, d) = reader(nil) catch err { (0, "caught") }
     let (i, s) = read() catch err { (1, "recovered") }
     println(a,b,c,d,i,s)
@@ -132,13 +147,14 @@ fn main() throws {
     let (cv, ct) = pair(nil) catch err { (0, "handled") }
     println(pv, pt, pe != nil, cv, ct)
     _, genericErr := n.Generic(42)
-    if genericErr != nil { throw genericErr! }
+    if genericErr != nil { throw genericErr }
     av, ae := n.Aliased()
     ov, oe := n.Ordinary()
     firstErr, last := n.ErrorFirst()
     println(av, ae != nil, n.Aliased() catch err { 11 }, ov, oe != nil, firstErr != nil, last)
     let verify = n.Verify
-    let problem = verify(nil) ?? throw error("missing Go value")
+    let problem = verify(nil)
+    if problem == nil { throw error("missing Go value") }
     println(problem.Error())
     verify(empty) catch err { println(err) }
 }
@@ -168,7 +184,7 @@ func Example() {
     // empty
     // true true
     // true
-    // false true true false
+    // false true false false
     // true true true
     // true true true
     // true true true true true true true
@@ -189,13 +205,10 @@ func Example() {
 
 func TestGoBoundaryDiagnostics(t *testing.T) {
 	for _, tt := range []struct{ src, want string }{
-		{`import "net/http" fn unsafe(w: http.ResponseWriter, r: *http.Request) {} fn main(){http.HandleFunc("/",unsafe)}`, "callback parameter 1 must be optional"},
-		{`import "net/http" fn main() { let mux = http.NewServeMux() mux.Handler(nil) }`, "optional receiver requires"},
-		{`import "net/http" fn main() { let mux: *http.ServeMux = http.NewServeMux() println(mux) }`, "cannot use"},
-		{`import "net/http" fn main() { let mux: *http.ServeMux = nil println(mux) }`, "nil requires an optional type"},
-		{`import "net/http" fn main() { println(http.DefaultClient.Timeout) }`, "optional receiver requires"},
-		{`import "context" fn main() { let (ctx, cancel) = context.WithCancel(context.Background()) cancel() }`, "optional function cancel"},
-		{`import "strings" fn main() { let xs = strings.SplitN("x", ",", 0) println(xs.len()) }`, "optional receiver requires"},
+		{`import "net/http" fn bad(w: int) {} fn main(){http.HandleFunc("/",bad)}`, "cannot use"},
+		{`import "net/http" fn main() { let mux: *http.ServeMux? = http.NewServeMux() mux.Handler(nil) }`, "optional receiver requires"},
+		{`fn main() { let x: int = nil println(x) }`, "nil requires an optional type or Go nilable type"},
+		{`import "net/http" fn main() { let client: *http.Client? = nil println(client.Timeout) }`, "optional receiver requires"},
 		{`import "strconv" fn main() { let parse = strconv.Atoi let n = parse("bad") println(n) }`, "gofa.unhandled-error"},
 		{`import "strconv" fn main() { let (x, e) = raw strconv.Atoi(nil) }`, "cannot use nil as string"},
 		{`import "strings" fn main() { let (x, e) = raw strings.Cut("abc", "a") }`, "raw requires matching Go results ending in error"},

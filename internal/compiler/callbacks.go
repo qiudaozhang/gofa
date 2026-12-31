@@ -158,9 +158,6 @@ func (tc *typeChecker) tryAdaptGoInterface(e *expr, scope *typedScope, want Type
 	lift := make([]bool, len(params))
 	for i := range params {
 		param := params[i]
-		if goNilableType(paramGo[i]) && !param.IsOptional() && actual.origin == nil {
-			return reject("Go callback parameter %d of %s must be optional", i+1, method.Name())
-		}
 		if elem, ok := param.OptionalElem(); ok && goNilableType(paramGo[i]) {
 			param = elem
 			lift[i] = true

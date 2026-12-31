@@ -9,13 +9,13 @@ pub fn scan(rows: *dbsql.Rows) -> List<Map<string, any>> throws {
 }
 
 pub fn scanWith(rows: *dbsql.Rows, normalize: fn(any) -> any) -> List<Map<string, any>> throws {
-    return scanContextWith(context.Background() ?? throw error("missing context"), rows, normalize)
+    return scanContextWith(context.Background(), rows, normalize)
 }
 
 pub fn scanContextWith(ctx: context.Context, rows: *dbsql.Rows, normalize: fn(any) -> any) -> List<Map<string, any>> throws {
     defer discard rows.Close()
     ctx.Err()
-    let names = rows.Columns() ?? throw error("missing SQL columns")
+    let names = rows.Columns()
     var seen: Map<string, bool> = {}
     var values: List<any> = []
     for name in names {
@@ -29,7 +29,11 @@ pub fn scanContextWith(ctx: context.Context, rows: *dbsql.Rows, normalize: fn(an
     let storage = reflect.ValueOf(values)
     var targets: List<any> = []
     for i in 0..<names.len() {
-        targets.push(storage.Index(i).Addr().Interface() ?? throw error("missing scan target"))
+        let target = storage.Index(i).Addr().Interface()
+        if target == nil {
+            throw error("missing scan target")
+        }
+        targets.push(target)
     }
     var result: List<Map<string, any>> = []
     loop {
@@ -50,23 +54,23 @@ pub fn scanContextWith(ctx: context.Context, rows: *dbsql.Rows, normalize: fn(an
 }
 
 pub fn query(ctx: context.Context, db: *dbsql.DB, statement: string, args: List<any>) -> List<Map<string, any>> throws {
-    return scanContextWith(ctx, db.QueryContext(ctx, statement, ...args) ?? throw error("missing SQL rows"), value => value)
+    return scanContextWith(ctx, db.QueryContext(ctx, statement, ...args), value => value)
 }
 
 pub fn txQuery(ctx: context.Context, tx: *dbsql.Tx, statement: string, args: List<any>) -> List<Map<string, any>> throws {
-    return scanContextWith(ctx, tx.QueryContext(ctx, statement, ...args) ?? throw error("missing SQL rows"), value => value)
+    return scanContextWith(ctx, tx.QueryContext(ctx, statement, ...args), value => value)
 }
 
 pub fn begin(ctx: context.Context, db: *dbsql.DB) -> *dbsql.Tx throws {
-    return db.BeginTx(ctx, nil) ?? throw error("missing SQL transaction")
+    return db.BeginTx(ctx, nil)
 }
 
 pub fn exec(ctx: context.Context, db: *dbsql.DB, statement: string, args: List<any>) -> dbsql.Result throws {
-    return db.ExecContext(ctx, statement, ...args) ?? throw error("missing SQL result")
+    return db.ExecContext(ctx, statement, ...args)
 }
 
 pub fn txExec(ctx: context.Context, tx: *dbsql.Tx, statement: string, args: List<any>) -> dbsql.Result throws {
-    return tx.ExecContext(ctx, statement, ...args) ?? throw error("missing SQL result")
+    return tx.ExecContext(ctx, statement, ...args)
 }
 
 // A failed Commit can mean the server committed but the reply was lost.

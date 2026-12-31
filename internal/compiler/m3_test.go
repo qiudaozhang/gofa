@@ -102,8 +102,8 @@ pub fn readChunk(reader: io.Reader) -> string throws {
     let buf: List<byte> = [0, 0, 0, 0]
     let (n, err) = raw reader.Read(buf)
     let text = string(buf[0..<n])
-    if let cause = err {
-        if !errors.Is(cause, io.EOF) { throw cause }
+    if err != nil {
+        if !errors.Is(err, io.EOF) { throw err }
     }
     return text
 }
@@ -206,9 +206,12 @@ fn main() throws {
     let data = os.ReadFile("data")
     json.Unmarshal(data, mut c)
     println(c.port)
-    let file = os.Open("data") ?? throw error("missing Go value")
+    let file = os.Open("data")
+    if file == nil {
+        throw error("missing Go value")
+    }
     defer file.Close() catch err { println(err) }
-    let info = file.Stat() ?? throw error("missing Go value")
+    let info = file.Stat()
     println(info.Name())
 }
 `
